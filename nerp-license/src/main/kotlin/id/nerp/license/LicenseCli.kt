@@ -31,19 +31,44 @@ object LicenseCli {
     private val dateFmt = DateTimeFormatter.ofPattern("yyyyMMdd")
 
     fun execute(args: Array<String>, clock: Clock = Clock.System): LicenseCliResult {
-        if (args.isEmpty() || args[0] in setOf("-h", "--help", "help")) {
+        if (args.isEmpty()) {
+            return LicenseCliResult(0, usageText())
+        }
+        if (args[0] in setOf("-h", "--help", "help")) {
             return LicenseCliResult(0, usageText())
         }
         val cmd = args[0].lowercase()
         val opts = parseFlags(args.drop(1))
 
         return when (cmd) {
+            "init" -> handleInit(opts)
             "keygen" -> handleKeygen(opts)
             "issue" -> handleIssue(opts, clock)
             "verify" -> handleVerify(opts, clock)
             "fingerprint" -> handleFingerprint()
             else -> LicenseCliResult(1, "Perintah tidak dikenal: '$cmd'\n\n${usageText()}")
         }
+    }
+
+    private fun handleInit(opts: Map<String, String>): LicenseCliResult {
+        val dir = opts["dir"]?.trim()?.takeIf { it.isNotEmpty() }?.let { File(it) } ?: VendorWorkspace.defaultDir()
+        val res = VendorWorkspace.ensureInitialized(dir)
+        val status = if (res.createdNew) "BARU DIINISIALISASI" else "SUDAH ADA (AMAN, TIDAK DITIMPA)"
+        val text = buildString {
+            appendLine("=== Inisialisasi Kunci Developer NERP ($status) ===")
+            appendLine("Folder Kunci         : ${res.workspaceDir.absolutePath}")
+            appendLine("Private Key (RAHASIA): ${res.privateKeyFile.absolutePath}")
+            appendLine("Public Key           : ${res.publicKeyFile.absolutePath}")
+            appendLine("File .env Klien      : ${res.clientEnvFile.absolutePath}")
+            appendLine()
+            appendLine("Tempel baris ini ke file .env nerp-server klien Anda:")
+            appendLine("NERP_LICENSE_PUBLIC_KEY=${res.publicKeyBase64}")
+        }
+        return LicenseCliResult(
+            exitCode = 0,
+            output = text,
+            publicKeyBase64 = res.publicKeyBase64,
+        )
     }
 
     private fun handleKeygen(opts: Map<String, String>): LicenseCliResult {
@@ -223,24 +248,39 @@ object LicenseCli {
     }
 
     private fun usageText(): String = """
-        NERP Enterprise Developer License CLI (Ed25519)
+        NERP Enterprise Developer License Studio & CLI (Ed25519)
         
-        Perintah:
+        Cara Paling Simpel (Tanpa Hafal Flag):
+          (tanpa argumen)       Buka jendela GUI Vendor License Studio (atau Wizard tanya-jawab di terminal).
+          init [--dir <dir>]    Inisialisasi otomatis kunci master developer di ./vendor-keys (aman, tidak menimpa).
+          wizard [--dir <dir>]  Tanya-jawab interaktif di terminal untuk menerbitkan lisensi klien.
+          gui [--dir <dir>]     Buka aplikasi jendela grafis Vendor License Studio.
+        
+        Perintah Lanjutan (Otomatisasi/Skrip):
           keygen [--out-dir <dir>]
-              Membuat pasangan kunci Ed25519 (Private Key untuk developer & Public Key untuk nerp-server).
-              
           issue --company "<Nama PT>" --branches <N> --users <N> --days <Hari> [--id <LIC-ID>] [--hw <SHA256>] (--key <BASE64> | --key-file <PATH>) [--out <FILE>]
-              Menerbitkan token lisensi tertandatangani Ed25519 untuk klien.
-              
           verify (--token <TOKEN> | --token-file <PATH>) (--pub <BASE64> | --pub-file <PATH>) [--hw <SHA256>]
-              Memverifikasi keaslian tanda tangan, masa berlaku, dan kunci perangkat token lisensi.
-              
           fingerprint
-              Menampilkan SHA-256 Hardware Fingerprint (OSHI) perangkat saat ini.
     """.trimIndent()
 }
 
 fun main(args: Array<String>) {
+    if (args.isEmpty()) {
+        LicenseStudio.launchAuto()
+        return
+    }
+    when (args[0].lowercase()) {
+        "gui" -> {
+            val dirArg = args.drop(1).windowed(2).firstOrNull { it[0] == "--dir" }?.get(1)
+            LicenseStudio.launchSwingGui(dirArg?.let { File(it) } ?: VendorWorkspace.defaultDir())
+            return
+        }
+        "wizard" -> {
+            val dirArg = args.drop(1).windowed(2).firstOrNull { it[0] == "--dir" }?.get(1)
+            LicenseStudio.runInteractiveWizard(dirArg?.let { File(it) } ?: VendorWorkspace.defaultDir())
+            return
+        }
+    }
     val result = LicenseCli.execute(args)
     println(result.output)
     if (result.exitCode != 0) {

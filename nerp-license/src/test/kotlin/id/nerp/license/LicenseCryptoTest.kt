@@ -118,4 +118,36 @@ class LicenseCryptoTest : FunSpec({
             tempDir.deleteRecursively()
         }
     }
+
+    test("VendorWorkspace auto-inisialisasi aman (tidak menimpa kunci lama), mencatat CSV, dan menghasilkan token valid") {
+        val tempDir = java.nio.file.Files.createTempDirectory("nerp-vendor-ws-test").toFile()
+        try {
+            val init1 = VendorWorkspace.ensureInitialized(tempDir)
+            init1.createdNew shouldBe true
+            init1.clientEnvFile.readText().contains("NERP_LICENSE_PUBLIC_KEY=${init1.publicKeyBase64}") shouldBe true
+
+            // Second init must NEVER overwrite existing vendor keypair
+            val init2 = VendorWorkspace.ensureInitialized(tempDir)
+            init2.createdNew shouldBe false
+            init2.publicKeyBase64 shouldBe init1.publicKeyBase64
+
+            val issued = VendorWorkspace.issueAndRecord(
+                dir = tempDir,
+                companyName = "PT Nusantara Maju",
+                maxBranches = 10,
+                maxUsers = 50,
+                days = 365,
+                clock = fixedClock,
+            )
+            issued.savedFile.exists() shouldBe true
+            java.io.File(tempDir, "issued_licenses.csv").readText().contains("PT Nusantara Maju") shouldBe true
+
+            val verify = LicenseCrypto.verify(issued.token, init1.publicKeyBase64, clock = fixedClock)
+            verify.shouldBeInstanceOf<LicenseVerificationResult.Valid>()
+            verify.payload.companyName shouldBe "PT Nusantara Maju"
+            verify.payload.maxBranches shouldBe 10
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 })

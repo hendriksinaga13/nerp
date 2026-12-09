@@ -13,6 +13,9 @@ build/
 .env
 .env.*
 !.env.example
+vendor-keys/
+*.key
+*.lic
 *.db
 *.sqlite
 *.log
