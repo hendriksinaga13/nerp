@@ -552,7 +552,7 @@ class Phase7HrmHardeningIntegrationTest : FunSpec({
             }.body<ApiResponse<BackupRecordDto>>().data!!
 
             backup.encryptionAlg shouldBe "AES-256-GCM"
-            backup.schemaVersion shouldBe "007"
+            backup.schemaVersion shouldBe "009"
             backup.fileSizeBytes shouldBeGreaterThan 100L
             backup.tableCounts["employees"] shouldBe 1
             backup.tableCounts["payroll_runs"] shouldBe 2

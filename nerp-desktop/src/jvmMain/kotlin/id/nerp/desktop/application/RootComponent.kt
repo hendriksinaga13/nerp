@@ -6,6 +6,7 @@ import com.arkivanov.decompose.router.stack.StackNavigation
 import com.arkivanov.decompose.router.stack.childStack
 import com.arkivanov.decompose.router.stack.replaceAll
 import com.arkivanov.decompose.value.Value
+import id.nerp.desktop.infrastructure.ApiClientException
 import id.nerp.desktop.infrastructure.LocalCacheStore
 import id.nerp.desktop.infrastructure.NerpApiClient
 import id.nerp.license.HardwareFingerprintProvider
@@ -113,8 +114,8 @@ enum class AdminTab(val label: String, val icon: NerpIcon, val requiredPermissio
     Roles("Role & Hak Akses", NerpIcon.Pengaturan, Permission.ADMIN_ROLE_VIEW),
     AuditLogs("Audit Log", NerpIcon.Audit, Permission.ADMIN_AUDIT_VIEW),
     BackupSync("Backup & Sinkronisasi", NerpIcon.Sinkron, Permission.ADMIN_SYSTEM_CONFIG),
-    SecurityConfig("Konfigurasi & Sesi", NerpIcon.Lisensi, Permission.ADMIN_SYSTEM_CONFIG),
-    SystemHealth("Kesehatan Server", NerpIcon.Notifikasi, null),
+    SecurityConfig("Konfigurasi, Lisensi & Sesi", NerpIcon.Lisensi, Permission.ADMIN_SYSTEM_CONFIG),
+    SystemHealth("Kesehatan Server", NerpIcon.Sukses, null),
 }
 
 enum class HrmTab(val label: String, val icon: NerpIcon) {
@@ -146,21 +147,30 @@ enum class FinanceTab(val label: String, val icon: NerpIcon) {
 enum class SidebarModule(
     val label: String,
     val icon: NerpIcon,
-    val requiredPermission: Permission?,
-    val readyInCurrentPhase: Boolean,
+    val requiredPermissionsAny: List<Permission>,
 ) {
-    Dashboard("Dashboard Eksekutif", NerpIcon.Dashboard, Permission.DASHBOARD_EXECUTIVE_VIEW, true),
-    MasterData("Master Data", NerpIcon.Produk, Permission.MASTER_PRODUCT_VIEW, true),
-    Purchasing("Pembelian", NerpIcon.Pembelian, Permission.PURCHASING_ORDER_VIEW, true),
-    Inventory("Persediaan", NerpIcon.Stok, Permission.INVENTORY_STOCK_VIEW, true),
-    Sales("Penjualan", NerpIcon.Penjualan, Permission.SALES_ORDER_VIEW, true),
-    Receivable("Piutang (AR)", NerpIcon.Piutang, Permission.AR_RECEIVABLE_VIEW, true),
-    Payable("Hutang (AP)", NerpIcon.Hutang, Permission.AP_PAYABLE_VIEW, true),
-    Finance("Keuangan & Akuntansi", NerpIcon.Kas, Permission.FINANCE_JOURNAL_VIEW, true),
-    Kpi("KPI & Target", NerpIcon.Target, Permission.KPI_SALES_VIEW, true),
-    Hrm("SDM & Payroll", NerpIcon.User, Permission.HRM_EMPLOYEE_VIEW, true),
-    Reporting("Laporan & BI", NerpIcon.Laporan, Permission.REPORT_VIEW, true),
-    SystemAdmin("Administrasi Sistem", NerpIcon.Pengaturan, null, true),
+    Dashboard("Dashboard Eksekutif", NerpIcon.Dashboard, listOf(Permission.DASHBOARD_EXECUTIVE_VIEW)),
+    MasterData(
+        "Master Data",
+        NerpIcon.Produk,
+        listOf(
+            Permission.MASTER_PRODUCT_VIEW,
+            Permission.MASTER_CUSTOMER_VIEW,
+            Permission.MASTER_SUPPLIER_VIEW,
+            Permission.MASTER_COA_VIEW,
+            Permission.ADMIN_BRANCH_VIEW,
+        ),
+    ),
+    Purchasing("Pembelian", NerpIcon.Pembelian, listOf(Permission.PURCHASING_ORDER_VIEW)),
+    Inventory("Persediaan", NerpIcon.Stok, listOf(Permission.INVENTORY_STOCK_VIEW)),
+    Sales("Penjualan", NerpIcon.Penjualan, listOf(Permission.SALES_ORDER_VIEW)),
+    Receivable("Piutang (AR)", NerpIcon.Piutang, listOf(Permission.AR_RECEIVABLE_VIEW)),
+    Payable("Hutang (AP)", NerpIcon.Hutang, listOf(Permission.AP_PAYABLE_VIEW)),
+    Finance("Keuangan & Akuntansi", NerpIcon.Kas, listOf(Permission.FINANCE_JOURNAL_VIEW)),
+    Kpi("KPI & Target", NerpIcon.Target, listOf(Permission.KPI_SALES_VIEW)),
+    Hrm("SDM & Payroll", NerpIcon.User, listOf(Permission.HRM_EMPLOYEE_VIEW)),
+    Reporting("Laporan & BI", NerpIcon.Laporan, listOf(Permission.REPORT_VIEW)),
+    SystemAdmin("Administrasi Sistem", NerpIcon.Pengaturan, emptyList()),
 }
 
 data class SplashState(
@@ -202,9 +212,13 @@ data class WorkspaceState(
     val branchesTotalPages: Int = 1,
     val users: List<UserDto> = emptyList(),
     val usersTotal: Long = 0L,
+    val usersPage: Int = 1,
+    val usersTotalPages: Int = 1,
     val roles: List<RoleDto> = emptyList(),
     val auditLogs: List<AuditLogDto> = emptyList(),
     val auditTotal: Long = 0L,
+    val auditPage: Int = 1,
+    val auditTotalPages: Int = 1,
     val showCreateBranchDialog: Boolean = false,
     // Master Data (Phase 3)
     val products: List<ProductDto> = emptyList(),
@@ -221,8 +235,12 @@ data class WorkspaceState(
     val customersTotalPages: Int = 1,
     val suppliers: List<SupplierDto> = emptyList(),
     val suppliersTotal: Long = 0L,
+    val suppliersPage: Int = 1,
+    val suppliersTotalPages: Int = 1,
     val warehouses: List<WarehouseDto> = emptyList(),
     val warehousesTotal: Long = 0L,
+    val warehousesPage: Int = 1,
+    val warehousesTotalPages: Int = 1,
     val divisions: List<DivisionDto> = emptyList(),
     val salesmen: List<SalesmanDto> = emptyList(),
     val routes: List<DistributionRouteDto> = emptyList(),
@@ -372,15 +390,23 @@ class RootComponent(
                     ),
                 )
                 val pending = cacheStore.countPendingSync()
-                val initialModule = if (res.user.isSuperAdmin || Permission.MASTER_PRODUCT_VIEW.code in res.user.permissions) {
-                    SidebarModule.MasterData
-                } else {
-                    SidebarModule.SystemAdmin
-                }
+                fun hasPerm(p: Permission): Boolean = res.user.isSuperAdmin || p.code in res.user.permissions
+                val initialModule = SidebarModule.entries.firstOrNull { mod ->
+                    mod.requiredPermissionsAny.isEmpty() || mod.requiredPermissionsAny.any(::hasPerm)
+                } ?: SidebarModule.SystemAdmin
+                val initialAdminTab = AdminTab.entries.firstOrNull {
+                    it.requiredPermission == null || hasPerm(it.requiredPermission)
+                } ?: AdminTab.SystemHealth
+                val initialMasterTab = MasterTab.entries.firstOrNull {
+                    it.requiredPermission == null || hasPerm(it.requiredPermission)
+                } ?: MasterTab.Products
+
                 _workspaceState.value = WorkspaceState(
                     user = res.user,
                     activeBranchId = res.user.defaultBranchId,
                     activeModule = initialModule,
+                    activeAdminTab = initialAdminTab,
+                    activeMasterTab = initialMasterTab,
                     darkTheme = _darkTheme.value,
                     online = true,
                     pendingSyncCount = pending,
@@ -399,28 +425,47 @@ class RootComponent(
         }
     }
 
+    private fun isNetworkOffline(err: Throwable): Boolean = err !is ApiClientException
+
     fun selectModule(module: SidebarModule) {
-        _workspaceState.update { it?.copy(activeModule = module, errorMessage = null) }
+        _workspaceState.update { st ->
+            if (st == null) return@update null
+            val hasPerm: (Permission) -> Boolean = { st.user.isSuperAdmin || it.code in st.user.permissions }
+            val nextAdminTab = if (module == SidebarModule.SystemAdmin && st.activeAdminTab.requiredPermission != null && !hasPerm(st.activeAdminTab.requiredPermission)) {
+                AdminTab.entries.firstOrNull { it.requiredPermission == null || hasPerm(it.requiredPermission) } ?: AdminTab.SystemHealth
+            } else st.activeAdminTab
+            val nextMasterTab = if (module == SidebarModule.MasterData && st.activeMasterTab.requiredPermission != null && !hasPerm(st.activeMasterTab.requiredPermission)) {
+                MasterTab.entries.firstOrNull { it.requiredPermission == null || hasPerm(it.requiredPermission) } ?: MasterTab.Products
+            } else st.activeMasterTab
+
+            st.copy(
+                activeModule = module,
+                activeAdminTab = nextAdminTab,
+                activeMasterTab = nextMasterTab,
+                globalSearchQuery = "",
+                errorMessage = null,
+            )
+        }
         refreshActiveScreen()
     }
 
     fun selectAdminTab(tab: AdminTab) {
-        _workspaceState.update { it?.copy(activeAdminTab = tab, errorMessage = null) }
+        _workspaceState.update { it?.copy(activeAdminTab = tab, globalSearchQuery = "", errorMessage = null) }
         refreshActiveAdminTab()
     }
 
     fun selectMasterTab(tab: MasterTab) {
-        _workspaceState.update { it?.copy(activeMasterTab = tab, errorMessage = null) }
+        _workspaceState.update { it?.copy(activeMasterTab = tab, globalSearchQuery = "", errorMessage = null) }
         refreshActiveMasterTab()
     }
 
     fun selectFinanceTab(tab: FinanceTab) {
-        _workspaceState.update { it?.copy(activeFinanceTab = tab, errorMessage = null) }
+        _workspaceState.update { it?.copy(activeFinanceTab = tab, globalSearchQuery = "", errorMessage = null) }
         refreshFinanceTab()
     }
 
     fun setShowManualJournalDialog(visible: Boolean) {
-        _workspaceState.update { it?.copy(showManualJournalDialog = visible) }
+        _workspaceState.update { it?.copy(showManualJournalDialog = visible, errorMessage = null) }
         if (visible && _workspaceState.value?.chartOfAccounts.isNullOrEmpty()) {
             scope.launch {
                 runCatching { apiClient.listChartOfAccounts() }
@@ -429,7 +474,7 @@ class RootComponent(
         }
     }
 
-    fun selectBranch(branchId: String) {
+    fun selectBranch(branchId: String?) {
         _workspaceState.update { it?.copy(activeBranchId = branchId) }
         refreshActiveScreen()
     }
@@ -452,12 +497,17 @@ class RootComponent(
         _workspaceState.update { it?.copy(globalSearchQuery = q) }
     }
 
+    fun clearSearchAndRefresh() {
+        _workspaceState.update { it?.copy(globalSearchQuery = "") }
+        refreshActiveScreen()
+    }
+
     fun setCreateBranchDialog(visible: Boolean) {
-        _workspaceState.update { it?.copy(showCreateBranchDialog = visible) }
+        _workspaceState.update { it?.copy(showCreateBranchDialog = visible, errorMessage = null) }
     }
 
     fun setActiveMasterModal(modal: String?) {
-        _workspaceState.update { it?.copy(activeMasterModal = modal) }
+        _workspaceState.update { it?.copy(activeMasterModal = modal, errorMessage = null) }
     }
 
     fun refreshActiveScreen(page: Int = 1) {
@@ -490,7 +540,7 @@ class RootComponent(
                 )
                 _workspaceState.update { it?.copy(online = true, loadingData = false, executiveDashboard = dash) }
             }.onFailure { err ->
-                _workspaceState.update { it?.copy(online = false, loadingData = false, errorMessage = err.message ?: "Gagal memuat Dashboard Eksekutif.") }
+                _workspaceState.update { it?.copy(online = !isNetworkOffline(err), loadingData = false, errorMessage = err.message ?: "Gagal memuat Dashboard Eksekutif.") }
             }
         }
     }
@@ -503,7 +553,7 @@ class RootComponent(
                 val kpi = apiClient.getSalesKpiDashboard(branchId = state.activeBranchId)
                 _workspaceState.update { it?.copy(online = true, loadingData = false, salesKpiDashboard = kpi) }
             }.onFailure { err ->
-                _workspaceState.update { it?.copy(online = false, loadingData = false, errorMessage = err.message ?: "Gagal memuat Sales KPI.") }
+                _workspaceState.update { it?.copy(online = !isNetworkOffline(err), loadingData = false, errorMessage = err.message ?: "Gagal memuat Sales KPI.") }
             }
         }
     }
@@ -518,12 +568,12 @@ class RootComponent(
                     branchId = state.activeBranchId,
                     search = state.globalSearchQuery,
                 )
-                val schedules = apiClient.listScheduledReports()
+                val schedules = runCatching { apiClient.listScheduledReports() }.getOrDefault(emptyList())
                 _workspaceState.update {
                     it?.copy(online = true, loadingData = false, activeTabularReport = report, scheduledReports = schedules)
                 }
             }.onFailure { err ->
-                _workspaceState.update { it?.copy(online = false, loadingData = false, errorMessage = err.message ?: "Gagal memuat laporan BI.") }
+                _workspaceState.update { it?.copy(online = !isNetworkOffline(err), loadingData = false, errorMessage = err.message ?: "Gagal memuat laporan BI.") }
             }
         }
     }
@@ -539,6 +589,7 @@ class RootComponent(
                     reportType = state.selectedReportType,
                     format = format,
                     branchId = state.activeBranchId,
+                    search = state.globalSearchQuery,
                 )
                 val ext = if (format == ReportExportFormat.EXCEL) "xlsx" else "pdf"
                 val exportDir = File(System.getProperty("user.home"), "NERP-Exports").apply { mkdirs() }
@@ -603,7 +654,7 @@ class RootComponent(
                 }
             }.onFailure { err ->
                 _workspaceState.update {
-                    it?.copy(online = false, loadingData = false, errorMessage = err.message ?: "Gagal memuat data keuangan.")
+                    it?.copy(online = !isNetworkOffline(err), loadingData = false, errorMessage = err.message ?: "Gagal memuat data keuangan.")
                 }
             }
         }
@@ -696,7 +747,7 @@ class RootComponent(
                     else -> _workspaceState.update { it?.copy(loadingData = false) }
                 }
             }.onFailure { err ->
-                _workspaceState.update { it?.copy(online = false, loadingData = false, errorMessage = err.message ?: "Gagal memuat data operasional.") }
+                _workspaceState.update { it?.copy(online = !isNetworkOffline(err), loadingData = false, errorMessage = err.message ?: "Gagal memuat data operasional.") }
             }
         }
     }
@@ -734,7 +785,14 @@ class RootComponent(
                 apiClient.createBranch(
                     CreateBranchRequest(code, name, address.ifBlank { null }, phone.ifBlank { null }),
                 )
-                _workspaceState.update { it?.copy(showCreateBranchDialog = false, blockingOverlayMessage = null) }
+                val updatedUser = runCatching { apiClient.me() }.getOrNull()
+                _workspaceState.update { st ->
+                    st?.copy(
+                        user = updatedUser ?: st.user,
+                        showCreateBranchDialog = false,
+                        blockingOverlayMessage = null,
+                    )
+                }
                 refreshActiveAdminTab()
             }.onFailure { err ->
                 _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal membuat cabang.") }
@@ -938,7 +996,9 @@ class RootComponent(
                                 online = true,
                                 loadingData = false,
                                 suppliers = items,
+                                suppliersPage = resp.meta?.page ?: page,
                                 suppliersTotal = resp.meta?.totalItems ?: items.size.toLong(),
+                                suppliersTotalPages = resp.meta?.totalPages ?: 1,
                             )
                         }
                     }
@@ -952,13 +1012,16 @@ class RootComponent(
                                 online = true,
                                 loadingData = false,
                                 warehouses = items,
+                                warehousesPage = resp.meta?.page ?: page,
                                 warehousesTotal = resp.meta?.totalItems ?: items.size.toLong(),
+                                warehousesTotalPages = resp.meta?.totalPages ?: 1,
                             )
                         }
                     }
 
                     MasterTab.OrgAndRoutes -> {
-                        val divs = apiClient.listDivisions()
+                        val canBranch = state.user.isSuperAdmin || Permission.ADMIN_BRANCH_VIEW.code in state.user.permissions
+                        val divs = if (canBranch) runCatching { apiClient.listDivisions() }.getOrDefault(emptyList()) else emptyList()
                         val sales = apiClient.listSalesmen().data.orEmpty()
                         val routes = apiClient.listRoutes()
                         _workspaceState.update {
@@ -968,7 +1031,8 @@ class RootComponent(
 
                     MasterTab.PromoAndPayment -> {
                         val promos = apiClient.listPromoGroups()
-                        val methods = runCatching { apiClient.listPaymentMethods() }.getOrDefault(emptyList())
+                        val canCoa = state.user.isSuperAdmin || Permission.MASTER_COA_VIEW.code in state.user.permissions
+                        val methods = if (canCoa) runCatching { apiClient.listPaymentMethods() }.getOrDefault(emptyList()) else emptyList()
                         _workspaceState.update {
                             it?.copy(online = true, loadingData = false, promoGroups = promos, paymentMethods = methods)
                         }
@@ -981,6 +1045,10 @@ class RootComponent(
                     }
                 }
             }.onFailure { err ->
+                if (!isNetworkOffline(err)) {
+                    _workspaceState.update { it?.copy(online = true, loadingData = false, errorMessage = err.message ?: "Gagal memuat Master Data.") }
+                    return@onFailure
+                }
                 // Controlled read-only offline fallback from SQLDelight local cache
                 _workspaceState.update { st ->
                     if (st == null) return@update null
@@ -1042,7 +1110,9 @@ class RootComponent(
                                 online = true,
                                 loadingData = false,
                                 users = items,
+                                usersPage = resp.meta?.page ?: page,
                                 usersTotal = resp.meta?.totalItems ?: items.size.toLong(),
+                                usersTotalPages = resp.meta?.totalPages ?: 1,
                             )
                         }
                     }
@@ -1060,7 +1130,9 @@ class RootComponent(
                                 online = true,
                                 loadingData = false,
                                 auditLogs = items,
+                                auditPage = resp.meta?.page ?: page,
                                 auditTotal = resp.meta?.totalItems ?: items.size.toLong(),
+                                auditTotalPages = resp.meta?.totalPages ?: 1,
                             )
                         }
                     }
@@ -1081,10 +1153,12 @@ class RootComponent(
                     }
 
                     AdminTab.SecurityConfig -> {
+                        val hasUserView = state.user.isSuperAdmin || Permission.ADMIN_USER_VIEW.code in state.user.permissions
+                        val hasAuditView = state.user.isSuperAdmin || Permission.ADMIN_AUDIT_VIEW.code in state.user.permissions
                         val configs = apiClient.listSystemConfigs()
-                        val sessions = apiClient.listActiveSessions()
-                        val logins = apiClient.listLoginHistories()
-                        val notifs = apiClient.listNotifications(state.activeBranchId)
+                        val sessions = if (hasUserView) runCatching { apiClient.listActiveSessions() }.getOrDefault(emptyList()) else emptyList()
+                        val logins = if (hasAuditView) runCatching { apiClient.listLoginHistories() }.getOrDefault(emptyList()) else emptyList()
+                        val notifs = runCatching { apiClient.listNotifications(state.activeBranchId) }.getOrDefault(emptyList())
                         val lic = apiClient.getActiveLicense()
                         _workspaceState.update {
                             it?.copy(
@@ -1102,27 +1176,30 @@ class RootComponent(
                     AdminTab.SystemHealth -> {
                         val h = apiClient.health()
                         val pending = cacheStore.countPendingSync()
-                        val notifs = apiClient.listNotifications(state.activeBranchId)
                         _workspaceState.update {
                             it?.copy(
                                 online = true,
                                 loadingData = false,
                                 health = h,
                                 pendingSyncCount = pending,
-                                notifications = notifs,
                             )
                         }
                     }
                 }
             }.onFailure { err ->
-                val cachedBranches = if (state.activeAdminTab == AdminTab.Branches) cacheStore.getCachedBranches() else null
+                val offline = isNetworkOffline(err)
+                val cachedBranches = if (offline && state.activeAdminTab == AdminTab.Branches) cacheStore.getCachedBranches() else null
                 _workspaceState.update {
                     it?.copy(
-                        online = false,
+                        online = !offline,
                         loadingData = false,
                         branches = cachedBranches ?: it.branches,
-                        errorMessage = "Gagal memuat dari server: ${err.message ?: "Offline"}" +
-                            if (!cachedBranches.isNullOrEmpty()) " (menampilkan ${cachedBranches.size} cabang dari cache lokal SQLite)" else "",
+                        errorMessage = if (!offline) {
+                            err.message ?: "Gagal memuat data administrasi."
+                        } else {
+                            "Gagal memuat dari server: ${err.message ?: "Offline"}" +
+                                if (!cachedBranches.isNullOrEmpty()) " (menampilkan ${cachedBranches.size} cabang dari cache lokal SQLite)" else ""
+                        },
                     )
                 }
             }
@@ -1172,7 +1249,7 @@ class RootComponent(
                     }
                 }
             }.onFailure { err ->
-                _workspaceState.update { it?.copy(online = false, loadingData = false, errorMessage = err.message ?: "Gagal memuat data HRM.") }
+                _workspaceState.update { it?.copy(online = !isNetworkOffline(err), loadingData = false, errorMessage = err.message ?: "Gagal memuat data HRM.") }
             }
         }
     }
@@ -1324,7 +1401,7 @@ class RootComponent(
         }
     }
 
-    fun activateLicense(signedToken: String, includeHardwareFingerprint: Boolean) {
+    fun activateLicense(signedToken: String, includeHardwareFingerprint: Boolean, onSuccess: () -> Unit = {}) {
         val state = _workspaceState.value ?: return
         val clean = signedToken.trim()
         if (clean.isEmpty()) return
@@ -1338,6 +1415,7 @@ class RootComponent(
                     ),
                 )
             }.onSuccess { status ->
+                onSuccess()
                 _workspaceState.update {
                     it?.copy(
                         blockingOverlayMessage = null,

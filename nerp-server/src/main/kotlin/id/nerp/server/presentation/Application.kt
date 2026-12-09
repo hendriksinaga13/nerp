@@ -213,6 +213,36 @@ fun Application.nerpModule(
                 ),
             )
         }
+        exception<io.ktor.server.plugins.BadRequestException> { call, cause ->
+            call.respond(
+                HttpStatusCode.BadRequest,
+                ApiResponse.fail(
+                    code = ErrorCode.VALIDATION_ERROR,
+                    message = cause.cause?.message ?: cause.message ?: "Format permintaan JSON tidak valid.",
+                    requestId = call.callId,
+                ),
+            )
+        }
+        exception<kotlinx.serialization.SerializationException> { call, cause ->
+            call.respond(
+                HttpStatusCode.BadRequest,
+                ApiResponse.fail(
+                    code = ErrorCode.VALIDATION_ERROR,
+                    message = cause.message ?: "Struktur data JSON tidak valid.",
+                    requestId = call.callId,
+                ),
+            )
+        }
+        exception<IllegalArgumentException> { call, cause ->
+            call.respond(
+                HttpStatusCode.BadRequest,
+                ApiResponse.fail(
+                    code = ErrorCode.VALIDATION_ERROR,
+                    message = cause.message ?: "Parameter permintaan tidak valid.",
+                    requestId = call.callId,
+                ),
+            )
+        }
         status(HttpStatusCode.TooManyRequests) { call, _ ->
             call.respond(
                 HttpStatusCode.TooManyRequests,

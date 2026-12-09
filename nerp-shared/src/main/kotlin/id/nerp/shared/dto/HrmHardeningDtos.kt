@@ -552,3 +552,10 @@ data class ActiveLicenseSummaryDto(
     val expiresAtUtc: String? = null,
     val message: String,
 )
+
+@Serializable
+data class RevokeLicenseResponse(
+    val revoked: Boolean,
+    val licenseId: String,
+)
+

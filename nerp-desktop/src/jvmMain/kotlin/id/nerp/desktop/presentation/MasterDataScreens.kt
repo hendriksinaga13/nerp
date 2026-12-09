@@ -47,7 +47,7 @@ import id.nerp.ui.theme.NerpSpace
 @Composable
 fun MasterDataView(state: WorkspaceState, root: RootComponent) {
     val visibleTabs = MasterTab.entries.filter { tab ->
-        tab.requiredPermission == null || state.user.isSuperAdmin || tab.requiredPermission.code in state.user.permissions
+        tab.requiredPermission == null || state.hasPermission(tab.requiredPermission)
     }
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(NerpSpace.md)) {
@@ -56,7 +56,7 @@ fun MasterDataView(state: WorkspaceState, root: RootComponent) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column {
+            Column(Modifier.weight(1f)) {
                 Text("Master Data Perusahaan", style = MaterialTheme.typography.titleLarge)
                 Text(
                     "Produk (min. 3 satuan), harga bertingkat, pelanggan & limit kredit, supplier, gudang, rute distribusi, promo, dan Chart of Accounts.",
@@ -65,42 +65,36 @@ fun MasterDataView(state: WorkspaceState, root: RootComponent) {
                 )
             }
             when (state.activeMasterTab) {
-                MasterTab.Products -> if (canPerm(state, Permission.MASTER_PRODUCT_CREATE)) {
+                MasterTab.Products -> if (state.hasPermission(Permission.MASTER_PRODUCT_CREATE)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(NerpSpace.xs)) {
                         NerpButton("Tambah Kategori", onClick = { root.setActiveMasterModal("CATEGORY") }, kind = ButtonKind.Secondary, size = ButtonSize.Small, icon = NerpIcon.Tambah.painter())
                         NerpButton("Tambah Brand", onClick = { root.setActiveMasterModal("BRAND") }, kind = ButtonKind.Secondary, size = ButtonSize.Small, icon = NerpIcon.Tambah.painter())
                         NerpButton("Tambah Produk", onClick = { root.setActiveMasterModal("PRODUCT") }, icon = NerpIcon.Tambah.painter())
                     }
                 }
-                MasterTab.Customers -> if (canPerm(state, Permission.MASTER_CUSTOMER_MANAGE)) {
+                MasterTab.Customers -> if (state.hasPermission(Permission.MASTER_CUSTOMER_MANAGE)) {
                     NerpButton("Tambah Pelanggan", onClick = { root.setActiveMasterModal("CUSTOMER") }, icon = NerpIcon.Tambah.painter())
                 }
-                MasterTab.Suppliers -> if (canPerm(state, Permission.MASTER_SUPPLIER_MANAGE)) {
+                MasterTab.Suppliers -> if (state.hasPermission(Permission.MASTER_SUPPLIER_MANAGE)) {
                     NerpButton("Tambah Supplier", onClick = { root.setActiveMasterModal("SUPPLIER") }, icon = NerpIcon.Tambah.painter())
                 }
-                MasterTab.Warehouses -> if (canPerm(state, Permission.ADMIN_BRANCH_EDIT)) {
+                MasterTab.Warehouses -> if (state.hasPermission(Permission.ADMIN_BRANCH_EDIT)) {
                     NerpButton("Tambah Gudang", onClick = { root.setActiveMasterModal("WAREHOUSE") }, icon = NerpIcon.Tambah.painter())
                 }
-                MasterTab.ChartOfAccounts -> if (canPerm(state, Permission.MASTER_COA_MANAGE)) {
+                MasterTab.ChartOfAccounts -> if (state.hasPermission(Permission.MASTER_COA_MANAGE)) {
                     NerpButton("Tambah Akun CoA", onClick = { root.setActiveMasterModal("COA") }, icon = NerpIcon.Tambah.painter())
                 }
                 else -> Unit
             }
         }
 
-        // Sub-tab bar
-        Row(horizontalArrangement = Arrangement.spacedBy(NerpSpace.sm)) {
-            visibleTabs.forEach { tab ->
-                val selected = state.activeMasterTab == tab
-                NerpButton(
-                    text = tab.label,
-                    onClick = { root.selectMasterTab(tab) },
-                    kind = if (selected) ButtonKind.Primary else ButtonKind.Secondary,
-                    size = ButtonSize.Small,
-                    icon = tab.icon.painter(),
-                )
-            }
-        }
+        ScrollableSubTabBar(
+            tabs = visibleTabs,
+            selectedTab = state.activeMasterTab,
+            labelOf = { it.label },
+            iconOf = { it.icon },
+            onSelect = { root.selectMasterTab(it) },
+        )
 
         if (state.errorMessage != null) {
             NerpErrorBanner(message = state.errorMessage, onRetry = { root.refreshActiveMasterTab() })
@@ -134,7 +128,7 @@ fun MasterDataView(state: WorkspaceState, root: RootComponent) {
                             Modifier.weight(0.9f),
                             style = MaterialTheme.typography.bodySmall,
                         )
-                        Text("Rp ${p.defaultSellPrice.toPlainDecimalString()}", Modifier.width(150.dp), style = NerpNumberStyle)
+                        Text(formatRupiah(p.defaultSellPrice), Modifier.width(150.dp), style = NerpNumberStyle)
                     },
                 )
             }
@@ -161,7 +155,7 @@ fun MasterDataView(state: WorkspaceState, root: RootComponent) {
                             Text(c.name, style = MaterialTheme.typography.bodyMedium)
                             Text("${c.city ?: "-"} • Tempo ${c.creditDays} hari", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        Text("Rp ${c.creditLimit.toPlainDecimalString()}", Modifier.width(160.dp), style = NerpNumberStyle)
+                        Text(formatRupiah(c.creditLimit), Modifier.width(160.dp), style = NerpNumberStyle)
                         Box(Modifier.width(120.dp)) {
                             NerpStatusBadge(
                                 label = if (c.isCreditBlocked) "Blokir Kredit" else "Aktif",
@@ -178,10 +172,10 @@ fun MasterDataView(state: WorkspaceState, root: RootComponent) {
                     loading = state.loadingData,
                     emptyTitle = "Belum ada supplier",
                     emptySubtitle = "Tambahkan pemasok beserta termin pembayaran dan rekening bank.",
-                    page = 1,
-                    totalPages = 1,
+                    page = state.suppliersPage,
+                    totalPages = state.suppliersTotalPages,
                     totalItems = state.suppliersTotal,
-                    onPageChange = {},
+                    onPageChange = { root.refreshActiveMasterTab(it) },
                     header = {
                         Text("Kode", Modifier.width(120.dp), style = MaterialTheme.typography.labelLarge)
                         Text("Nama Supplier", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
@@ -203,10 +197,10 @@ fun MasterDataView(state: WorkspaceState, root: RootComponent) {
                     loading = state.loadingData,
                     emptyTitle = "Belum ada gudang",
                     emptySubtitle = "Tambahkan gudang per cabang (MAIN, TRANSIT, CANVAS, RETURN).",
-                    page = 1,
-                    totalPages = 1,
+                    page = state.warehousesPage,
+                    totalPages = state.warehousesTotalPages,
                     totalItems = state.warehousesTotal,
-                    onPageChange = {},
+                    onPageChange = { root.refreshActiveMasterTab(it) },
                     header = {
                         Text("Kode", Modifier.width(120.dp), style = MaterialTheme.typography.labelLarge)
                         Text("Nama Gudang", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
@@ -301,11 +295,23 @@ fun MasterDataView(state: WorkspaceState, root: RootComponent) {
 
     // Active Create Modals
     when (state.activeMasterModal) {
-        "CATEGORY" -> CreateCategoryModal(
+        "CATEGORY" -> CodeNameCreateDialog(
+            title = "Tambah Kategori Produk",
+            codeLabel = "Kode Kategori (mis. FNB, ATK, UMUM)",
+            nameLabel = "Nama Kategori (mis. Makanan & Minuman)",
+            confirmText = "Simpan Kategori",
+            errorMessage = state.errorMessage,
+            submitting = state.blockingOverlayMessage != null,
             onDismiss = { root.setActiveMasterModal(null) },
             onSubmit = { code, name -> root.createCategory(code, name) },
         )
-        "BRAND" -> CreateBrandModal(
+        "BRAND" -> CodeNameCreateDialog(
+            title = "Tambah Brand / Merek Produk",
+            codeLabel = "Kode Brand (mis. NAGA, INDF, UMUM)",
+            nameLabel = "Nama Brand / Merek",
+            confirmText = "Simpan Brand",
+            errorMessage = state.errorMessage,
+            submitting = state.blockingOverlayMessage != null,
             onDismiss = { root.setActiveMasterModal(null) },
             onSubmit = { code, name -> root.createBrand(code, name) },
         )
@@ -317,68 +323,10 @@ fun MasterDataView(state: WorkspaceState, root: RootComponent) {
             onSubmit = root::createProduct,
         )
         "CUSTOMER" -> CreateCustomerModal(state = state, onDismiss = { root.setActiveMasterModal(null) }, onSubmit = root::createCustomer)
-        "SUPPLIER" -> CreateSupplierModal(onDismiss = { root.setActiveMasterModal(null) }, onSubmit = root::createSupplier)
+        "SUPPLIER" -> CreateSupplierModal(state = state, onDismiss = { root.setActiveMasterModal(null) }, onSubmit = root::createSupplier)
         "WAREHOUSE" -> CreateWarehouseModal(state = state, onDismiss = { root.setActiveMasterModal(null) }, onSubmit = root::createWarehouse)
-        "COA" -> CreateCoaModal(onDismiss = { root.setActiveMasterModal(null) }, onSubmit = root::createCoa)
+        "COA" -> CreateCoaModal(state = state, onDismiss = { root.setActiveMasterModal(null) }, onSubmit = root::createCoa)
     }
-}
-
-@Composable
-private fun CreateCategoryModal(
-    onDismiss: () -> Unit,
-    onSubmit: (String, String) -> Unit,
-) {
-    var code by remember { mutableStateOf("") }
-    var name by remember { mutableStateOf("") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = NerpShapes.dialog,
-        title = { Text("Tambah Kategori Produk", style = MaterialTheme.typography.titleMedium) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(NerpSpace.sm)) {
-                OutlinedTextField(value = code, onValueChange = { code = it.uppercase() }, label = { Text("Kode Kategori (mis. FNB, ATK, UMUM)") }, singleLine = true)
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nama Kategori (mis. Makanan & Minuman)") }, singleLine = true)
-            }
-        },
-        confirmButton = {
-            NerpButton(
-                text = "Simpan Kategori",
-                onClick = { onSubmit(code, name) },
-                enabled = code.trim().length >= 2 && name.trim().length >= 2,
-            )
-        },
-        dismissButton = { NerpButton("Batal", onClick = onDismiss, kind = ButtonKind.Secondary) },
-    )
-}
-
-@Composable
-private fun CreateBrandModal(
-    onDismiss: () -> Unit,
-    onSubmit: (String, String) -> Unit,
-) {
-    var code by remember { mutableStateOf("") }
-    var name by remember { mutableStateOf("") }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = NerpShapes.dialog,
-        title = { Text("Tambah Brand / Merek Produk", style = MaterialTheme.typography.titleMedium) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(NerpSpace.sm)) {
-                OutlinedTextField(value = code, onValueChange = { code = it.uppercase() }, label = { Text("Kode Brand (mis. NAGA, INDF, UMUM)") }, singleLine = true)
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nama Brand / Merek") }, singleLine = true)
-            }
-        },
-        confirmButton = {
-            NerpButton(
-                text = "Simpan Brand",
-                onClick = { onSubmit(code, name) },
-                enabled = code.trim().length >= 2 && name.trim().length >= 2,
-            )
-        },
-        dismissButton = { NerpButton("Batal", onClick = onDismiss, kind = ButtonKind.Secondary) },
-    )
 }
 
 @Composable
@@ -410,6 +358,9 @@ private fun CreateProductModal(
         title = { Text("Tambah Produk (Minimal 3 Satuan)", style = MaterialTheme.typography.titleMedium) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(NerpSpace.sm)) {
+                if (state.errorMessage != null) {
+                    Text(state.errorMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
                 OutlinedTextField(value = sku, onValueChange = { sku = it }, label = { Text("SKU Produk") }, singleLine = true)
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nama Produk") }, singleLine = true)
 
@@ -477,7 +428,7 @@ private fun CreateProductModal(
             NerpButton(
                 text = "Simpan Produk",
                 onClick = { onSubmit(sku, name, catId, brandId, buyPrice, sellPrice, pcsId, boxId, mult2, ctnId, mult3) },
-                enabled = sku.length >= 2 && name.length >= 2 && catId.isNotEmpty() && brandId.isNotEmpty() && pcsId.isNotEmpty() && boxId.isNotEmpty() && ctnId.isNotEmpty(),
+                enabled = state.blockingOverlayMessage == null && sku.length >= 2 && name.length >= 2 && catId.isNotEmpty() && brandId.isNotEmpty() && pcsId.isNotEmpty() && boxId.isNotEmpty() && ctnId.isNotEmpty(),
             )
         },
         dismissButton = { NerpButton("Batal", onClick = onDismiss, kind = ButtonKind.Secondary) },
@@ -503,6 +454,9 @@ private fun CreateCustomerModal(
         title = { Text("Tambah Pelanggan Baru", style = MaterialTheme.typography.titleMedium) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(NerpSpace.sm)) {
+                if (state.errorMessage != null) {
+                    Text(state.errorMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
                 OutlinedTextField(value = code, onValueChange = { code = it }, label = { Text("Kode Pelanggan") }, singleLine = true)
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nama Outlet / Perusahaan") }, singleLine = true)
                 OutlinedTextField(value = creditLimit, onValueChange = { creditLimit = it }, label = { Text("Limit Kredit (IDR)") }, singleLine = true)
@@ -513,7 +467,7 @@ private fun CreateCustomerModal(
             NerpButton(
                 text = "Simpan Pelanggan",
                 onClick = { onSubmit(code, name, groupId, branchId, creditLimit, creditDays.toIntOrNull() ?: 30) },
-                enabled = code.length >= 2 && name.length >= 2 && groupId.isNotEmpty() && branchId.isNotEmpty(),
+                enabled = state.blockingOverlayMessage == null && code.length >= 2 && name.length >= 2 && groupId.isNotEmpty() && branchId.isNotEmpty(),
             )
         },
         dismissButton = { NerpButton("Batal", onClick = onDismiss, kind = ButtonKind.Secondary) },
@@ -522,6 +476,7 @@ private fun CreateCustomerModal(
 
 @Composable
 private fun CreateSupplierModal(
+    state: WorkspaceState,
     onDismiss: () -> Unit,
     onSubmit: (String, String, String, Int) -> Unit,
 ) {
@@ -536,6 +491,9 @@ private fun CreateSupplierModal(
         title = { Text("Tambah Supplier Baru", style = MaterialTheme.typography.titleMedium) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(NerpSpace.sm)) {
+                if (state.errorMessage != null) {
+                    Text(state.errorMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
                 OutlinedTextField(value = code, onValueChange = { code = it }, label = { Text("Kode Supplier") }, singleLine = true)
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nama Supplier") }, singleLine = true)
                 OutlinedTextField(value = city, onValueChange = { city = it }, label = { Text("Kota") }, singleLine = true)
@@ -546,7 +504,7 @@ private fun CreateSupplierModal(
             NerpButton(
                 text = "Simpan Supplier",
                 onClick = { onSubmit(code, name, city, termDays.toIntOrNull() ?: 30) },
-                enabled = code.length >= 2 && name.length >= 2,
+                enabled = state.blockingOverlayMessage == null && code.length >= 2 && name.length >= 2,
             )
         },
         dismissButton = { NerpButton("Batal", onClick = onDismiss, kind = ButtonKind.Secondary) },
@@ -569,6 +527,9 @@ private fun CreateWarehouseModal(
         title = { Text("Tambah Gudang Baru", style = MaterialTheme.typography.titleMedium) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(NerpSpace.sm)) {
+                if (state.errorMessage != null) {
+                    Text(state.errorMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
                 OutlinedTextField(value = code, onValueChange = { code = it }, label = { Text("Kode Gudang (mis. GDG-01)") }, singleLine = true)
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nama Gudang") }, singleLine = true)
             }
@@ -577,7 +538,7 @@ private fun CreateWarehouseModal(
             NerpButton(
                 text = "Simpan Gudang",
                 onClick = { onSubmit(branchId, code, name, WarehouseType.MAIN) },
-                enabled = code.length >= 2 && name.length >= 2 && branchId.isNotEmpty(),
+                enabled = state.blockingOverlayMessage == null && code.length >= 2 && name.length >= 2 && branchId.isNotEmpty(),
             )
         },
         dismissButton = { NerpButton("Batal", onClick = onDismiss, kind = ButtonKind.Secondary) },
@@ -586,6 +547,7 @@ private fun CreateWarehouseModal(
 
 @Composable
 private fun CreateCoaModal(
+    state: WorkspaceState,
     onDismiss: () -> Unit,
     onSubmit: (String, String, AccountType, NormalBalance, Boolean) -> Unit,
 ) {
@@ -598,6 +560,9 @@ private fun CreateCoaModal(
         title = { Text("Tambah Akun Chart of Accounts", style = MaterialTheme.typography.titleMedium) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(NerpSpace.sm)) {
+                if (state.errorMessage != null) {
+                    Text(state.errorMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
                 OutlinedTextField(value = code, onValueChange = { code = it }, label = { Text("Kode Akun (mis. 6-3000)") }, singleLine = true)
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nama Akun") }, singleLine = true)
             }
@@ -606,12 +571,9 @@ private fun CreateCoaModal(
             NerpButton(
                 text = "Simpan Akun",
                 onClick = { onSubmit(code, name, AccountType.EXPENSE, NormalBalance.DEBIT, true) },
-                enabled = code.length >= 2 && name.length >= 2,
+                enabled = state.blockingOverlayMessage == null && code.length >= 2 && name.length >= 2,
             )
         },
         dismissButton = { NerpButton("Batal", onClick = onDismiss, kind = ButtonKind.Secondary) },
     )
 }
-
-private fun canPerm(state: WorkspaceState, permission: Permission): Boolean =
-    state.user.isSuperAdmin || permission.code in state.user.permissions

@@ -20,10 +20,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import id.nerp.desktop.application.AdminTab
 import id.nerp.desktop.application.RootComponent
+import id.nerp.desktop.application.SidebarModule
 import id.nerp.desktop.application.WorkspaceState
 import id.nerp.shared.domain.Permission
-import id.nerp.shared.dto.AlertSeverity
 import id.nerp.shared.dto.DashboardGranularity
 import id.nerp.shared.dto.ReportExportFormat
 import id.nerp.shared.dto.ReportType
@@ -44,6 +45,7 @@ import id.nerp.ui.components.painter
 import id.nerp.ui.theme.NerpNumberStyle
 import id.nerp.ui.theme.NerpPalette
 import id.nerp.ui.theme.NerpSpace
+import id.nerp.ui.theme.NerpThemeTokens
 
 // =============================================================================
 // Module 01: Executive Dashboard
@@ -89,20 +91,20 @@ fun ExecutiveDashboardView(state: WorkspaceState, root: RootComponent) {
         if (dash != null) {
             // Row 1 KPI Tiles
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(NerpSpace.md)) {
-                ExecMetricTile("Total Penjualan (DPP)", "Rp ${dash.totalSales.toPlainDecimalString()}", "Growth: ${dash.salesGrowthPercent}%", Modifier.weight(1f))
-                ExecMetricTile("Total Pembelian", "Rp ${dash.totalPurchases.toPlainDecimalString()}", "${dash.dateFrom}..${dash.dateTo}", Modifier.weight(1f))
-                ExecMetricTile("Gross Profit (${dash.grossMarginPercent}%)", "Rp ${dash.grossProfit.toPlainDecimalString()}", "Net Profit: Rp ${dash.netProfit.toPlainDecimalString()}", Modifier.weight(1f))
-                ExecMetricTile("Saldo Kas & Bank", "Rp ${dash.cashAndBankBalance.toPlainDecimalString()}", "Valuasi Stok: Rp ${dash.inventoryValuation.toPlainDecimalString()}", Modifier.weight(1f))
+                NerpMetricCard("Total Penjualan (DPP)", formatRupiah(dash.totalSales), Modifier.weight(1f), subtitle = "Growth: ${dash.salesGrowthPercent}%")
+                NerpMetricCard("Total Pembelian", formatRupiah(dash.totalPurchases), Modifier.weight(1f), subtitle = "${dash.dateFrom}..${dash.dateTo}")
+                NerpMetricCard("Gross Profit (${dash.grossMarginPercent}%)", formatRupiah(dash.grossProfit), Modifier.weight(1f), subtitle = "Net Profit: ${formatRupiah(dash.netProfit)}")
+                NerpMetricCard("Saldo Kas & Bank", formatRupiah(dash.cashAndBankBalance), Modifier.weight(1f), subtitle = "Valuasi Stok: ${formatRupiah(dash.inventoryValuation)}")
             }
 
             // Row 2 AR/AP + Target vs Realization
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(NerpSpace.md)) {
-                ExecMetricTile("Total Piutang (AR)", "Rp ${dash.totalReceivable.toPlainDecimalString()}", "Overdue: Rp ${dash.overdueReceivable.toPlainDecimalString()}", Modifier.weight(1f))
-                ExecMetricTile("Total Hutang (AP)", "Rp ${dash.totalPayable.toPlainDecimalString()}", "Overdue: Rp ${dash.overduePayable.toPlainDecimalString()}", Modifier.weight(1f))
+                NerpMetricCard("Total Piutang (AR)", formatRupiah(dash.totalReceivable), Modifier.weight(1f), subtitle = "Overdue: ${formatRupiah(dash.overdueReceivable)}")
+                NerpMetricCard("Total Hutang (AP)", formatRupiah(dash.totalPayable), Modifier.weight(1f), subtitle = "Overdue: ${formatRupiah(dash.overduePayable)}")
                 NerpTargetProgressBar(
                     label = "Target vs Realisasi Penjualan",
-                    actualText = "Rp ${dash.totalSales.toPlainDecimalString()}",
-                    targetText = "Rp ${dash.salesTarget.toPlainDecimalString()}",
+                    actualText = formatRupiah(dash.totalSales),
+                    targetText = formatRupiah(dash.salesTarget),
                     percentValue = dash.targetAchievementPercent.toDoubleOrNull() ?: 0.0,
                     modifier = Modifier.weight(2f),
                 )
@@ -126,14 +128,14 @@ fun ExecutiveDashboardView(state: WorkspaceState, root: RootComponent) {
                 NerpHorizontalBarChart(
                     title = "Produk Terlaris",
                     items = dash.topProducts.map {
-                        "${it.sku} ${it.productName}" to (it.netSales.normalized.toDouble() to "Rp ${it.netSales.toPlainDecimalString()}")
+                        "${it.sku} ${it.productName}" to (it.netSales.normalized.toDouble() to formatRupiah(it.netSales))
                     },
                     accentColor = NerpPalette.Orange500,
                     modifier = Modifier.weight(1f),
                 )
             }
 
-            // Branch Performance & Intelligent Alerts
+            // Branch Performance & Intelligent Alerts (ringkasan maks 5 + tautan ke Pusat Notifikasi)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(NerpSpace.md)) {
                 NerpCard(Modifier.weight(1f)) {
                     Column(Modifier.padding(NerpSpace.md), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -145,7 +147,7 @@ fun ExecutiveDashboardView(state: WorkspaceState, root: RootComponent) {
                             dash.branchPerformances.forEach { b ->
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                     Text("${b.branchCode} — ${b.branchName}", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                                    Text("Rp ${b.actualOmzet.toPlainDecimalString()} (${b.achievementPercent}%)", style = NerpNumberStyle)
+                                    Text("${formatRupiah(b.actualOmzet)} (${b.achievementPercent}%)", style = NerpNumberStyle)
                                 }
                             }
                         }
@@ -154,25 +156,35 @@ fun ExecutiveDashboardView(state: WorkspaceState, root: RootComponent) {
 
                 NerpCard(Modifier.weight(1f)) {
                     Column(Modifier.padding(NerpSpace.md), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Peringatan & Aktivitas Penting (${dash.alerts.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Ringkasan Peringatan Kritis (${dash.alerts.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            if (state.hasPermission(Permission.ADMIN_SYSTEM_CONFIG)) {
+                                NerpButton(
+                                    text = "Pusat Notifikasi",
+                                    onClick = {
+                                        root.selectModule(SidebarModule.SystemAdmin)
+                                        root.selectAdminTab(AdminTab.SecurityConfig)
+                                    },
+                                    kind = ButtonKind.Secondary,
+                                    size = ButtonSize.Small,
+                                )
+                            }
+                        }
                         HorizontalDivider()
                         if (dash.alerts.isEmpty()) {
-                            Text("Seluruh indikator operasional berada dalam batas aman.", style = MaterialTheme.typography.bodySmall, color = NerpPalette.Success)
+                            Text("Seluruh indikator operasional berada dalam batas aman.", style = MaterialTheme.typography.bodySmall, color = NerpThemeTokens.colors.success)
                         } else {
-                            dash.alerts.take(6).forEach { a ->
+                            dash.alerts.take(5).forEach { a ->
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
                                         Text(a.title, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
                                         Text(a.detail, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
-                                    NerpStatusBadge(
-                                        a.severity.name,
-                                        when (a.severity) {
-                                            AlertSeverity.CRITICAL -> BadgeTone.Danger
-                                            AlertSeverity.WARNING -> BadgeTone.Warning
-                                            AlertSeverity.INFO -> BadgeTone.Info
-                                        },
-                                    )
+                                    NerpStatusBadge(a.severity.name, severityToBadgeTone(a.severity.name))
                                 }
                             }
                         }
@@ -203,10 +215,10 @@ fun SalesKpiView(state: WorkspaceState, root: RootComponent) {
 
         if (kpi != null) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(NerpSpace.md)) {
-                ExecMetricTile("Realisasi Omzet", "Rp ${kpi.totalActualOmzet.toPlainDecimalString()}", "Target: Rp ${kpi.totalTargetOmzet.toPlainDecimalString()} (${kpi.overallAchievementPercent}%)", Modifier.weight(1.2f))
-                ExecMetricTile("EC / OA", "${kpi.totalEffectiveCalls} EC / ${kpi.totalOutletActive} OA", "Strike Rate: ${kpi.overallStrikeRatePercent}%", Modifier.weight(1f))
-                ExecMetricTile("Average Order Value", "Rp ${kpi.overallAov.toPlainDecimalString()}", "Gross Margin: ${kpi.overallGrossMarginPercent}%", Modifier.weight(1f))
-                ExecMetricTile("Sales Growth", "${kpi.overallGrowthPercent}%", "vs Periode Sebelumnya", Modifier.weight(0.9f))
+                NerpMetricCard("Realisasi Omzet", formatRupiah(kpi.totalActualOmzet), Modifier.weight(1.2f), subtitle = "Target: ${formatRupiah(kpi.totalTargetOmzet)} (${kpi.overallAchievementPercent}%)")
+                NerpMetricCard("EC / OA", "${kpi.totalEffectiveCalls} EC / ${kpi.totalOutletActive} OA", Modifier.weight(1f), subtitle = "Strike Rate: ${kpi.overallStrikeRatePercent}%")
+                NerpMetricCard("Average Order Value", formatRupiah(kpi.overallAov), Modifier.weight(1f), subtitle = "Gross Margin: ${kpi.overallGrossMarginPercent}%")
+                NerpMetricCard("Sales Growth", "${kpi.overallGrowthPercent}%", Modifier.weight(0.9f), subtitle = "vs Periode Sebelumnya")
             }
 
             // Salesman Ranking Table
@@ -220,9 +232,9 @@ fun SalesKpiView(state: WorkspaceState, root: RootComponent) {
                         kpi.salesmanRankings.forEach { sm ->
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Text("#${sm.rank} ${sm.salesmanCode} — ${sm.salesmanName} (${sm.branchCode})", Modifier.weight(1.4f), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                Text("Rp ${sm.actualOmzet.toPlainDecimalString()} (${sm.achievementPercent}%)", Modifier.width(210.dp), style = NerpNumberStyle)
+                                Text("${formatRupiah(sm.actualOmzet)} (${sm.achievementPercent}%)", Modifier.width(210.dp), style = NerpNumberStyle)
                                 Text("EC ${sm.effectiveCalls} | OA ${sm.outletActive} | SR ${sm.strikeRatePercent}%", Modifier.width(210.dp), style = NerpNumberStyle)
-                                Text("AOV Rp ${sm.averageOrderValue.toPlainDecimalString()}", Modifier.width(160.dp), style = NerpNumberStyle)
+                                Text("AOV ${formatRupiah(sm.averageOrderValue)}", Modifier.width(160.dp), style = NerpNumberStyle)
                             }
                         }
                     }
@@ -245,7 +257,7 @@ fun SalesKpiView(state: WorkspaceState, root: RootComponent) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ReportingBiView(state: WorkspaceState, root: RootComponent) {
-    val canExport = state.user.isSuperAdmin || Permission.REPORT_EXPORT.code in state.user.permissions
+    val canExport = state.hasPermission(Permission.REPORT_EXPORT)
     val report = state.activeTabularReport
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(NerpSpace.md)) {
@@ -254,7 +266,7 @@ fun ReportingBiView(state: WorkspaceState, root: RootComponent) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column {
+            Column(Modifier.weight(1f)) {
                 Text("Pusat Pelaporan & Business Intelligence (12 Laporan)", style = MaterialTheme.typography.titleLarge)
                 Text(
                     "Filter dinamis, rekonsiliasi data sumber, ekspor Excel (.xlsx) & PDF (.pdf), serta Scheduled Reports Quartz.",
@@ -322,7 +334,7 @@ fun ReportingBiView(state: WorkspaceState, root: RootComponent) {
             if (report.summaryMetrics.isNotEmpty()) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(NerpSpace.md)) {
                     report.summaryMetrics.take(4).forEach { m ->
-                        ExecMetricTile(m.label, m.value, report.reconciliationNote.take(42), Modifier.weight(1f))
+                        NerpMetricCard(m.label, m.value, Modifier.weight(1f), subtitle = report.reconciliationNote.take(42))
                     }
                 }
             }
@@ -356,17 +368,6 @@ fun ReportingBiView(state: WorkspaceState, root: RootComponent) {
 }
 
 @Composable
-private fun ExecMetricTile(title: String, value: String, subtitle: String, modifier: Modifier = Modifier) {
-    NerpCard(modifier) {
-        Column(Modifier.padding(NerpSpace.md), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(title, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(value, style = NerpNumberStyle, fontWeight = FontWeight.Bold)
-            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
-
-@Composable
 private fun ParetoCard(
     title: String,
     items: List<id.nerp.shared.dto.ParetoItemDto>,
@@ -386,7 +387,7 @@ private fun ParetoCard(
                             Text("Share ${p.sharePercent}% | Kumulatif ${p.cumulativePercent}%", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text("Rp ${p.amount.toPlainDecimalString()}", style = NerpNumberStyle)
+                            Text(formatRupiah(p.amount), style = NerpNumberStyle)
                             NerpStatusBadge(
                                 "KELAS ${p.paretoClass}",
                                 when (p.paretoClass) {

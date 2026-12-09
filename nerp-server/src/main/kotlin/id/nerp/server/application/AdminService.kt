@@ -7,6 +7,7 @@ import id.nerp.server.domain.BranchAccessDeniedException
 import id.nerp.server.domain.BranchEntity
 import id.nerp.server.domain.BranchRepository
 import id.nerp.server.domain.ConflictException
+import id.nerp.server.domain.ForbiddenException
 import id.nerp.server.domain.PageResult
 import id.nerp.server.domain.RequestContext
 import id.nerp.server.domain.RoleRepository
@@ -177,13 +178,24 @@ class AdminService(
         if (roles.size != req.roleCodes.map { it.trim().uppercase() }.distinct().size) {
             throw ValidationException("Terdapat kode role yang tidak ditemukan.")
         }
+        val assigningSuperAdmin = roles.any { it.code == "SUPER_ADMIN" }
+        if (assigningSuperAdmin && !principal.isSuperAdmin) {
+            throw ForbiddenException(message = "Hanya Super Administrator yang berhak menetapkan role SUPER_ADMIN.")
+        }
 
         val existingBranches = branchRepo.findByIds(parsedBranches.toSet())
         if (existingBranches.size != parsedBranches.distinct().size) {
             throw ValidationException("Terdapat cabang yang tidak ditemukan.")
         }
 
-        val defaultBranch = req.defaultBranchId?.let(UUID::fromString) ?: parsedBranches.first()
+        val defaultBranch = req.defaultBranchId?.takeIf { it.isNotBlank() }?.let { raw ->
+            runCatching { UUID.fromString(raw) }.getOrElse {
+                throw ValidationException("Format defaultBranchId tidak valid.", listOf(FieldError("defaultBranchId", raw)))
+            }
+        } ?: parsedBranches.first()
+        if (defaultBranch !in parsedBranches) {
+            throw ValidationException("defaultBranchId harus termasuk dalam daftar branchIds pengguna.")
+        }
 
         return tx.inTransaction {
             val entity = UserEntity(
@@ -193,7 +205,7 @@ class AdminService(
                 email = email,
                 passwordHash = passwordHasher.hash(req.password),
                 isActive = true,
-                isSuperAdmin = roles.any { it.code == "SUPER_ADMIN" },
+                isSuperAdmin = assigningSuperAdmin,
                 failedLoginAttempts = 0,
                 lockedUntil = null,
                 version = 0L,

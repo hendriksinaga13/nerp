@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -26,7 +25,6 @@ import id.nerp.ui.components.BadgeTone
 import id.nerp.ui.components.ButtonKind
 import id.nerp.ui.components.ButtonSize
 import id.nerp.ui.components.NerpButton
-import id.nerp.ui.components.NerpCard
 import id.nerp.ui.components.NerpDataGrid
 import id.nerp.ui.components.NerpErrorBanner
 import id.nerp.ui.components.NerpStatusBadge
@@ -40,10 +38,10 @@ fun InventoryView(state: WorkspaceState, root: RootComponent) {
 
         state.inventorySummary?.let { s ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(NerpSpace.md)) {
-                MetricTile("Total On-Hand (Base)", s.totalOnHandBaseQty, Modifier.weight(1f))
-                MetricTile("Stok Ter-reservasi", s.totalReservedBaseQty, Modifier.weight(1f))
-                MetricTile("Stok Tersedia", s.totalAvailableBaseQty, Modifier.weight(1f))
-                MetricTile("Nilai Persediaan", "Rp ${s.totalValuationAmount.toPlainDecimalString()}", Modifier.weight(1.3f))
+                NerpMetricCard("Total On-Hand (Base)", s.totalOnHandBaseQty, Modifier.weight(1f))
+                NerpMetricCard("Stok Ter-reservasi", s.totalReservedBaseQty, Modifier.weight(1f))
+                NerpMetricCard("Stok Tersedia", s.totalAvailableBaseQty, Modifier.weight(1f), subtitle = if (s.lowStockProductCount > 0) "${s.lowStockProductCount} produk stok rendah" else null)
+                NerpMetricCard("Nilai Persediaan", formatRupiah(s.totalValuationAmount), Modifier.weight(1.3f))
             }
         }
 
@@ -78,7 +76,7 @@ fun InventoryView(state: WorkspaceState, root: RootComponent) {
                 }
                 Text(b.expiredDate ?: "-", Modifier.width(110.dp), style = NerpNumberStyle)
                 Text("${b.onHandQty} / ${b.reservedQty} / ${b.availableQty}", Modifier.width(190.dp), style = NerpNumberStyle)
-                Text("Rp ${b.valuationAmount.toPlainDecimalString()}", Modifier.width(150.dp), style = NerpNumberStyle)
+                Text(formatRupiah(b.valuationAmount), Modifier.width(150.dp), style = NerpNumberStyle)
             },
         )
     }
@@ -86,7 +84,7 @@ fun InventoryView(state: WorkspaceState, root: RootComponent) {
 
 @Composable
 fun PurchasingView(state: WorkspaceState, root: RootComponent) {
-    val canApprove = state.user.isSuperAdmin || Permission.PURCHASING_ORDER_APPROVE.code in state.user.permissions
+    val canApprove = state.hasPermission(Permission.PURCHASING_ORDER_APPROVE)
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(NerpSpace.md)) {
         Text("Pengadaan & Pembelian (P2P + Three-Way Matching)", style = MaterialTheme.typography.titleLarge)
         if (state.errorMessage != null) {
@@ -115,7 +113,7 @@ fun PurchasingView(state: WorkspaceState, root: RootComponent) {
                     Text(po.orderDate, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Text("${po.supplierName} (${po.items.size} item)", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                Text("Rp ${po.grandTotal.toPlainDecimalString()}", Modifier.width(160.dp), style = NerpNumberStyle)
+                Text(formatRupiah(po.grandTotal), Modifier.width(160.dp), style = NerpNumberStyle)
                 Box(Modifier.width(140.dp)) { NerpStatusBadge(po.status.name, docStatusTone(po.status)) }
                 Box(Modifier.width(110.dp)) {
                     if (po.status == DocumentStatus.PENDING_APPROVAL && canApprove) {
@@ -129,7 +127,7 @@ fun PurchasingView(state: WorkspaceState, root: RootComponent) {
 
 @Composable
 fun SalesView(state: WorkspaceState, root: RootComponent) {
-    val canApprove = state.user.isSuperAdmin || Permission.SALES_ORDER_APPROVE.code in state.user.permissions
+    val canApprove = state.hasPermission(Permission.SALES_ORDER_APPROVE)
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(NerpSpace.md)) {
         Text("Penjualan & Distribusi (SO / Taking Order / Canvas)", style = MaterialTheme.typography.titleLarge)
         if (state.errorMessage != null) {
@@ -163,7 +161,7 @@ fun SalesView(state: WorkspaceState, root: RootComponent) {
                         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                     }
                 }
-                Text("Rp ${so.grandTotal.toPlainDecimalString()}", Modifier.width(160.dp), style = NerpNumberStyle)
+                Text(formatRupiah(so.grandTotal), Modifier.width(160.dp), style = NerpNumberStyle)
                 Box(Modifier.width(145.dp)) { NerpStatusBadge(so.status.name, docStatusTone(so.status)) }
                 Box(Modifier.width(110.dp)) {
                     if (so.status == DocumentStatus.PENDING_APPROVAL && canApprove) {
@@ -196,7 +194,7 @@ fun ReceivableView(state: WorkspaceState, root: RootComponent) {
             header = {
                 Text("Invoice / Jatuh Tempo", Modifier.width(190.dp), style = MaterialTheme.typography.labelLarge)
                 Text("Pelanggan", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-                Text("Tagihan / Terbayar", Modifier.width(190.dp), style = MaterialTheme.typography.labelLarge)
+                Text("Tagihan / Terbayar", Modifier.width(210.dp), style = MaterialTheme.typography.labelLarge)
                 Text("Sisa Piutang", Modifier.width(150.dp), style = MaterialTheme.typography.labelLarge)
                 Text("Status", Modifier.width(100.dp), style = MaterialTheme.typography.labelLarge)
             },
@@ -206,8 +204,8 @@ fun ReceivableView(state: WorkspaceState, root: RootComponent) {
                     Text("JT: ${ar.dueDate}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Text(ar.customerName, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                Text("Rp ${ar.originalAmount.toPlainDecimalString()} / ${ar.paidAmount.toPlainDecimalString()}", Modifier.width(190.dp), style = NerpNumberStyle)
-                Text("Rp ${ar.balanceAmount.toPlainDecimalString()}", Modifier.width(150.dp), style = NerpNumberStyle, fontWeight = FontWeight.SemiBold)
+                Text("${formatRupiah(ar.originalAmount)} / ${formatRupiah(ar.paidAmount)}", Modifier.width(210.dp), style = NerpNumberStyle)
+                Text(formatRupiah(ar.balanceAmount), Modifier.width(150.dp), style = NerpNumberStyle, fontWeight = FontWeight.SemiBold)
                 Box(Modifier.width(100.dp)) { NerpStatusBadge(ar.status.name, ledgerTone(ar.status)) }
             },
         )
@@ -235,7 +233,7 @@ fun PayableView(state: WorkspaceState, root: RootComponent) {
             header = {
                 Text("Invoice / Jatuh Tempo", Modifier.width(190.dp), style = MaterialTheme.typography.labelLarge)
                 Text("Supplier", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-                Text("Tagihan / Terbayar", Modifier.width(190.dp), style = MaterialTheme.typography.labelLarge)
+                Text("Tagihan / Terbayar", Modifier.width(210.dp), style = MaterialTheme.typography.labelLarge)
                 Text("Sisa Hutang", Modifier.width(150.dp), style = MaterialTheme.typography.labelLarge)
                 Text("Status", Modifier.width(100.dp), style = MaterialTheme.typography.labelLarge)
             },
@@ -245,8 +243,8 @@ fun PayableView(state: WorkspaceState, root: RootComponent) {
                     Text("JT: ${ap.dueDate}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Text(ap.supplierName, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                Text("Rp ${ap.originalAmount.toPlainDecimalString()} / ${ap.paidAmount.toPlainDecimalString()}", Modifier.width(190.dp), style = NerpNumberStyle)
-                Text("Rp ${ap.balanceAmount.toPlainDecimalString()}", Modifier.width(150.dp), style = NerpNumberStyle, fontWeight = FontWeight.SemiBold)
+                Text("${formatRupiah(ap.originalAmount)} / ${formatRupiah(ap.paidAmount)}", Modifier.width(210.dp), style = NerpNumberStyle)
+                Text(formatRupiah(ap.balanceAmount), Modifier.width(150.dp), style = NerpNumberStyle, fontWeight = FontWeight.SemiBold)
                 Box(Modifier.width(100.dp)) { NerpStatusBadge(ap.status.name, ledgerTone(ap.status)) }
             },
         )
@@ -256,21 +254,11 @@ fun PayableView(state: WorkspaceState, root: RootComponent) {
 @Composable
 private fun AgingTiles(aging: AgingReportDto) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(NerpSpace.sm)) {
-        MetricTile("Belum Jatuh Tempo", "Rp ${aging.currentAmount.toPlainDecimalString()}", Modifier.weight(1f))
-        MetricTile("1–30 Hari", "Rp ${aging.days1To30.toPlainDecimalString()}", Modifier.weight(1f))
-        MetricTile("31–60 Hari", "Rp ${aging.days31To60.toPlainDecimalString()}", Modifier.weight(1f))
-        MetricTile("> 60 Hari", "Rp ${(aging.days61To90 + aging.over90Days).toPlainDecimalString()}", Modifier.weight(1f))
-        MetricTile("Total Outstanding", "Rp ${aging.totalOutstanding.toPlainDecimalString()}", Modifier.weight(1.2f))
-    }
-}
-
-@Composable
-private fun MetricTile(label: String, value: String, modifier: Modifier = Modifier) {
-    NerpCard(modifier = modifier) {
-        Column(Modifier.padding(NerpSpace.md), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(value, style = NerpNumberStyle, fontWeight = FontWeight.Bold)
-        }
+        NerpMetricCard("Belum Jatuh Tempo", formatRupiah(aging.currentAmount), Modifier.weight(1f))
+        NerpMetricCard("1–30 Hari", formatRupiah(aging.days1To30), Modifier.weight(1f))
+        NerpMetricCard("31–60 Hari", formatRupiah(aging.days31To60), Modifier.weight(1f))
+        NerpMetricCard("> 60 Hari", formatRupiah(aging.days61To90 + aging.over90Days), Modifier.weight(1f))
+        NerpMetricCard("Total Outstanding", formatRupiah(aging.totalOutstanding), Modifier.weight(1.2f))
     }
 }
 

@@ -601,25 +601,41 @@ class InventoryService(
         var reserved = BigDecimal.ZERO
         var avail = BigDecimal.ZERO
         var valuation = Money.ZERO
-        val nearCutoff = LocalDate.now().plusDays(30)
+        val nearExpiryDays = tx.dsl().fetchOne(
+            "SELECT config_value FROM system_configs WHERE config_key = 'alert_near_expiry_days'",
+        )?.get("config_value", String::class.java)?.toLongOrNull()?.coerceAtLeast(1L) ?: 30L
+        val nearCutoff = LocalDate.now().plusDays(nearExpiryDays)
         var nearExp = 0
 
+        val availByProduct = mutableMapOf<String, BigDecimal>()
         for (b in batches) {
-            onHand = onHand.add(BigDecimal(b.onHandQty))
+            val bOnHand = BigDecimal(b.onHandQty)
+            val bAvail = BigDecimal(b.availableQty)
+            onHand = onHand.add(bOnHand)
             reserved = reserved.add(BigDecimal(b.reservedQty))
-            avail = avail.add(BigDecimal(b.availableQty))
+            avail = avail.add(bAvail)
             valuation += b.valuationAmount
-            if (b.expiredDate != null && BigDecimal(b.onHandQty) > BigDecimal.ZERO && !LocalDate.parse(b.expiredDate).isAfter(nearCutoff)) {
+            availByProduct[b.productId] = (availByProduct[b.productId] ?: BigDecimal.ZERO).add(bAvail)
+            if (b.expiredDate != null && bOnHand > BigDecimal.ZERO && !LocalDate.parse(b.expiredDate).isAfter(nearCutoff)) {
                 nearExp++
             }
         }
+
+        val lowStockCount = tx.dsl().fetch(
+            "SELECT id, min_stock_qty FROM products WHERE deleted_at IS NULL AND is_active = TRUE AND min_stock_qty > 0",
+        ).count { r ->
+            val pid = r.get("id", UUID::class.java).toString()
+            val minQty = r.get("min_stock_qty", BigDecimal::class.java)
+            (availByProduct[pid] ?: BigDecimal.ZERO) < minQty
+        }
+
         return InventoryValuationSummaryDto(
             totalOnHandBaseQty = onHand.stripTrailingZeros().toPlainString(),
             totalReservedBaseQty = reserved.stripTrailingZeros().toPlainString(),
             totalAvailableBaseQty = avail.stripTrailingZeros().toPlainString(),
             totalValuationAmount = valuation,
             nearExpiryBatchCount = nearExp,
-            lowStockProductCount = 0,
+            lowStockProductCount = lowStockCount,
         )
     }
 

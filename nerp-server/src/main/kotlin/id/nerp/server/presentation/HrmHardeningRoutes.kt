@@ -310,7 +310,12 @@ fun Route.hrmHardeningRoutes(
             val p = call.requirePermission(Permission.ADMIN_SYSTEM_CONFIG)
             val licenseId = call.parameters["licenseId"] ?: ""
             hardeningAdminService.revokeLicense(licenseId, call.toRequestContext(p))
-            call.respond(ApiResponse.ok(mapOf("revoked" to "true", "licenseId" to licenseId), ResponseMeta(requestId = call.callId)))
+            call.respond(
+                ApiResponse.ok(
+                    id.nerp.shared.dto.RevokeLicenseResponse(revoked = true, licenseId = licenseId),
+                    ResponseMeta(requestId = call.callId),
+                ),
+            )
         }
     }
 }

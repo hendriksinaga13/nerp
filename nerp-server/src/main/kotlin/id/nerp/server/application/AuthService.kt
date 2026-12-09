@@ -162,7 +162,10 @@ class AuthService(
                     action = "LOGIN",
                     documentId = user.id.toString(),
                     beforeValue = null,
-                    afterValue = """{"deviceName":${req.deviceName?.let { "\"$it\"" } ?: "null"}}""",
+                    afterValue = kotlinx.serialization.json.Json.encodeToString(
+                        kotlinx.serialization.serializer<Map<String, String?>>(),
+                        mapOf("deviceName" to req.deviceName),
+                    ),
                     result = "SUCCESS",
                 ),
             )
@@ -242,12 +245,19 @@ class AuthService(
         val now = OffsetDateTime.now(ZoneOffset.UTC)
         val principal = ctx.principal
         tx.inTransaction {
+            var revokedAny = false
             val rawRefreshToken = req.refreshToken
             if (!rawRefreshToken.isNullOrBlank()) {
                 val hash = jwtService.hashRefreshToken(rawRefreshToken)
                 val stored = tokenRepo.findRefreshTokenByHash(hash)
                 if (stored != null) {
                     tokenRepo.revokeFamily(stored.familyId, now)
+                    revokedAny = true
+                }
+            }
+            if (!revokedAny && principal != null) {
+                runCatching { UUID.fromString(principal.sessionId) }.getOrNull()?.let { sid ->
+                    tokenRepo.revokeFamily(sid, now)
                 }
             }
             if (principal != null) {

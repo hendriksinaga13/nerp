@@ -60,7 +60,6 @@ import id.nerp.ui.components.ButtonSize
 import id.nerp.ui.components.NerpButton
 import id.nerp.ui.components.NerpCard
 import id.nerp.ui.components.NerpDataGrid
-import id.nerp.ui.components.NerpEmptyState
 import id.nerp.ui.components.NerpErrorBanner
 import id.nerp.ui.components.NerpIcon
 import id.nerp.ui.components.NerpIconButton
@@ -259,7 +258,7 @@ private fun WorkspaceScreen(root: RootComponent) {
                     evt.isCtrlPressed && evt.key == Key.N &&
                         state.activeModule == SidebarModule.SystemAdmin &&
                         state.activeAdminTab == AdminTab.Branches &&
-                        hasPermission(state, Permission.ADMIN_BRANCH_CREATE) -> {
+                        state.hasPermission(Permission.ADMIN_BRANCH_CREATE) -> {
                         root.setCreateBranchDialog(true)
                         true
                     }
@@ -325,6 +324,8 @@ private fun WorkspaceScreen(root: RootComponent) {
 
         if (state.showCreateBranchDialog) {
             CreateBranchModal(
+                errorMessage = state.errorMessage,
+                submitting = state.blockingOverlayMessage != null,
                 onDismiss = { root.setCreateBranchDialog(false) },
                 onSubmit = root::createBranch,
             )
@@ -342,7 +343,7 @@ private fun Sidebar(state: WorkspaceState, root: RootComponent) {
     val tokens = NerpThemeTokens.colors
     val width = if (state.sidebarCollapsed) 68.dp else 232.dp
     val allowedModules = SidebarModule.entries.filter { mod ->
-        mod.requiredPermission == null || hasPermission(state, mod.requiredPermission)
+        mod.requiredPermissionsAny.isEmpty() || state.hasAnyPermission(*mod.requiredPermissionsAny.toTypedArray())
     }
 
     Column(
@@ -437,6 +438,15 @@ private fun TopBar(
                     expanded = branchMenuExpanded,
                     onDismissRequest = { branchMenuExpanded = false },
                 ) {
+                    if (state.user.isSuperAdmin || state.user.branches.size > 1) {
+                        DropdownMenuItem(
+                            text = { Text("Semua Cabang (Konsolidasi)", fontWeight = FontWeight.SemiBold) },
+                            onClick = {
+                                root.selectBranch(null)
+                                branchMenuExpanded = false
+                            },
+                        )
+                    }
                     state.user.branches.forEach { br ->
                         DropdownMenuItem(
                             text = { Text("${br.code} — ${br.name}") },
@@ -453,8 +463,17 @@ private fun TopBar(
             OutlinedTextField(
                 value = state.globalSearchQuery,
                 onValueChange = root::updateSearchQuery,
-                placeholder = { Text("Cari data (F2)...", style = MaterialTheme.typography.bodySmall) },
+                placeholder = { Text("Cari data (F2, Enter)...", style = MaterialTheme.typography.bodySmall) },
                 singleLine = true,
+                trailingIcon = if (state.globalSearchQuery.isNotEmpty()) {
+                    {
+                        NerpIconButton(
+                            icon = NerpIcon.Tutup.painter(),
+                            description = "Bersihkan pencarian",
+                            onClick = root::clearSearchAndRefresh,
+                        )
+                    }
+                } else null,
                 modifier = Modifier
                     .weight(1f)
                     .focusRequester(searchFocusRequester)
@@ -466,11 +485,6 @@ private fun TopBar(
                             false
                         }
                     },
-            )
-
-            NerpStatusBadge(
-                label = if (state.online) "Online" else "Offline",
-                tone = if (state.online) BadgeTone.Success else BadgeTone.Warning,
             )
 
             NerpIconButton(
@@ -485,7 +499,7 @@ private fun TopBar(
                 onClick = root::toggleDarkTheme,
             )
             Text(
-                text = "${state.user.fullName} (${state.user.roles.firstOrNull() ?: "USER"})",
+                text = "${state.user.fullName} (${state.user.roles.joinToString("/").ifEmpty { "USER" }})",
                 style = MaterialTheme.typography.bodySmall,
                 fontWeight = FontWeight.Medium,
             )
@@ -500,7 +514,7 @@ private fun TopBar(
 
 @Composable
 private fun SystemAdminView(state: WorkspaceState, root: RootComponent) {
-    val visibleTabs = AdminTab.entries.filter { it.requiredPermission == null || hasPermission(state, it.requiredPermission) }
+    val visibleTabs = AdminTab.entries.filter { it.requiredPermission == null || state.hasPermission(it.requiredPermission) }
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(NerpSpace.md)) {
         Row(
@@ -516,7 +530,7 @@ private fun SystemAdminView(state: WorkspaceState, root: RootComponent) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (state.activeAdminTab == AdminTab.Branches && hasPermission(state, Permission.ADMIN_BRANCH_CREATE)) {
+            if (state.activeAdminTab == AdminTab.Branches && state.hasPermission(Permission.ADMIN_BRANCH_CREATE)) {
                 NerpButton(
                     text = "Tambah Cabang",
                     onClick = { root.setCreateBranchDialog(true) },
@@ -526,19 +540,14 @@ private fun SystemAdminView(state: WorkspaceState, root: RootComponent) {
             }
         }
 
-        // Sub-tab bar
-        Row(horizontalArrangement = Arrangement.spacedBy(NerpSpace.sm)) {
-            visibleTabs.forEach { tab ->
-                val selected = state.activeAdminTab == tab
-                NerpButton(
-                    text = tab.label,
-                    onClick = { root.selectAdminTab(tab) },
-                    kind = if (selected) ButtonKind.Primary else ButtonKind.Secondary,
-                    size = ButtonSize.Small,
-                    icon = tab.icon.painter(),
-                )
-            }
-        }
+        // Scrollable Sub-tab bar
+        ScrollableSubTabBar(
+            tabs = visibleTabs,
+            selectedTab = state.activeAdminTab,
+            labelOf = { it.label },
+            iconOf = { it.icon },
+            onSelect = root::selectAdminTab,
+        )
 
         if (state.errorMessage != null) {
             NerpErrorBanner(
@@ -584,8 +593,8 @@ private fun SystemAdminView(state: WorkspaceState, root: RootComponent) {
                     loading = state.loadingData,
                     emptyTitle = "Tidak ada data pengguna",
                     emptySubtitle = "Pengguna sesuai lingkup cabang akan tampil di sini.",
-                    page = 1,
-                    totalPages = 1,
+                    page = state.usersPage,
+                    totalPages = state.usersTotalPages,
                     totalItems = state.usersTotal,
                     onPageChange = { root.refreshActiveAdminTab(it) },
                     header = {
@@ -634,8 +643,8 @@ private fun SystemAdminView(state: WorkspaceState, root: RootComponent) {
                     loading = state.loadingData,
                     emptyTitle = "Belum ada audit log",
                     emptySubtitle = "Aktivitas sistem dan perubahan dokumen akan tercatat secara otomatis.",
-                    page = 1,
-                    totalPages = 1,
+                    page = state.auditPage,
+                    totalPages = state.auditTotalPages,
                     totalItems = state.auditTotal,
                     onPageChange = { root.refreshActiveAdminTab(it) },
                     header = {
@@ -680,6 +689,8 @@ private fun SystemAdminView(state: WorkspaceState, root: RootComponent) {
 
 @Composable
 private fun CreateBranchModal(
+    errorMessage: String? = null,
+    submitting: Boolean = false,
     onDismiss: () -> Unit,
     onSubmit: (code: String, name: String, address: String, phone: String) -> Unit,
 ) {
@@ -694,7 +705,10 @@ private fun CreateBranchModal(
         title = { Text("Tambah Cabang Baru", style = MaterialTheme.typography.titleMedium) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(NerpSpace.sm)) {
-                OutlinedTextField(value = code, onValueChange = { code = it }, label = { Text("Kode Cabang (mis. SBY)") }, singleLine = true)
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(errorMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+                OutlinedTextField(value = code, onValueChange = { code = it.uppercase() }, label = { Text("Kode Cabang (mis. SBY)") }, singleLine = true)
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nama Cabang") }, singleLine = true)
                 OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Alamat") })
                 OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Telepon") }, singleLine = true)
@@ -706,7 +720,7 @@ private fun CreateBranchModal(
                 onClick = { onSubmit(code, name, address, phone) },
                 kind = ButtonKind.Primary,
                 icon = NerpIcon.Simpan.painter(),
-                enabled = code.trim().length >= 2 && name.trim().length >= 3,
+                enabled = !submitting && code.trim().length >= 2 && name.trim().length >= 3,
             )
         },
         dismissButton = {
@@ -714,6 +728,3 @@ private fun CreateBranchModal(
         },
     )
 }
-
-private fun hasPermission(state: WorkspaceState, permission: Permission): Boolean =
-    state.user.isSuperAdmin || permission.code in state.user.permissions

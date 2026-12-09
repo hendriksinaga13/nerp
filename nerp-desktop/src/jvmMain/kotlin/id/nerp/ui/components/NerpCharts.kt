@@ -52,7 +52,7 @@ fun NerpTrendBarChart(
 ) {
     val tokens = NerpThemeTokens.colors
     val primaryColor = MaterialTheme.colorScheme.primary
-    val secondaryColor = NerpPalette.Success
+    val secondaryColor = tokens.success
     val gridColor = tokens.border
 
     NerpCard(modifier) {
@@ -162,7 +162,7 @@ fun NerpTargetProgressBar(
 ) {
     val tokens = NerpThemeTokens.colors
     val ratio = (percentValue / 100.0).toFloat().coerceIn(0f, 1f)
-    val barColor = if (percentValue >= 100.0) NerpPalette.Success else NerpPalette.Orange500
+    val barColor = if (percentValue >= 100.0) tokens.success else NerpPalette.Orange500
 
     NerpCard(modifier) {
         Column(Modifier.padding(NerpSpace.md), verticalArrangement = Arrangement.spacedBy(6.dp)) {

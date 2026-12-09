@@ -1,10 +1,12 @@
 package id.nerp.server.application
 
+import id.nerp.license.HardwareFingerprintProvider
 import id.nerp.license.LicenseCrypto
 import id.nerp.license.LicenseVerificationResult
 import id.nerp.server.domain.AuditLogRecord
 import id.nerp.server.domain.AuditLogRepository
 import id.nerp.server.domain.AuthPrincipal
+import id.nerp.server.domain.BranchAccessDeniedException
 import id.nerp.server.domain.DomainException
 import id.nerp.server.domain.NotFoundException
 import id.nerp.server.domain.RequestContext
@@ -207,16 +209,30 @@ class HardeningAdminService(
             )
         }
 
-        // 2. Unresolved Offline Sync Conflicts
-        val syncConflicts = tx.dsl().fetch(
+        val requestedBranch = branchIdStr?.takeIf { it.isNotBlank() }?.let { raw ->
+            val bid = runCatching { UUID.fromString(raw) }.getOrElse { throw ValidationException("Format branchId tidak valid.") }
+            if (!principal.canAccessBranch(bid)) throw BranchAccessDeniedException("Tidak berhak mengakses cabang $raw.")
+            bid
+        }
+
+        // 2. Unresolved Offline Sync Conflicts (branch-scoped)
+        val syncSql = StringBuilder(
             """
             SELECT id, device_id, entity_type, conflict_reason, created_at
             FROM offline_sync_events
             WHERE status = 'CONFLICT_REVIEW'
-            ORDER BY created_at DESC
-            LIMIT 25
             """.trimIndent(),
         )
+        val syncParams = mutableListOf<Any>()
+        if (requestedBranch != null) {
+            syncSql.append(" AND branch_id = ?")
+            syncParams += requestedBranch
+        } else if (!principal.isSuperAdmin && principal.branchIds.isNotEmpty()) {
+            syncSql.append(" AND branch_id IN (${principal.branchIds.joinToString(",") { "?" }})")
+            syncParams.addAll(principal.branchIds)
+        }
+        syncSql.append(" ORDER BY created_at DESC LIMIT 25")
+        val syncConflicts = tx.dsl().fetch(syncSql.toString(), *syncParams.toTypedArray())
         syncConflicts.forEach { r ->
             val id = r.get("id", UUID::class.java).toString()
             items += NotificationItemDto(
@@ -231,17 +247,25 @@ class HardeningAdminService(
             )
         }
 
-        // 3. Pending HRM Leave Approvals
-        val pendingLeaves = tx.dsl().fetch(
+        // 3. Pending HRM Leave Approvals (branch-scoped)
+        val leaveSql = StringBuilder(
             """
             SELECT l.id, e.full_name, l.leave_type, l.start_date, l.end_date, l.created_at
             FROM leave_requests l
             JOIN employees e ON e.id = l.employee_id
             WHERE l.status = 'PENDING'
-            ORDER BY l.created_at DESC
-            LIMIT 20
             """.trimIndent(),
         )
+        val leaveParams = mutableListOf<Any>()
+        if (requestedBranch != null) {
+            leaveSql.append(" AND e.branch_id = ?")
+            leaveParams += requestedBranch
+        } else if (!principal.isSuperAdmin && principal.branchIds.isNotEmpty()) {
+            leaveSql.append(" AND e.branch_id IN (${principal.branchIds.joinToString(",") { "?" }})")
+            leaveParams.addAll(principal.branchIds)
+        }
+        leaveSql.append(" ORDER BY l.created_at DESC LIMIT 20")
+        val pendingLeaves = tx.dsl().fetch(leaveSql.toString(), *leaveParams.toTypedArray())
         pendingLeaves.forEach { r ->
             val id = r.get("id", UUID::class.java).toString()
             items += NotificationItemDto(
@@ -265,10 +289,12 @@ class HardeningAdminService(
 
     fun activateLicense(req: ActivateLicenseRequest, ctx: RequestContext): LicenseStatusDto {
         val revoked = systemRepo.findRevokedLicenseIds()
+        val effectiveHw = req.hardwareFingerprint?.trim()?.takeIf { it.isNotEmpty() }
+            ?: HardwareFingerprintProvider.currentFingerprint()
         val result = LicenseCrypto.verify(
             signedToken = req.signedLicenseToken,
             publicKeyBase64 = config.licensePublicKeyBase64,
-            currentHardwareFingerprint = req.hardwareFingerprint,
+            currentHardwareFingerprint = effectiveHw,
             revokedLicenseIds = revoked,
         )
         if (result is LicenseVerificationResult.Invalid) {
@@ -291,11 +317,17 @@ class HardeningAdminService(
                 UUID.randomUUID(),
                 valid.payload.licenseId,
                 valid.payload.companyName,
-                req.hardwareFingerprint ?: valid.payload.hardwareFingerprint,
+                req.hardwareFingerprint?.trim()?.takeIf { it.isNotEmpty() } ?: valid.payload.hardwareFingerprint,
                 req.signedLicenseToken,
                 expiresAtIso,
             )
-            appendAudit(ctx, "SYSTEM_LICENSE", "ACTIVATE", valid.payload.licenseId, """{"company":"${valid.payload.companyName}"}""")
+            appendAudit(
+                ctx,
+                "SYSTEM_LICENSE",
+                "ACTIVATE",
+                valid.payload.licenseId,
+                json.encodeToString(mapOf("company" to valid.payload.companyName)),
+            )
         }
 
         return LicenseStatusDto(
@@ -364,7 +396,7 @@ class HardeningAdminService(
             val verified = LicenseCrypto.verify(
                 signedToken = signedToken,
                 publicKeyBase64 = config.licensePublicKeyBase64,
-                currentHardwareFingerprint = hwHash,
+                currentHardwareFingerprint = hwHash ?: HardwareFingerprintProvider.currentFingerprint(),
                 revokedLicenseIds = revoked,
             )
         ) {

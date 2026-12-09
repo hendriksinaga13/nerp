@@ -44,13 +44,14 @@ import id.nerp.ui.components.NerpIcon
 import id.nerp.ui.components.NerpStatusBadge
 import id.nerp.ui.components.painter
 import id.nerp.ui.theme.NerpNumberStyle
+import id.nerp.ui.theme.NerpShapes
 import id.nerp.ui.theme.NerpSpace
 import java.time.LocalDate
 
 @Composable
 fun FinanceModuleView(state: WorkspaceState, root: RootComponent) {
-    val canPost = state.user.isSuperAdmin || Permission.FINANCE_JOURNAL_POST.code in state.user.permissions
-    val canClose = state.user.isSuperAdmin || Permission.FINANCE_PERIOD_CLOSE.code in state.user.permissions
+    val canPost = state.hasPermission(Permission.FINANCE_JOURNAL_POST)
+    val canClose = state.hasPermission(Permission.FINANCE_PERIOD_CLOSE)
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(NerpSpace.md)) {
         Row(
@@ -76,19 +77,13 @@ fun FinanceModuleView(state: WorkspaceState, root: RootComponent) {
             }
         }
 
-        // Sub-tab selector
-        Row(horizontalArrangement = Arrangement.spacedBy(NerpSpace.sm)) {
-            FinanceTab.entries.forEach { tab ->
-                val selected = state.activeFinanceTab == tab
-                NerpButton(
-                    text = tab.label,
-                    onClick = { root.selectFinanceTab(tab) },
-                    kind = if (selected) ButtonKind.Primary else ButtonKind.Secondary,
-                    size = ButtonSize.Small,
-                    icon = tab.icon.painter(),
-                )
-            }
-        }
+        ScrollableSubTabBar(
+            tabs = FinanceTab.entries,
+            selectedTab = state.activeFinanceTab,
+            labelOf = { it.label },
+            iconOf = { it.icon },
+            onSelect = root::selectFinanceTab,
+        )
 
         if (state.errorMessage != null) {
             NerpErrorBanner(state.errorMessage, onRetry = { root.refreshFinanceTab() })
@@ -145,7 +140,7 @@ private fun JournalsSubTab(state: WorkspaceState, root: RootComponent, canPost: 
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Text("Rp ${j.totalDebit.toPlainDecimalString()}", Modifier.width(160.dp), style = NerpNumberStyle)
+            Text(formatRupiah(j.totalDebit), Modifier.width(160.dp), style = NerpNumberStyle)
             Box(Modifier.width(115.dp)) {
                 NerpStatusBadge(
                     j.status.name,
@@ -154,12 +149,43 @@ private fun JournalsSubTab(state: WorkspaceState, root: RootComponent, canPost: 
             }
             Box(Modifier.width(105.dp)) {
                 if (canPost && j.status == JournalStatus.POSTED) {
+                    var confirmReverse by remember { mutableStateOf(false) }
                     NerpButton(
                         text = "Reverse",
-                        onClick = { root.reverseJournal(j.id, "Koreksi jurnal via Desktop") },
+                        onClick = { confirmReverse = true },
                         kind = ButtonKind.Secondary,
                         size = ButtonSize.Small,
                     )
+                    if (confirmReverse) {
+                        var reason by remember { mutableStateOf("Koreksi jurnal via Desktop") }
+                        AlertDialog(
+                            onDismissRequest = { confirmReverse = false },
+                            shape = NerpShapes.dialog,
+                            title = { Text("Konfirmasi Reverse Jurnal ${j.journalNo}", style = MaterialTheme.typography.titleMedium) },
+                            text = {
+                                Column(verticalArrangement = Arrangement.spacedBy(NerpSpace.sm)) {
+                                    Text("Buat jurnal pembalik permanen untuk ${j.journalNo} (${formatRupiah(j.totalDebit)})?", style = MaterialTheme.typography.bodySmall)
+                                    OutlinedTextField(
+                                        value = reason,
+                                        onValueChange = { reason = it },
+                                        label = { Text("Alasan Reversal") },
+                                        singleLine = true,
+                                    )
+                                }
+                            },
+                            confirmButton = {
+                                NerpButton(
+                                    text = "Ya, Reverse Jurnal",
+                                    onClick = {
+                                        root.reverseJournal(j.id, reason.trim().ifEmpty { "Koreksi jurnal via Desktop" })
+                                        confirmReverse = false
+                                    },
+                                    kind = ButtonKind.Danger,
+                                )
+                            },
+                            dismissButton = { NerpButton("Batal", onClick = { confirmReverse = false }, kind = ButtonKind.Secondary) },
+                        )
+                    }
                 }
             }
         },
@@ -412,12 +438,23 @@ private fun PeriodsSubTab(state: WorkspaceState, root: RootComponent, canClose: 
             }
             Box(Modifier.width(150.dp)) {
                 if (canClose && p.status == AccountingPeriodStatus.OPEN) {
+                    var confirmClose by remember { mutableStateOf(false) }
                     NerpButton(
                         text = "Tutup Periode",
-                        onClick = { root.closeAccountingPeriod(p.periodCode) },
+                        onClick = { confirmClose = true },
                         kind = ButtonKind.Danger,
                         size = ButtonSize.Small,
                     )
+                    if (confirmClose) {
+                        NerpConfirmDialog(
+                            title = "Konfirmasi Tutup Periode ${p.periodCode}",
+                            message = "Tutup periode akuntansi ${p.periodCode} (${p.startDate} s/d ${p.endDate})? Setelah ditutup, tidak ada transaksi atau jurnal baru yang dapat diposting pada periode ini.",
+                            confirmLabel = "Ya, Tutup Periode",
+                            confirmKind = ButtonKind.Danger,
+                            onDismiss = { confirmClose = false },
+                            onConfirm = { root.closeAccountingPeriod(p.periodCode) },
+                        )
+                    }
                 }
             }
         },
@@ -434,28 +471,34 @@ private fun ManualJournalModal(
     var date by remember { mutableStateOf(LocalDate.now().toString()) }
     var desc by remember { mutableStateOf("") }
     var amount by remember { mutableStateOf("") }
-    var debitIdx by remember { mutableStateOf(0) }
-    var creditIdx by remember { mutableStateOf(if (postable.size > 1) 1 else 0) }
+    var debitIdx by remember(postable) { mutableStateOf(0) }
+    var creditIdx by remember(postable) { mutableStateOf(if (postable.size > 1) 1 else 0) }
+    val safeDebit = postable.getOrNull(debitIdx)
+    val safeCredit = postable.getOrNull(creditIdx)
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = NerpShapes.dialog,
         title = { Text("Buat Jurnal Umum Manual (Double-Entry)") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(NerpSpace.sm)) {
+                if (!state.errorMessage.isNullOrBlank()) {
+                    Text(state.errorMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
                 OutlinedTextField(date, { date = it }, label = { Text("Tanggal (YYYY-MM-DD)") }, singleLine = true)
                 OutlinedTextField(desc, { desc = it }, label = { Text("Deskripsi Jurnal") }, singleLine = true)
                 OutlinedTextField(amount, { amount = it }, label = { Text("Nominal (IDR)") }, singleLine = true)
-                if (postable.size >= 2) {
+                if (postable.size >= 2 && safeDebit != null && safeCredit != null) {
                     Row(horizontalArrangement = Arrangement.spacedBy(NerpSpace.sm), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Debit: ${postable[debitIdx].code} ${postable[debitIdx].name}", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                        Text("Debit: ${safeDebit.code} ${safeDebit.name}", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                         NerpButton("Ganti", onClick = { debitIdx = (debitIdx + 1) % postable.size }, kind = ButtonKind.Secondary, size = ButtonSize.Small)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(NerpSpace.sm), verticalAlignment = Alignment.CenterVertically) {
-                        Text("Kredit: ${postable[creditIdx].code} ${postable[creditIdx].name}", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                        Text("Kredit: ${safeCredit.code} ${safeCredit.name}", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
                         NerpButton("Ganti", onClick = { creditIdx = (creditIdx + 1) % postable.size }, kind = ButtonKind.Secondary, size = ButtonSize.Small)
                     }
                 } else {
-                    Text("Muat Chart of Accounts terlebih dahulu.", color = MaterialTheme.colorScheme.error)
+                    Text("Memuat Chart of Accounts...", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         },
@@ -463,11 +506,11 @@ private fun ManualJournalModal(
             NerpButton(
                 text = "Posting Jurnal",
                 onClick = {
-                    if (postable.size >= 2) {
-                        onSubmit(date, desc, postable[debitIdx].id, postable[creditIdx].id, amount)
+                    if (safeDebit != null && safeCredit != null) {
+                        onSubmit(date, desc, safeDebit.id, safeCredit.id, amount)
                     }
                 },
-                enabled = postable.size >= 2 && desc.isNotBlank() && amount.isNotBlank() && debitIdx != creditIdx,
+                enabled = state.blockingOverlayMessage == null && safeDebit != null && safeCredit != null && desc.isNotBlank() && amount.isNotBlank() && safeDebit.id != safeCredit.id,
                 kind = ButtonKind.Accent,
             )
         },
@@ -478,14 +521,8 @@ private fun ManualJournalModal(
 }
 
 @Composable
-private fun FinanceMetricCard(label: String, value: String, modifier: Modifier = Modifier) {
-    NerpCard(modifier) {
-        Column(Modifier.padding(NerpSpace.md), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(value, style = NerpNumberStyle, fontWeight = FontWeight.Bold)
-        }
-    }
-}
+private fun FinanceMetricCard(label: String, value: String, modifier: Modifier = Modifier) =
+    NerpMetricCard(label = label, value = value, modifier = modifier)
 
 @Composable
 private fun StatementRow(label: String, value: String, bold: Boolean = false) {

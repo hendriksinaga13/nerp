@@ -111,7 +111,6 @@ object LicenseCrypto {
         }
 
         if (payload.hardwareFingerprint != null &&
-            currentHardwareFingerprint != null &&
             payload.hardwareFingerprint != currentHardwareFingerprint
         ) {
             return LicenseVerificationResult.Invalid("Lisensi tidak terdaftar untuk perangkat ini.")

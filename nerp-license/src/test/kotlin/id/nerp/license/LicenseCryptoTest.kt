@@ -61,6 +61,10 @@ class LicenseCryptoTest : FunSpec({
         LicenseCrypto.verify(token, keys.publicKeyBase64, "hw-device-B", clock = fixedClock)
             .shouldBeInstanceOf<LicenseVerificationResult.Invalid>()
 
+        // Missing hardware fingerprint on hardware-bound license must NEVER bypass check
+        LicenseCrypto.verify(token, keys.publicKeyBase64, null, clock = fixedClock)
+            .shouldBeInstanceOf<LicenseVerificationResult.Invalid>()
+
         // Expired
         val expiredClock = object : Clock {
             override fun now(): Instant = Instant.fromEpochSeconds(1_900_000_000L)

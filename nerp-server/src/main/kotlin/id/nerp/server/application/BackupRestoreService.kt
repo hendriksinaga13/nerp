@@ -98,6 +98,7 @@ class BackupRestoreService(
             "divisions",
             "departments",
             "system_configs",
+            "license_activations",
             "document_sequences",
             "idempotency_keys",
             "categories",
@@ -172,6 +173,15 @@ class BackupRestoreService(
             "chart_of_accounts" to listOf("parent_id"),
             "journal_entries" to listOf("reversed_journal_id", "reversed_by_journal_id"),
             "employees" to listOf("manager_id"),
+        )
+
+        /**
+         * Kolom FK lintas-tabel yang membentuk siklus (mis. accounting_periods.closing_journal_id -> journal_entries.id
+         * sementara journal_entries.period_id -> accounting_periods.id). Dinull-kan sebelum DELETE & saat INSERT,
+         * lalu dipulihkan setelah seluruh tabel selesai di-insert.
+         */
+        private val CROSS_TABLE_DEFERRED_COLUMNS: Map<String, List<String>> = mapOf(
+            "accounting_periods" to listOf("closing_journal_id"),
         )
 
         private val IMMUTABLE_TRIGGERS: List<Pair<String, String>> = listOf(
@@ -481,8 +491,14 @@ class BackupRestoreService(
                     }
                 }
 
-                // 2. Delete business tables in exact reverse FK topological order
+                // 2. Break cross-table FK cycles before deleting in reverse topological order
                 conn.createStatement().use { st ->
+                    CROSS_TABLE_DEFERRED_COLUMNS.forEach { (tbl, cols) ->
+                        if (snapshotByTable.containsKey(tbl)) {
+                            val sets = cols.joinToString(", ") { "\"$it\" = NULL" }
+                            st.execute("UPDATE \"$tbl\" SET $sets")
+                        }
+                    }
                     for (table in ORDERED_TABLES.asReversed()) {
                         if (snapshotByTable.containsKey(table)) {
                             st.execute("DELETE FROM \"$table\"")
@@ -490,12 +506,14 @@ class BackupRestoreService(
                     }
                 }
 
-                // 3. Re-insert rows in forward FK topological order (2-pass for self-referencing columns)
+                // 3. Re-insert rows in forward FK topological order (2-pass for self-ref & cross-table cyclic columns)
+                val deferredCrossTableRefs = mutableListOf<List<String>>() // [table, rowId, colName, refVal]
                 for (table in ORDERED_TABLES) {
                     val ts = snapshotByTable[table] ?: continue
                     if (ts.rows.isEmpty()) continue
 
                     val selfRefCols = SELF_REF_COLUMNS[table].orEmpty().toSet()
+                    val crossRefCols = CROSS_TABLE_DEFERRED_COLUMNS[table].orEmpty().toSet()
                     val colNames = ts.columns.joinToString(", ") { "\"${it.name}\"" }
                     val placeholders = ts.columns.joinToString(", ") { castPlaceholder(it.udtName) }
                     val insertSql = "INSERT INTO \"$table\" ($colNames) VALUES ($placeholders)"
@@ -508,11 +526,16 @@ class BackupRestoreService(
                             val rowId = if (idIdx >= 0) row[idIdx] else null
                             ts.columns.forEachIndexed { idx, col ->
                                 val rawVal = row[idx]
-                                if (col.name in selfRefCols && rawVal != null && rowId != null) {
-                                    ps.setObject(idx + 1, null)
-                                    deferredSelfRefs += Triple(rowId, col.name, rawVal)
-                                } else {
-                                    ps.setObject(idx + 1, rawVal)
+                                when {
+                                    col.name in selfRefCols && rawVal != null && rowId != null -> {
+                                        ps.setObject(idx + 1, null)
+                                        deferredSelfRefs += Triple(rowId, col.name, rawVal)
+                                    }
+                                    col.name in crossRefCols && rawVal != null && rowId != null -> {
+                                        ps.setObject(idx + 1, null)
+                                        deferredCrossTableRefs += listOf(table, rowId, col.name, rawVal)
+                                    }
+                                    else -> ps.setObject(idx + 1, rawVal)
                                 }
                             }
                             ps.addBatch()
@@ -520,7 +543,7 @@ class BackupRestoreService(
                         ps.executeBatch()
                     }
 
-                    // Pass 2: restore self-referencing parent/manager/reversal links
+                    // Pass 2a: restore self-referencing parent/manager/reversal links
                     if (deferredSelfRefs.isNotEmpty()) {
                         val byCol = deferredSelfRefs.groupBy { it.second }
                         byCol.forEach { (colName, updates) ->
@@ -532,6 +555,21 @@ class BackupRestoreService(
                                 }
                                 ps.executeBatch()
                             }
+                        }
+                    }
+                }
+
+                // Pass 2b: restore deferred cross-table cyclic links (e.g. accounting_periods.closing_journal_id)
+                if (deferredCrossTableRefs.isNotEmpty()) {
+                    deferredCrossTableRefs.groupBy { it[0] to it[2] }.forEach { (tblCol, updates) ->
+                        val (tbl, colName) = tblCol
+                        conn.prepareStatement("UPDATE \"$tbl\" SET \"$colName\" = ?::uuid WHERE id = ?::uuid").use { ps ->
+                            updates.forEach { row ->
+                                ps.setString(1, row[3])
+                                ps.setString(2, row[1])
+                                ps.addBatch()
+                            }
+                            ps.executeBatch()
                         }
                     }
                 }

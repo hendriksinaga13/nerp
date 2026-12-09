@@ -37,6 +37,7 @@ import id.nerp.shared.domain.Permission
 import id.nerp.shared.dto.BackupStatus
 import id.nerp.shared.dto.ConflictResolutionAction
 import id.nerp.shared.dto.LeaveStatus
+import id.nerp.shared.dto.PayrollRunDto
 import id.nerp.shared.dto.PayrollStatus
 import id.nerp.shared.dto.PositionDto
 import id.nerp.shared.dto.SyncEventStatus
@@ -51,18 +52,9 @@ import id.nerp.ui.components.NerpIcon
 import id.nerp.ui.components.NerpStatusBadge
 import id.nerp.ui.components.painter
 import id.nerp.ui.theme.NerpNumberStyle
-import id.nerp.ui.theme.NerpPalette
 import id.nerp.ui.theme.NerpShapes
 import id.nerp.ui.theme.NerpSpace
-import java.math.BigDecimal
-import java.text.NumberFormat
-import java.util.Locale
-
-private val hrmIdrFmt = NumberFormat.getNumberInstance(Locale.forLanguageTag("id-ID")).apply {
-    maximumFractionDigits = 0
-}
-
-private fun formatRpHrm(amount: BigDecimal): String = "Rp ${hrmIdrFmt.format(amount)}"
+import id.nerp.ui.theme.NerpThemeTokens
 
 // =============================================================================
 // Module 10 — Human Resource Management (HRM) View
@@ -70,7 +62,7 @@ private fun formatRpHrm(amount: BigDecimal): String = "Rp ${hrmIdrFmt.format(amo
 
 @Composable
 fun HrmModuleView(state: WorkspaceState, root: RootComponent) {
-    val canManage = state.user.isSuperAdmin || Permission.HRM_EMPLOYEE_MANAGE.code in state.user.permissions
+    val canManage = state.hasPermission(Permission.HRM_EMPLOYEE_MANAGE)
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(NerpSpace.md)) {
         Row(
@@ -106,17 +98,13 @@ fun HrmModuleView(state: WorkspaceState, root: RootComponent) {
             }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(NerpSpace.sm)) {
-            HrmTab.entries.forEach { tab ->
-                NerpButton(
-                    text = tab.label,
-                    onClick = { root.selectHrmTab(tab) },
-                    kind = if (state.activeHrmTab == tab) ButtonKind.Primary else ButtonKind.Secondary,
-                    size = ButtonSize.Small,
-                    icon = tab.icon.painter(),
-                )
-            }
-        }
+        ScrollableSubTabBar(
+            tabs = HrmTab.entries,
+            selectedTab = state.activeHrmTab,
+            labelOf = { it.label },
+            iconOf = { it.icon },
+            onSelect = root::selectHrmTab,
+        )
 
         if (state.errorMessage != null) {
             NerpErrorBanner(message = state.errorMessage, onRetry = { root.refreshHrmTab() })
@@ -147,7 +135,7 @@ fun HrmModuleView(state: WorkspaceState, root: RootComponent) {
                             Text("Sisa Cuti: ${emp.annualLeaveQuota - emp.usedAnnualLeaveDays}/${emp.annualLeaveQuota} hr", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Text("${emp.branchCode} • ${emp.positionName}", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                        Text(formatRpHrm(emp.baseSalary.normalized), Modifier.width(140.dp), style = NerpNumberStyle)
+                        Text(formatRupiah(emp.baseSalary), Modifier.width(140.dp), style = NerpNumberStyle)
                         Box(Modifier.width(110.dp)) {
                             NerpStatusBadge(
                                 label = emp.employmentStatus.name,
@@ -179,7 +167,7 @@ fun HrmModuleView(state: WorkspaceState, root: RootComponent) {
                         Text(pos.name, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                         Text("Lv ${pos.levelGrade}", Modifier.width(75.dp), style = NerpNumberStyle)
                         Text(
-                            "${formatRpHrm(pos.baseSalaryMin.normalized)} – ${formatRpHrm(pos.baseSalaryMax.normalized)}",
+                            "${formatRupiah(pos.baseSalaryMin)} – ${formatRupiah(pos.baseSalaryMax)}",
                             Modifier.width(240.dp),
                             style = NerpNumberStyle,
                         )
@@ -261,6 +249,7 @@ fun HrmModuleView(state: WorkspaceState, root: RootComponent) {
             }
 
             HrmTab.Payroll -> {
+                var pendingPostRun by remember { mutableStateOf<PayrollRunDto?>(null) }
                 NerpDataGrid(
                     items = state.hrmPayrolls,
                     loading = state.loadingData,
@@ -281,23 +270,39 @@ fun HrmModuleView(state: WorkspaceState, root: RootComponent) {
                     rowContent = { run ->
                         Text(run.payrollNo, Modifier.width(175.dp), style = NerpNumberStyle, fontWeight = FontWeight.SemiBold)
                         Text("${run.periodYear}-${"%02d".format(run.periodMonth)}", Modifier.width(85.dp), style = NerpNumberStyle)
-                        Text(formatRpHrm(run.totalGross.normalized), Modifier.width(130.dp), style = NerpNumberStyle)
-                        Text(formatRpHrm(run.totalTax.normalized), Modifier.width(115.dp), style = NerpNumberStyle)
-                        Text(formatRpHrm(run.totalNet.normalized), Modifier.weight(1f), style = NerpNumberStyle, fontWeight = FontWeight.SemiBold, color = NerpPalette.Success)
+                        Text(formatRupiah(run.totalGross), Modifier.width(130.dp), style = NerpNumberStyle)
+                        Text(formatRupiah(run.totalTax), Modifier.width(115.dp), style = NerpNumberStyle)
+                        Text(formatRupiah(run.totalNet), Modifier.weight(1f), style = NerpNumberStyle, fontWeight = FontWeight.SemiBold, color = NerpThemeTokens.colors.success)
                         Box(Modifier.width(160.dp)) {
-                            if (run.status == PayrollStatus.DRAFT && canManage) {
-                                NerpButton(
-                                    text = "Posting GL",
-                                    onClick = { root.postPayrollToAccounting(run.id) },
-                                    kind = ButtonKind.Primary,
-                                    size = ButtonSize.Small,
-                                )
-                            } else {
-                                NerpStatusBadge("POSTED (GL)", BadgeTone.Success)
+                            when {
+                                run.status == PayrollStatus.DRAFT && canManage -> {
+                                    NerpButton(
+                                        text = "Posting GL",
+                                        onClick = { pendingPostRun = run },
+                                        kind = ButtonKind.Primary,
+                                        size = ButtonSize.Small,
+                                    )
+                                }
+                                run.status == PayrollStatus.DRAFT -> {
+                                    NerpStatusBadge("DRAFT", BadgeTone.Warning)
+                                }
+                                else -> {
+                                    NerpStatusBadge("POSTED (GL)", BadgeTone.Success)
+                                }
                             }
                         }
                     },
                 )
+                pendingPostRun?.let { run ->
+                    NerpConfirmDialog(
+                        title = "Konfirmasi Posting Payroll ke GL",
+                        message = "Posting payroll ${run.payrollNo} (THP ${formatRupiah(run.totalNet)}) ke jurnal akuntansi? Tindakan ini bersifat permanen.",
+                        confirmLabel = "Ya, Posting ke GL",
+                        confirmKind = ButtonKind.Primary,
+                        onDismiss = { pendingPostRun = null },
+                        onConfirm = { root.postPayrollToAccounting(run.id) },
+                    )
+                }
             }
         }
     }
@@ -305,6 +310,8 @@ fun HrmModuleView(state: WorkspaceState, root: RootComponent) {
     if (state.showCreateEmployeeDialog) {
         CreateEmployeeModal(
             positions = state.hrmPositions,
+            errorMessage = state.errorMessage,
+            submitting = state.blockingOverlayMessage != null,
             onDismiss = { root.setCreateEmployeeDialog(false) },
             onSubmit = root::createEmployee,
         )
@@ -314,12 +321,14 @@ fun HrmModuleView(state: WorkspaceState, root: RootComponent) {
 @Composable
 private fun CreateEmployeeModal(
     positions: List<PositionDto>,
+    errorMessage: String? = null,
+    submitting: Boolean = false,
     onDismiss: () -> Unit,
     onSubmit: (empNo: String, fullName: String, positionId: String, baseSalary: String, allowance: String) -> Unit,
 ) {
     var empNo by remember { mutableStateOf("") }
     var fullName by remember { mutableStateOf("") }
-    var selectedPos by remember { mutableStateOf(positions.firstOrNull()) }
+    var selectedPos by remember(positions) { mutableStateOf(positions.firstOrNull()) }
     var posMenuOpen by remember { mutableStateOf(false) }
     var baseSalary by remember { mutableStateOf("6000000") }
     var allowance by remember { mutableStateOf("500000") }
@@ -330,6 +339,9 @@ private fun CreateEmployeeModal(
         title = { Text("Tambah Karyawan Baru", style = MaterialTheme.typography.titleMedium) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(NerpSpace.sm)) {
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(errorMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
                 OutlinedTextField(value = empNo, onValueChange = { empNo = it }, label = { Text("NIK (mis. EMP-001)") }, singleLine = true)
                 OutlinedTextField(value = fullName, onValueChange = { fullName = it }, label = { Text("Nama Lengkap") }, singleLine = true)
                 Box {
@@ -398,7 +410,7 @@ fun BackupSyncAdminView(state: WorkspaceState, root: RootComponent) {
                     state.backupStatusMessage,
                     modifier = Modifier.padding(NerpSpace.md),
                     style = MaterialTheme.typography.bodySmall,
-                    color = NerpPalette.Success,
+                    color = NerpThemeTokens.colors.success,
                     fontWeight = FontWeight.Medium,
                 )
             }
@@ -446,6 +458,7 @@ fun BackupSyncAdminView(state: WorkspaceState, root: RootComponent) {
         HorizontalDivider()
         Text("Log Sinkronisasi Offline & Resolusi Konflik (${state.syncEvents.size})", style = MaterialTheme.typography.titleSmall)
 
+        val canResolveSync = state.hasPermission(Permission.SALES_ORDER_CREATE)
         Box(Modifier.weight(1f)) {
             NerpDataGrid(
                 items = state.syncEvents,
@@ -477,7 +490,7 @@ fun BackupSyncAdminView(state: WorkspaceState, root: RootComponent) {
                         )
                     }
                     Row(Modifier.width(210.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (ev.status == SyncEventStatus.CONFLICT_REVIEW) {
+                        if (ev.status == SyncEventStatus.CONFLICT_REVIEW && canResolveSync) {
                             NerpButton("Harga Server", { root.resolveOfflineConflict(ev.id, ConflictResolutionAction.ACCEPT_SERVER_PRICE) }, kind = ButtonKind.Primary, size = ButtonSize.Small)
                             NerpButton("Buang", { root.resolveOfflineConflict(ev.id, ConflictResolutionAction.DISCARD_LOCAL) }, kind = ButtonKind.Danger, size = ButtonSize.Small)
                         } else {
@@ -578,12 +591,13 @@ fun SecurityConfigAdminView(state: WorkspaceState, root: RootComponent) {
                     NerpButton(
                         text = "Aktivasi Lisensi",
                         onClick = {
-                            root.activateLicense(licenseTokenInput, bindHardware)
-                            licenseTokenInput = ""
+                            root.activateLicense(licenseTokenInput, bindHardware) {
+                                licenseTokenInput = ""
+                            }
                         },
                         kind = ButtonKind.Primary,
                         icon = NerpIcon.Lisensi.painter(),
-                        enabled = licenseTokenInput.trim().contains('.'),
+                        enabled = state.blockingOverlayMessage == null && licenseTokenInput.trim().contains('.'),
                     )
                 }
 
@@ -591,7 +605,7 @@ fun SecurityConfigAdminView(state: WorkspaceState, root: RootComponent) {
                     Text(
                         state.licenseStatusMessage,
                         style = MaterialTheme.typography.bodySmall,
-                        color = NerpPalette.Success,
+                        color = NerpThemeTokens.colors.success,
                         fontWeight = FontWeight.Medium,
                     )
                 }
@@ -614,25 +628,39 @@ fun SecurityConfigAdminView(state: WorkspaceState, root: RootComponent) {
             }
         }
 
+        val canRevokeSession = state.hasPermission(Permission.ADMIN_USER_EDIT)
+        var pendingRevokeSession by remember { mutableStateOf<id.nerp.shared.dto.ActiveSessionDto?>(null) }
         NerpCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(NerpSpace.lg), verticalArrangement = Arrangement.spacedBy(NerpSpace.sm)) {
                 Text("Sesi Aktif Pengguna (${state.activeSessions.size})", style = MaterialTheme.typography.titleMedium)
-                state.activeSessions.take(15).forEach { ses ->
+                state.activeSessions.forEach { ses ->
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                         Column(Modifier.weight(1f)) {
                             Text("${ses.username} (${ses.fullName})", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                             Text("IP: ${ses.ipAddress ?: "-"} • Device: ${ses.deviceFingerprint ?: "-"}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        NerpButton(
-                            text = "Cabut Sesi",
-                            onClick = { root.revokeActiveSession(ses.familyId) },
-                            kind = ButtonKind.Danger,
-                            size = ButtonSize.Small,
-                        )
+                        if (canRevokeSession) {
+                            NerpButton(
+                                text = "Cabut Sesi",
+                                onClick = { pendingRevokeSession = ses },
+                                kind = ButtonKind.Danger,
+                                size = ButtonSize.Small,
+                            )
+                        }
                     }
                     HorizontalDivider()
                 }
             }
+        }
+        pendingRevokeSession?.let { ses ->
+            NerpConfirmDialog(
+                title = "Cabut Sesi Aktif?",
+                message = "Cabut seluruh sesi login aktif milik ${ses.username} (${ses.fullName}) dari IP ${ses.ipAddress ?: "-"}?",
+                confirmLabel = "Ya, Cabut Sesi",
+                confirmKind = ButtonKind.Danger,
+                onDismiss = { pendingRevokeSession = null },
+                onConfirm = { root.revokeActiveSession(ses.familyId) },
+            )
         }
 
         NerpCard(Modifier.fillMaxWidth()) {
@@ -641,7 +669,7 @@ fun SecurityConfigAdminView(state: WorkspaceState, root: RootComponent) {
                 if (state.notifications.isEmpty()) {
                     Text("Tidak ada peringatan kritis aktif.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
-                    state.notifications.take(20).forEach { n ->
+                    state.notifications.forEach { n ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(n.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
@@ -650,11 +678,7 @@ fun SecurityConfigAdminView(state: WorkspaceState, root: RootComponent) {
                             Spacer(Modifier.width(NerpSpace.sm))
                             NerpStatusBadge(
                                 label = n.severity,
-                                tone = when (n.severity) {
-                                    "CRITICAL" -> BadgeTone.Danger
-                                    "WARNING" -> BadgeTone.Warning
-                                    else -> BadgeTone.Info
-                                },
+                                tone = severityToBadgeTone(n.severity),
                             )
                         }
                         Spacer(Modifier.height(4.dp))

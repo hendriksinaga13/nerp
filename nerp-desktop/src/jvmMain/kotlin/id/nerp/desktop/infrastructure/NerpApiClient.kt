@@ -612,12 +612,20 @@ class NerpApiClient(
         reportType: ReportType,
         format: ReportExportFormat,
         branchId: String? = null,
+        search: String? = null,
     ): ByteArray {
-        val token = accessToken ?: throw ApiClientException("AUTH_REQUIRED", "Sesi tidak aktif.", 401)
-        val resp = client.get("$baseUrl/api/v1/reports/${reportType.name}/export") {
+        suspend fun execute(token: String) = client.get("$baseUrl/api/v1/reports/${reportType.name}/export") {
             header(HttpHeaders.Authorization, "Bearer $token")
             parameter("format", format.name)
             if (!branchId.isNullOrBlank()) parameter("branchId", branchId)
+            if (!search.isNullOrBlank()) parameter("q", search)
+        }
+        val token = accessToken ?: throw ApiClientException("AUTH_REQUIRED", "Sesi tidak aktif.", 401)
+        var resp = execute(token)
+        if (resp.status == HttpStatusCode.Unauthorized && refreshToken != null) {
+            rotateRefreshToken()
+            val refreshed = accessToken ?: throw ApiClientException("AUTH_REQUIRED", "Sesi berakhir.", 401)
+            resp = execute(refreshed)
         }
         if (resp.status != HttpStatusCode.OK) {
             throw ApiClientException("EXPORT_FAILED", "Gagal mengekspor laporan (${resp.status}).", resp.status.value)

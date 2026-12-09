@@ -116,7 +116,7 @@ class Phase2FoundationIntegrationTest : FunSpec({
             val health = healthResp.body<ApiResponse<HealthResponse>>().data!!
             health.status shouldBe "UP"
             health.databaseStatus shouldBe "CONNECTED"
-            health.schemaVersion shouldBe "007"
+            health.schemaVersion shouldBe "009"
 
             val compatOk = client.get("/api/v1/system/compatibility?clientVersion=0.2.0")
                 .body<ApiResponse<CompatibilityResponse>>().data!!
