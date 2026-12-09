@@ -48,3 +48,8 @@ dependencies {
     testImplementation(libs.kotest.assertions.core)
     testImplementation(libs.mockk)
 }
+
+tasks.named<JavaExec>("run") {
+    workingDir = rootProject.projectDir
+}
+

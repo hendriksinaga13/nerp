@@ -1,6 +1,7 @@
 package id.nerp.server.infrastructure.config
 
 import id.nerp.license.LicenseCrypto
+import java.io.File
 
 data class ServerConfig(
     val host: String,
@@ -21,31 +22,88 @@ data class ServerConfig(
     val loginRateLimitPerMinute: Int = 30,
     val backupMasterKey: String = "dev-only-change-in-production-nerp-aes256-backup-master-key!",
     val backupStorageDir: String = System.getProperty("java.io.tmpdir") + "/nerp-backups",
+    val licensePublicKeySource: String = "custom",
 ) {
     companion object {
-        fun fromEnv(env: Map<String, String> = System.getenv()): ServerConfig {
+        fun fromEnv(
+            env: Map<String, String> = System.getenv(),
+            baseDir: File = File("."),
+        ): ServerConfig {
+            val fileCandidates = listOfNotNull(
+                File(baseDir, ".env"),
+                File(baseDir, "client-server.env"),
+                File(baseDir, "vendor-keys/client-server.env"),
+                baseDir.canonicalFile.parentFile?.let { File(it, ".env") },
+                baseDir.canonicalFile.parentFile?.let { File(it, "client-server.env") },
+            ).distinctBy { it.canonicalPath }
+
+            val mergedFromFiles = linkedMapOf<String, String>()
+            val keySources = linkedMapOf<String, String>()
+            for (file in fileCandidates) {
+                if (file.isFile) {
+                    for ((k, v) in parseEnvFile(file)) {
+                        if (v.isNotBlank() && k !in mergedFromFiles) {
+                            mergedFromFiles[k] = v
+                            keySources[k] = file.path
+                        }
+                    }
+                }
+            }
+
+            fun get(key: String): String? =
+                env[key]?.trim()?.takeIf { it.isNotEmpty() } ?: mergedFromFiles[key]
+
             val defaultKeyPair by lazy { LicenseCrypto.generateKeyPair() }
+            val envPub = env["NERP_LICENSE_PUBLIC_KEY"]?.trim()?.takeIf { it.isNotEmpty() }
+            val filePub = mergedFromFiles["NERP_LICENSE_PUBLIC_KEY"]
+            val (licensePub, licensePubSource) = when {
+                envPub != null -> envPub to "ENV (NERP_LICENSE_PUBLIC_KEY)"
+                filePub != null -> filePub to (keySources["NERP_LICENSE_PUBLIC_KEY"] ?: "env-file")
+                else -> defaultKeyPair.publicKeyBase64 to "EPHEMERAL_DEV_KEY (belum terhubung ke License Generator)"
+            }
+
             return ServerConfig(
-                host = env["NERP_SERVER_HOST"] ?: "0.0.0.0",
-                port = env["NERP_SERVER_PORT"]?.toIntOrNull() ?: 8080,
-                dbUrl = env["NERP_DB_URL"] ?: "jdbc:postgresql://localhost:5432/nerp",
-                dbUser = env["NERP_DB_USER"] ?: "nerp_app",
-                dbPassword = env["NERP_DB_PASSWORD"] ?: "nerp_dev_password",
-                dbPoolSize = env["NERP_DB_POOL_SIZE"]?.toIntOrNull() ?: 16,
-                jwtSecret = env["NERP_JWT_SECRET"]
+                host = get("NERP_SERVER_HOST") ?: "0.0.0.0",
+                port = get("NERP_SERVER_PORT")?.toIntOrNull() ?: 8080,
+                dbUrl = get("NERP_DB_URL") ?: "jdbc:postgresql://localhost:5432/nerp",
+                dbUser = get("NERP_DB_USER") ?: "nerp_app",
+                dbPassword = get("NERP_DB_PASSWORD") ?: "nerp_dev_password",
+                dbPoolSize = get("NERP_DB_POOL_SIZE")?.toIntOrNull() ?: 16,
+                jwtSecret = get("NERP_JWT_SECRET")
                     ?: "dev-only-change-in-production-nerp-jwt-secret-key-min-32-bytes!",
-                jwtIssuer = env["NERP_JWT_ISSUER"] ?: "nerp-server",
-                jwtAudience = env["NERP_JWT_AUDIENCE"] ?: "nerp-desktop",
-                accessTokenTtlSeconds = env["NERP_ACCESS_TTL_SEC"]?.toLongOrNull() ?: 900L,
-                refreshTokenTtlDays = env["NERP_REFRESH_TTL_DAYS"]?.toLongOrNull() ?: 14L,
-                licensePublicKeyBase64 = env["NERP_LICENSE_PUBLIC_KEY"] ?: defaultKeyPair.publicKeyBase64,
-                seedAdminPassword = env["NERP_SEED_ADMIN_PASSWORD"] ?: "AdminNerp#2026",
-                loginRateLimitPerMinute = env["NERP_LOGIN_RATE_LIMIT"]?.toIntOrNull() ?: 30,
-                backupMasterKey = env["NERP_BACKUP_MASTER_KEY"]
+                jwtIssuer = get("NERP_JWT_ISSUER") ?: "nerp-server",
+                jwtAudience = get("NERP_JWT_AUDIENCE") ?: "nerp-desktop",
+                accessTokenTtlSeconds = get("NERP_ACCESS_TTL_SEC")?.toLongOrNull() ?: 900L,
+                refreshTokenTtlDays = get("NERP_REFRESH_TTL_DAYS")?.toLongOrNull() ?: 14L,
+                licensePublicKeyBase64 = licensePub,
+                seedAdminPassword = get("NERP_SEED_ADMIN_PASSWORD") ?: "AdminNerp#2026",
+                loginRateLimitPerMinute = get("NERP_LOGIN_RATE_LIMIT")?.toIntOrNull() ?: 30,
+                backupMasterKey = get("NERP_BACKUP_MASTER_KEY")
                     ?: "dev-only-change-in-production-nerp-aes256-backup-master-key!",
-                backupStorageDir = env["NERP_BACKUP_DIR"]
+                backupStorageDir = get("NERP_BACKUP_DIR")
                     ?: (System.getProperty("java.io.tmpdir") + "/nerp-backups"),
+                licensePublicKeySource = licensePubSource,
             )
+        }
+
+        internal fun parseEnvFile(file: File): Map<String, String> {
+            val map = linkedMapOf<String, String>()
+            file.readLines().forEach { raw ->
+                val line = raw.trim()
+                if (line.isEmpty() || line.startsWith("#")) return@forEach
+                val eq = line.indexOf('=')
+                if (eq <= 0) return@forEach
+                val key = line.substring(0, eq).trim().removePrefix("export ").trim()
+                val rawVal = line.substring(eq + 1).trim()
+                val unquoted = if (
+                    (rawVal.startsWith("\"") && rawVal.endsWith("\"") && rawVal.length >= 2) ||
+                    (rawVal.startsWith("'") && rawVal.endsWith("'") && rawVal.length >= 2)
+                ) rawVal.substring(1, rawVal.length - 1) else rawVal
+                if (key.isNotEmpty() && unquoted.isNotEmpty()) {
+                    map[key] = unquoted
+                }
+            }
+            return map
         }
     }
 }

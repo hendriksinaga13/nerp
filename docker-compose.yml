@@ -40,6 +40,7 @@ services:
       NERP_SEED_ADMIN_PASSWORD: ${NERP_SEED_ADMIN_PASSWORD:-AdminNerp#2026}
       NERP_BACKUP_MASTER_KEY: ${NERP_BACKUP_MASTER_KEY:-dev-only-change-in-production-nerp-aes256-backup-master-key!}
       NERP_BACKUP_DIR: /var/lib/nerp/backups
+      NERP_LICENSE_PUBLIC_KEY: ${NERP_LICENSE_PUBLIC_KEY:-}
     ports:
       - "8080:8080"
     volumes:

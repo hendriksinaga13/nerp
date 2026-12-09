@@ -24,10 +24,11 @@ Bayangkan sistem lisensi NERP seperti **Gembok & Kunci**:
 
 ---
 
-### Langkah 2 — Pasang Public Key ke Server Klien (Cukup 1x Saat Install Server Klien)
-1. Klik tombol **"Salin .env"** di jendela **NERP Vendor License Studio** (atau buka `vendor-keys/client-server.env`).
-2. Tempelkan baris `NERP_LICENSE_PUBLIC_KEY=...` tersebut ke file `.env` di server klien (`nerp-server`).
-3. Jalankan / restart `nerp-server`.
+### Langkah 2 — Hubungkan ke `nerp-server` (Cukup 1x Saat Install Server Klien — Tanpa Edit Kode!)
+1. Di **NERP License Generator**, klik tombol **"Unduh client-server.env"** (atau **"Unduh .env"**).
+2. **Taruh file `client-server.env` tersebut langsung di dalam folder root `nerp/`** (sejajar dengan `docker-compose.yml`).
+3. Jalankan / restart `nerp-server` (`./gradlew :nerp-server:run`) — server **otomatis membaca** `client-server.env` dan menampilkan log `Sumber License Public Key (Ed25519): .../client-server.env`.
+   - *(Khusus jika memakai Docker `docker compose --profile app up -d`: tempel baris `NERP_LICENSE_PUBLIC_KEY=...` ke file `.env` di folder `nerp/`.)*
 
 ---
 
