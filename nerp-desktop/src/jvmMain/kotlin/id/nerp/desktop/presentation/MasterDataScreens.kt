@@ -1,5 +1,6 @@
 package id.nerp.desktop.presentation
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -64,7 +66,11 @@ fun MasterDataView(state: WorkspaceState, root: RootComponent) {
             }
             when (state.activeMasterTab) {
                 MasterTab.Products -> if (canPerm(state, Permission.MASTER_PRODUCT_CREATE)) {
-                    NerpButton("Tambah Produk", onClick = { root.setActiveMasterModal("PRODUCT") }, icon = NerpIcon.Tambah.painter())
+                    Row(horizontalArrangement = Arrangement.spacedBy(NerpSpace.xs)) {
+                        NerpButton("Tambah Kategori", onClick = { root.setActiveMasterModal("CATEGORY") }, kind = ButtonKind.Secondary, size = ButtonSize.Small, icon = NerpIcon.Tambah.painter())
+                        NerpButton("Tambah Brand", onClick = { root.setActiveMasterModal("BRAND") }, kind = ButtonKind.Secondary, size = ButtonSize.Small, icon = NerpIcon.Tambah.painter())
+                        NerpButton("Tambah Produk", onClick = { root.setActiveMasterModal("PRODUCT") }, icon = NerpIcon.Tambah.painter())
+                    }
                 }
                 MasterTab.Customers -> if (canPerm(state, Permission.MASTER_CUSTOMER_MANAGE)) {
                     NerpButton("Tambah Pelanggan", onClick = { root.setActiveMasterModal("CUSTOMER") }, icon = NerpIcon.Tambah.painter())
@@ -295,7 +301,21 @@ fun MasterDataView(state: WorkspaceState, root: RootComponent) {
 
     // Active Create Modals
     when (state.activeMasterModal) {
-        "PRODUCT" -> CreateProductModal(state = state, onDismiss = { root.setActiveMasterModal(null) }, onSubmit = root::createProduct)
+        "CATEGORY" -> CreateCategoryModal(
+            onDismiss = { root.setActiveMasterModal(null) },
+            onSubmit = { code, name -> root.createCategory(code, name) },
+        )
+        "BRAND" -> CreateBrandModal(
+            onDismiss = { root.setActiveMasterModal(null) },
+            onSubmit = { code, name -> root.createBrand(code, name) },
+        )
+        "PRODUCT" -> CreateProductModal(
+            state = state,
+            onDismiss = { root.setActiveMasterModal(null) },
+            onQuickCreateCategory = { root.createCategory("UMUM", "Umum", closeModal = false) },
+            onQuickCreateBrand = { root.createBrand("UMUM", "Umum / Non-Merek", closeModal = false) },
+            onSubmit = root::createProduct,
+        )
         "CUSTOMER" -> CreateCustomerModal(state = state, onDismiss = { root.setActiveMasterModal(null) }, onSubmit = root::createCustomer)
         "SUPPLIER" -> CreateSupplierModal(onDismiss = { root.setActiveMasterModal(null) }, onSubmit = root::createSupplier)
         "WAREHOUSE" -> CreateWarehouseModal(state = state, onDismiss = { root.setActiveMasterModal(null) }, onSubmit = root::createWarehouse)
@@ -304,9 +324,69 @@ fun MasterDataView(state: WorkspaceState, root: RootComponent) {
 }
 
 @Composable
+private fun CreateCategoryModal(
+    onDismiss: () -> Unit,
+    onSubmit: (String, String) -> Unit,
+) {
+    var code by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = NerpShapes.dialog,
+        title = { Text("Tambah Kategori Produk", style = MaterialTheme.typography.titleMedium) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(NerpSpace.sm)) {
+                OutlinedTextField(value = code, onValueChange = { code = it.uppercase() }, label = { Text("Kode Kategori (mis. FNB, ATK, UMUM)") }, singleLine = true)
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nama Kategori (mis. Makanan & Minuman)") }, singleLine = true)
+            }
+        },
+        confirmButton = {
+            NerpButton(
+                text = "Simpan Kategori",
+                onClick = { onSubmit(code, name) },
+                enabled = code.trim().length >= 2 && name.trim().length >= 2,
+            )
+        },
+        dismissButton = { NerpButton("Batal", onClick = onDismiss, kind = ButtonKind.Secondary) },
+    )
+}
+
+@Composable
+private fun CreateBrandModal(
+    onDismiss: () -> Unit,
+    onSubmit: (String, String) -> Unit,
+) {
+    var code by remember { mutableStateOf("") }
+    var name by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = NerpShapes.dialog,
+        title = { Text("Tambah Brand / Merek Produk", style = MaterialTheme.typography.titleMedium) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(NerpSpace.sm)) {
+                OutlinedTextField(value = code, onValueChange = { code = it.uppercase() }, label = { Text("Kode Brand (mis. NAGA, INDF, UMUM)") }, singleLine = true)
+                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nama Brand / Merek") }, singleLine = true)
+            }
+        },
+        confirmButton = {
+            NerpButton(
+                text = "Simpan Brand",
+                onClick = { onSubmit(code, name) },
+                enabled = code.trim().length >= 2 && name.trim().length >= 2,
+            )
+        },
+        dismissButton = { NerpButton("Batal", onClick = onDismiss, kind = ButtonKind.Secondary) },
+    )
+}
+
+@Composable
 private fun CreateProductModal(
     state: WorkspaceState,
     onDismiss: () -> Unit,
+    onQuickCreateCategory: () -> Unit,
+    onQuickCreateBrand: () -> Unit,
     onSubmit: (String, String, String, String, String, String, String, String, String, String, String) -> Unit,
 ) {
     var sku by remember { mutableStateOf("") }
@@ -316,8 +396,10 @@ private fun CreateProductModal(
     var mult2 by remember { mutableStateOf("12") }
     var mult3 by remember { mutableStateOf("144") }
 
-    val catId = state.categories.firstOrNull()?.id ?: ""
-    val brandId = state.brands.firstOrNull()?.id ?: ""
+    var selectedCatId by remember(state.categories) { mutableStateOf(state.categories.firstOrNull()?.id ?: "") }
+    var selectedBrandId by remember(state.brands) { mutableStateOf(state.brands.firstOrNull()?.id ?: "") }
+    val catId = selectedCatId.ifEmpty { state.categories.firstOrNull()?.id ?: "" }
+    val brandId = selectedBrandId.ifEmpty { state.brands.firstOrNull()?.id ?: "" }
     val pcsId = state.uoms.find { it.code == "PCS" }?.id ?: state.uoms.getOrNull(0)?.id ?: ""
     val boxId = state.uoms.find { it.code == "BOX" }?.id ?: state.uoms.getOrNull(1)?.id ?: ""
     val ctnId = state.uoms.find { it.code == "CTN" }?.id ?: state.uoms.getOrNull(2)?.id ?: ""
@@ -330,6 +412,57 @@ private fun CreateProductModal(
             Column(verticalArrangement = Arrangement.spacedBy(NerpSpace.sm)) {
                 OutlinedTextField(value = sku, onValueChange = { sku = it }, label = { Text("SKU Produk") }, singleLine = true)
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nama Produk") }, singleLine = true)
+
+                // Pilih Kategori
+                Text("Kategori Produk", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (state.categories.isEmpty()) {
+                    NerpButton(
+                        text = "+ Buat Kategori Default (Umum)",
+                        onClick = onQuickCreateCategory,
+                        kind = ButtonKind.Secondary,
+                        size = ButtonSize.Small,
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(NerpSpace.xs),
+                    ) {
+                        state.categories.forEach { c ->
+                            NerpButton(
+                                text = c.name,
+                                onClick = { selectedCatId = c.id },
+                                kind = if (catId == c.id) ButtonKind.Primary else ButtonKind.Secondary,
+                                size = ButtonSize.Small,
+                            )
+                        }
+                    }
+                }
+
+                // Pilih Brand
+                Text("Brand / Merek", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (state.brands.isEmpty()) {
+                    NerpButton(
+                        text = "+ Buat Brand Default (Umum)",
+                        onClick = onQuickCreateBrand,
+                        kind = ButtonKind.Secondary,
+                        size = ButtonSize.Small,
+                    )
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(NerpSpace.xs),
+                    ) {
+                        state.brands.forEach { b ->
+                            NerpButton(
+                                text = b.name,
+                                onClick = { selectedBrandId = b.id },
+                                kind = if (brandId == b.id) ButtonKind.Primary else ButtonKind.Secondary,
+                                size = ButtonSize.Small,
+                            )
+                        }
+                    }
+                }
+
                 Row(horizontalArrangement = Arrangement.spacedBy(NerpSpace.sm)) {
                     OutlinedTextField(value = buyPrice, onValueChange = { buyPrice = it }, label = { Text("Harga Beli (Base)") }, modifier = Modifier.weight(1f), singleLine = true)
                     OutlinedTextField(value = sellPrice, onValueChange = { sellPrice = it }, label = { Text("Harga Jual (Base)") }, modifier = Modifier.weight(1f), singleLine = true)
@@ -337,9 +470,6 @@ private fun CreateProductModal(
                 Row(horizontalArrangement = Arrangement.spacedBy(NerpSpace.sm)) {
                     OutlinedTextField(value = mult2, onValueChange = { mult2 = it }, label = { Text("Isi BOX (×PCS)") }, modifier = Modifier.weight(1f), singleLine = true)
                     OutlinedTextField(value = mult3, onValueChange = { mult3 = it }, label = { Text("Isi CTN (×PCS)") }, modifier = Modifier.weight(1f), singleLine = true)
-                }
-                if (catId.isEmpty() || brandId.isEmpty()) {
-                    Text("Buat minimal 1 Kategori & Brand via API terlebih dahulu.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
             }
         },

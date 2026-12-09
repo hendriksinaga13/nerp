@@ -28,6 +28,8 @@ import id.nerp.shared.dto.ChartOfAccountDto
 import id.nerp.shared.dto.CloseAccountingPeriodRequest
 import id.nerp.shared.dto.CompatibilityResponse
 import id.nerp.shared.dto.CreateBranchRequest
+import id.nerp.shared.dto.CreateBrandRequest
+import id.nerp.shared.dto.CreateCategoryRequest
 import id.nerp.shared.dto.CreateChartOfAccountRequest
 import id.nerp.shared.dto.CreateCustomerRequest
 import id.nerp.shared.dto.CreateJournalEntryRequest
@@ -736,6 +738,44 @@ class RootComponent(
                 refreshActiveAdminTab()
             }.onFailure { err ->
                 _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal membuat cabang.") }
+            }
+        }
+    }
+
+    fun createCategory(code: String, name: String, closeModal: Boolean = true) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Menyimpan kategori...", errorMessage = null) }
+            runCatching {
+                apiClient.createCategory(CreateCategoryRequest(code = code.trim(), name = name.trim()))
+                val categories = apiClient.listCategories()
+                _workspaceState.update {
+                    it?.copy(
+                        categories = categories,
+                        activeMasterModal = if (closeModal) null else it.activeMasterModal,
+                        blockingOverlayMessage = null,
+                    )
+                }
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal menyimpan kategori.") }
+            }
+        }
+    }
+
+    fun createBrand(code: String, name: String, closeModal: Boolean = true) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Menyimpan brand...", errorMessage = null) }
+            runCatching {
+                apiClient.createBrand(CreateBrandRequest(code = code.trim(), name = name.trim()))
+                val brands = apiClient.listBrands()
+                _workspaceState.update {
+                    it?.copy(
+                        brands = brands,
+                        activeMasterModal = if (closeModal) null else it.activeMasterModal,
+                        blockingOverlayMessage = null,
+                    )
+                }
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal menyimpan brand.") }
             }
         }
     }
