@@ -2,19 +2,49 @@ services:
   postgres:
     image: postgres:16-alpine
     container_name: nerp-postgres
+    restart: unless-stopped
     environment:
-      POSTGRES_DB: nerp
-      POSTGRES_USER: nerp_app
-      POSTGRES_PASSWORD: nerp_dev_password
+      POSTGRES_DB: ${POSTGRES_DB:-nerp}
+      POSTGRES_USER: ${NERP_DB_USER:-nerp_app}
+      POSTGRES_PASSWORD: ${NERP_DB_PASSWORD:-nerp_dev_password}
     ports:
       - "5432:5432"
     volumes:
       - nerp_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U nerp_app -d nerp"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 10
 
+  nerp-server:
+    profiles: ["app"]
+    build:
+      context: .
+      dockerfile: nerp-server/Dockerfile
+    container_name: nerp-server
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NERP_SERVER_HOST: 0.0.0.0
+      NERP_SERVER_PORT: 8080
+      NERP_DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-nerp}
+      NERP_DB_USER: ${NERP_DB_USER:-nerp_app}
+      NERP_DB_PASSWORD: ${NERP_DB_PASSWORD:-nerp_dev_password}
+      NERP_DB_POOL_SIZE: ${NERP_DB_POOL_SIZE:-20}
+      NERP_JWT_SECRET: ${NERP_JWT_SECRET:-dev-only-change-in-production-nerp-jwt-secret-key-min-32-bytes!}
+      NERP_JWT_ISSUER: ${NERP_JWT_ISSUER:-nerp-server}
+      NERP_JWT_AUDIENCE: ${NERP_JWT_AUDIENCE:-nerp-desktop}
+      NERP_SEED_ADMIN_PASSWORD: ${NERP_SEED_ADMIN_PASSWORD:-AdminNerp#2026}
+      NERP_BACKUP_MASTER_KEY: ${NERP_BACKUP_MASTER_KEY:-dev-only-change-in-production-nerp-aes256-backup-master-key!}
+      NERP_BACKUP_DIR: /var/lib/nerp/backups
+    ports:
+      - "8080:8080"
+    volumes:
+      - nerp_backups:/var/lib/nerp/backups
+
 volumes:
   nerp_pgdata:
+  nerp_backups:

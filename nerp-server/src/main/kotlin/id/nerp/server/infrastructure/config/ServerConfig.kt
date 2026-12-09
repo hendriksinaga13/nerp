@@ -16,7 +16,7 @@ data class ServerConfig(
     val refreshTokenTtlDays: Long,
     val licensePublicKeyBase64: String,
     val seedAdminPassword: String,
-    val serverVersion: String = "0.7.0",
+    val serverVersion: String = "1.0.0",
     val apiVersion: String = "v1",
     val loginRateLimitPerMinute: Int = 30,
     val backupMasterKey: String = "dev-only-change-in-production-nerp-aes256-backup-master-key!",

@@ -12,6 +12,7 @@ build/
 # Local runtime & secrets
 .env
 .env.*
+!.env.example
 *.db
 *.sqlite
 *.log

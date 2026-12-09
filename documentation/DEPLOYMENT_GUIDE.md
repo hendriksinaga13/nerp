@@ -1,35 +1,110 @@
-# DEPLOYMENT GUIDE — NERP Enterprise
+# DEPLOYMENT GUIDE — NERP Enterprise (`v1.0.0`)
 
-## 1. Komponen Distribusi
+Panduan instalasi, konfigurasi produksi, packaging multi-OS, upgrade, backup/restore, dan prosedur rollback untuk **NERP Enterprise `v1.0.0`**.
 
-- **Backend Server (`nerp-server`)**: Fat JAR / Docker container (`eclipse-temurin:21-jre`) di belakang reverse proxy TLS (Nginx/Caddy/Traefik), terhubung ke PostgreSQL 16.
-- **Desktop Client (`nerp-desktop`)**: Installer native via Compose Gradle Plugin + `jpackage`:
-  - **Windows (Utama)**: `.msi` / `.exe` (`./gradlew :nerp-desktop:packageMsi` pada runner Windows)
-  - **Linux**: `.deb` (`./gradlew :nerp-desktop:packageDeb` pada runner Linux)
-  - **macOS**: `.dmg` (`./gradlew :nerp-desktop:packageDmg` pada runner macOS)
+---
+
+## 1. Komponen Distribusi Produksi
+
+| Komponen | Artefak Distribusi | Lingkungan Target |
+|---|---|---|
+| **Database** | PostgreSQL `16-alpine` (atau managed PostgreSQL 16+) | Linux Server / Docker / Managed DB |
+| **Backend Server (`nerp-server`)** | Docker image (`nerp-server/Dockerfile`, non-root JRE 21) atau arsip `./gradlew :nerp-server:distTar` / `distZip` | Linux Server di belakang reverse proxy **HTTPS/TLS 1.3** |
+| **Desktop Client (`nerp-desktop`)** | Installer native via Compose Gradle Plugin + JDK 21 `jpackage`:<br>• Windows: `.msi` / `.exe` (`:nerp-desktop:packageMsi`)<br>• Linux: `.deb` (`:nerp-desktop:packageDeb`)<br>• macOS: `.dmg` (`:nerp-desktop:packageDmg`) | Workstation Pengguna (Windows 10/11, Ubuntu/Debian, macOS) |
+
+---
 
 ## 2. Konfigurasi Environment Wajib (`nerp-server`)
 
-| Variable | Deskripsi | Contoh / Catatan |
-|---|---|---|
-| `NERP_DB_URL` | JDBC URL PostgreSQL | `jdbc:postgresql://localhost:5432/nerp` |
-| `NERP_DB_USER` | Username DB | `nerp_app` |
-| `NERP_DB_PASSWORD` | Password DB | Wajib via secret manager di produksi |
-| `NERP_JWT_SECRET` | Secret signing JWT (min. 32 byte) | Wajib acak kuat di produksi |
-| `NERP_JWT_ISSUER` | Issuer JWT | `nerp-server` |
-| `NERP_JWT_AUDIENCE` | Audience JWT | `nerp-desktop` |
-| `NERP_SERVER_PORT` | Port HTTP internal | `8080` |
-| `NERP_SEED_ADMIN_PASSWORD` | Password awal SuperAdmin (hanya jika DB baru) | Segera ganti setelah login pertama |
+Gunakan template [.env.example](../.env.example). Seluruh secret **wajib** disuntikkan via *secret manager* (Vault / KMS / environment server) dan **dilarang** disimpan di dalam repository atau binary `nerp-desktop`.
 
-## 3. Update & Compatibility Check
+| Variable | Wajib | Deskripsi | Catatan Produksi |
+|---|---|---|---|
+| `NERP_DB_URL` | Ya | JDBC URL PostgreSQL 16 | `jdbc:postgresql://db-host:5432/nerp?sslmode=require` |
+| `NERP_DB_USER` | Ya | Role database aplikasi (pemilik skema Flyway) | `nerp_app` |
+| `NERP_DB_PASSWORD` | Ya | Password database | Minimal 24 karakter acak |
+| `NERP_DB_POOL_SIZE` | Opsional | Ukuran pool HikariCP (default `16`) | Rekomendasi produksi: `20`–`40` |
+| `NERP_JWT_SECRET` | Ya | Secret penandatanganan HMAC JWT (min. 32 byte) | Minimal 64 karakter acak kriptografis |
+| `NERP_JWT_ISSUER` | Opsional | Issuer JWT (default `nerp-server`) | Konsisten antar replika |
+| `NERP_JWT_AUDIENCE` | Opsional | Audience JWT (default `nerp-desktop`) | Konsisten dengan client |
+| `NERP_ACCESS_TTL_SEC` | Opsional | Masa berlaku access token detik (default `900`) | 15 menit |
+| `NERP_REFRESH_TTL_DAYS` | Opsional | Masa berlaku refresh token hari (default `14`) | 7–14 hari |
+| `NERP_LOGIN_RATE_LIMIT` | Opsional | Batas percobaan login/menit per IP (default `30`) | Sesuaikan beban NAT kantor |
+| `NERP_SEED_ADMIN_PASSWORD` | Ya (init) | Password awal user `admin` saat DB kosong | Segera ganti setelah login pertama |
+| `NERP_BACKUP_MASTER_KEY` | Ya | Kunci master enkripsi **AES-256-GCM** backup | Simpan salinan aman *offsite* (tanpa kunci ini backup tidak bisa didekripsi!) |
+| `NERP_BACKUP_DIR` | Ya | Direktori penyimpanan file `.nerpbak.enc` | Mount volume persisten (`/var/lib/nerp/backups`) + replikasi offsite |
+| `NERP_LICENSE_PUBLIC_KEY` | Ya | Kunci publik **Ed25519** (Base64 X.509) | Kunci privat Ed25519 hanya di server penerbit lisensi |
 
-Sebelum instalasi update desktop maupun saat aplikasi dimulai, Desktop Client memanggil:
-`GET /api/v1/system/compatibility?clientVersion=<version>`
+---
 
-Server membandingkan versi client terhadap `minSupportedClientVersion`, versi API, dan versi migrasi Flyway aktif. Jika tidak kompatibel, client menolak masuk mode transaksi dan mengarahkan pengguna ke paket pembaruan resmi terverifikasi (signed).
+## 3. Deployment Server Produksi (Docker + TLS Reverse Proxy)
 
-## 4. Strategi Backup, Verifikasi, & Rollback
+### A. Menjalankan Stack Server & PostgreSQL
+```bash
+cp .env.example .env
+# Isi seluruh secret produksi pada .env
+docker compose --profile app up -d --build
 
-1. Sebelum upgrade server + migrasi Flyway baru, jalankan backup terenkripsi + verifikasi checksum SHA-256.
-2. Uji restore backup pada staging/test container.
-3. Jika upgrade gagal, hentikan container versi baru, pulihkan snapshot PostgreSQL terverifikasi, dan jalankan image server versi sebelumnya.
+# Verifikasi kesehatan server & versi skema Flyway (harus status=UP, version=1.0.0, schemaVersion=007)
+curl -fsS http://127.0.0.1:8080/api/v1/system/health
+```
+
+### B. Contoh Reverse Proxy HTTPS (Caddy / Nginx)
+Backend Ktor berjalan pada port internal `8080`. Di produksi, wajib gunakan reverse proxy TLS 1.3:
+```caddy
+erp.perusahaan.co.id {
+    reverse_proxy 127.0.0.1:8080
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+    }
+}
+```
+
+---
+
+## 4. Packaging & Distribusi Desktop Client (`jpackage` + CI/CD)
+
+### Build Lokal
+```bash
+# 1. Pastikan seluruh 43 automated test lulus 100%
+./gradlew check --no-daemon
+
+# 2. Build runtime distributable (lintas OS saat ini)
+./gradlew :nerp-desktop:createDistributable --no-daemon
+
+# 3. Build installer spesifik platform (dijalankan di OS target atau GitHub Actions matrix)
+./gradlew :nerp-desktop:packageMsi --no-daemon   # Windows MSI
+./gradlew :nerp-desktop:packageDeb --no-daemon   # Linux DEB
+./gradlew :nerp-desktop:packageDmg --no-daemon   # macOS DMG
+```
+
+### Otomatisasi GitHub Actions & Rilis Ber-Tag
+Workflow [.github/workflows/ci-cd.yml](../.github/workflows/ci-cd.yml) otomatis:
+1. Menjalankan `./gradlew check --no-daemon` terhadap **PostgreSQL 16 Testcontainers**.
+2. Mempaketkan distribusi `nerp-server` (`.tar`, `.zip`, & `SHA256SUMS.txt`).
+3. Mempaketkan installer desktop secara paralel di `windows-latest` (`.msi`), `ubuntu-latest` (`.deb`), dan `macos-latest` (`.dmg`).
+4. Saat tag `v*` (mis. `v1.0.0`) di-push, seluruh artefak otomatis diterbitkan ke **GitHub Releases**.
+
+> **Code Signing Produksi**: Sebelum distribusi massal ke workstation pengguna, tanda tangani `.msi` memakai sertifikat Authenticode (`signtool.exe`) dan `.dmg` dengan Apple Developer ID + `notarytool` agar terbebas dari peringatan SmartScreen/Gatekeeper.
+
+---
+
+## 5. Prosedur Upgrade & Compatibility Gate
+
+1. **Pre-Upgrade Encrypted Backup**: Jalankan `POST /api/v1/admin/backups`, lalu `POST /api/v1/admin/backups/{id}/verify` dan `POST /api/v1/admin/backups/{id}/restore` dengan `dryRunOnly: true`.
+2. **Deploy Server Baru**: Flyway menjalankan migrasi database secara otomatis dan atomik saat startup `nerp-server`.
+3. **Verifikasi Compatibility Endpoint**:
+   `GET https://erp.perusahaan.co.id/api/v1/system/compatibility?clientVersion=1.0.0`
+4. Jika rilis baru mengubah kontrak minimum client, perbarui `min_supported_client_version` melalui `PUT /api/v1/admin/configs/min_supported_client_version`. Client lama otomatis menolak masuk mode transaksi dan meminta pembaruan.
+
+---
+
+## 6. Prosedur Disaster Recovery & Rollback
+
+1. Hentikan instance `nerp-server` yang bermasalah (atau turunkan ke image versi sebelumnya jika rollback aplikasi).
+2. Pastikan file backup `.nerpbak.enc` dan `NERP_BACKUP_MASTER_KEY` tersedia.
+3. Jalankan verifikasi integritas (`POST /api/v1/admin/backups/{id}/verify`) — sistem memvalidasi **SHA-256 checksum** dan **AES-256-GCM auth tag** sebelum menyentuh tabel produksi.
+4. Jalankan pemulihan ACID (`POST /api/v1/admin/backups/{id}/restore` dengan `confirmRestore: true`).
+5. Verifikasi `GET /api/v1/system/health` serta cek keseimbangan **Trial Balance** & **Balance Sheet** sebelum membuka akses pengguna.

@@ -1,10 +1,14 @@
-name: NERP CI & Multi-OS Packaging
+name: NERP CI & Multi-OS Release Packaging
 
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
     branches: [main]
+
+permissions:
+  contents: write
 
 jobs:
   verify:
@@ -20,10 +24,36 @@ jobs:
       - name: Run Full Build & Test Suite
         run: ./gradlew check --no-daemon
 
+  package-server:
+    name: Package Backend Distribution (nerp-server)
+    needs: verify
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build Server TAR & ZIP Distributions
+        run: ./gradlew :nerp-server:distTar :nerp-server:distZip --no-daemon
+      - name: Generate SHA-256 Checksums
+        run: |
+          cd nerp-server/build/distributions
+          sha256sum nerp-server-*.tar nerp-server-*.zip > nerp-server-SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nerp-server-distribution
+          path: |
+            nerp-server/build/distributions/nerp-server-*.tar
+            nerp-server/build/distributions/nerp-server-*.zip
+            nerp-server/build/distributions/nerp-server-SHA256SUMS.txt
+
   package-desktop:
     name: Package Desktop (${{ matrix.os }})
     needs: verify
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
     strategy:
       fail-fast: false
       matrix:
@@ -51,3 +81,19 @@ jobs:
         with:
           name: nerp-installer-${{ matrix.os }}
           path: ${{ matrix.artifact_path }}
+
+  release:
+    name: Publish GitHub Release (${{ github.ref_name }})
+    needs: [package-server, package-desktop]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+      - name: Create GitHub Release with Multi-OS Installers & Server Distribution
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-artifacts/*

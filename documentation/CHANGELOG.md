@@ -1,5 +1,16 @@
 # CHANGELOG — NERP Enterprise
 
+## [1.0.0] - 2026-12-09 (Phase 8 — Production Release GA)
+### Released
+- **Rilis Produksi GA `v1.0.0`** mencakup seluruh **12 modul NERP Enterprise (`M01`–`M12`)**, **7 migrasi Flyway (`V001`–`V007`)**, dan **16 skenario pengujian wajib** terverifikasi 100% pada PostgreSQL 16 nyata.
+- **Containerization & Distribution**:
+  - Multi-stage production [nerp-server/Dockerfile](nerp-server/Dockerfile) (JDK 21 builder -> JRE 21 non-root runtime dengan `HEALTHCHECK`).
+  - Template environment produksi [.env.example](.env.example) dan upgrade [docker-compose.yml](docker-compose.yml) dengan profil `--profile app` serta volume backup persisten.
+  - Upgrade pipeline [.github/workflows/ci-cd.yml](.github/workflows/ci-cd.yml) dengan distribusi `nerp-server` + SHA-256 checksum, matrix desktop installer (`MSI`/`DEB`/`DMG`), dan publikasi otomatis **GitHub Releases** pada tag `v*`.
+  - Verifikasi penuh distribusi server (`:nerp-server:installDist`, `:nerp-server:distTar`) dan native desktop `jpackage` (`:nerp-desktop:createDistributable`) versi `1.0.0`.
+- **Release Acceptance E2E**: `Phase8ReleaseReadinessTest` memverifikasi keselarasan versi `1.0.0` (Server, Desktop, Compatibility Gate) dan *Golden Path* lintas seluruh 12 modul (`P2P -> FEFO -> O2C -> AR/AP -> HRM Payroll -> GL/BS/P&L -> Dashboard/KPI/BI Excel & PDF -> Encrypted Backup & Verify`) pada PostgreSQL 16 nyata.
+- **Dokumentasi Produksi Final**: Finalisasi [README.md](README.md), [USER_MANUAL.md](documentation/USER_MANUAL.md), dan [DEPLOYMENT_GUIDE.md](documentation/DEPLOYMENT_GUIDE.md).
+
 ## [0.7.0] - 2026-12-09 (Phase 7 — Enterprise Hardening & HRM: Modules 10 & 12)
 ### Added
 - **Migrasi Flyway `V007__hrm_and_hardening.sql`**: CoA `2-1600` (`Hutang Pajak PPh 21 Karyawan`), pemetaan auto-journal payroll (`PAYROLL_EXPENSE`, `PAYROLL_TAX_PAYABLE`), 8 tabel HRM (`positions`, `employees`, `employment_histories`, `attendances`, `leave_requests`, `performance_reviews`, `payroll_runs`, `payroll_items`), `backup_records`, `offline_sync_events`, serta konfigurasi retensi & sinkronisasi offline.

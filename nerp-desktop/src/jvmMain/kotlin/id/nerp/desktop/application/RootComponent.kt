@@ -101,7 +101,7 @@ import java.io.File
 import java.time.LocalDate
 import java.util.UUID
 
-const val DESKTOP_APP_VERSION = "0.7.0"
+const val DESKTOP_APP_VERSION = "1.0.0"
 
 enum class AdminTab(val label: String, val icon: NerpIcon, val requiredPermission: Permission?) {
     Branches("Cabang", NerpIcon.Cabang, Permission.ADMIN_BRANCH_VIEW),
