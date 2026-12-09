@@ -39,6 +39,8 @@ dependencies {
     implementation(libs.koin.ktor)
     implementation(libs.koin.logger.slf4j)
     implementation(libs.quartz)
+    implementation(libs.poi.ooxml)
+    implementation(libs.pdfbox)
     implementation(libs.logback.classic)
     implementation(libs.kotlin.logging)
 

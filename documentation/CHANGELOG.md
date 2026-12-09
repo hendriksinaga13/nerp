@@ -1,5 +1,17 @@
 # CHANGELOG — NERP Enterprise
 
+## [0.6.0] - 2026-12-09 (Phase 6 — Management, KPI & Reporting: Modules 01, 09, 11)
+### Added
+- **Migrasi Flyway `V006__kpi_reporting_and_alerts.sql`**: `sales_targets`, `sales_visit_logs`, `scheduled_reports`, `report_execution_logs`, serta parameter threshold intelligent alerts pada `system_configs`.
+- **`nerp-shared`**: [`KpiCalculator`](nerp-shared/src/main/kotlin/id/nerp/shared/domain/KpiCalculator.kt) (Achievement %, Growth %, Strike Rate %, AOV, Gross Margin %, klasifikasi **Pareto 80/20 ABC**) dan kontrak lengkap [AnalyticsDtos.kt](nerp-shared/src/main/kotlin/id/nerp/shared/dto/AnalyticsDtos.kt).
+- **`nerp-server`**:
+  - [`DashboardKpiService`](nerp-server/src/main/kotlin/id/nerp/server/application/DashboardKpiService.kt): **Executive Dashboard (M01)** berbasis agregasi SQL transaksi aktual (filter Periode/Cabang/Gudang/Divisi/Salesman + tren `DAILY`/`WEEKLY`/`MONTHLY`/`YEARLY`), **Sales KPI & Pareto (M09)** (Target, EC, OA, Strike Rate, AOV, Margin, Growth, Ranking Salesman & Cabang), dan **Intelligent Alerts** (`LOW_STOCK`, `NEAR_EXPIRY`, `OVERDUE_AR`, `CREDIT_RISK`, `PENDING_APPROVAL`).
+  - [`ReportExportEngine`](nerp-server/src/main/kotlin/id/nerp/server/infrastructure/export/ReportExportEngine.kt): generator biner native **Excel (`.xlsx` Apache POI 5.3.0)** & **PDF (`.pdf` Apache PDFBox 3.0.3)** bergaya korporat NERP.
+  - [`ReportingBiService`](nerp-server/src/main/kotlin/id/nerp/server/application/ReportingBiService.kt): seluruh **12 Laporan BI (M11)** dengan filter/sorting dinamis, rekonsiliasi 100% ke data sumber, serta **Scheduled Reports** berbasis **Quartz Scheduler**.
+  - Endpoint REST v1 di [AnalyticsRoutes.kt](nerp-server/src/main/kotlin/id/nerp/server/presentation/AnalyticsRoutes.kt).
+- **`nerp-desktop`**: Komponen grafik Canvas adaptif Light/Dark di [NerpCharts.kt](nerp-desktop/src/jvmMain/kotlin/id/nerp/ui/components/NerpCharts.kt) (`NerpTrendBarChart`, `NerpHorizontalBarChart`, `NerpTargetProgressBar`) serta aktivasi penuh **Dashboard Eksekutif**, **KPI & Target**, dan **Laporan & BI** (ekspor langsung `.xlsx`/`.pdf` ke `~/NERP-Exports/`) pada [AnalyticsScreens.kt](nerp-desktop/src/jvmMain/kotlin/id/nerp/desktop/presentation/AnalyticsScreens.kt).
+- **`nerp-testing`**: `Phase6AnalyticsReportingIntegrationTest` pada PostgreSQL 16 nyata via Testcontainers memverifikasi KPI multi-cabang 2-bulan, Pareto ABC, 12 laporan BI terekonsiliasi, parsing biner `.xlsx` (Apache POI) & `.pdf` (Apache PDFBox), dan Quartz Scheduled Reports.
+
 ## [0.5.0] - 2026-12-09 (Phase 5 — Finance & Accounting: Module 08)
 ### Added
 - **Migrasi Flyway `V005__finance_and_accounting.sql`**: `accounting_periods` (`OPEN`/`CLOSED`), `account_mappings` (19 akun default auto-journal + 3 akun CoA tambahan `1-1600`, `2-1500`, `6-9000`), `journal_entries` & `journal_lines` dengan constraint keseimbangan `total_debit = total_credit` dan trigger PostgreSQL *immutability* (`trg_journal_entries_immutable`, `trg_journal_lines_immutable`), `cash_bank_accounts`, `cash_bank_transactions`, `bank_reconciliations`, `bank_reconciliation_items`, serta `tax_invoices`.

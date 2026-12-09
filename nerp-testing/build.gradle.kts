@@ -20,4 +20,6 @@ dependencies {
     testImplementation(libs.testcontainers.postgresql)
     testImplementation(libs.testcontainers.junit5)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.poi.ooxml)
+    testImplementation(libs.pdfbox)
 }

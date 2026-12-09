@@ -29,8 +29,10 @@ import id.nerp.shared.dto.CreateSupplierRequest
 import id.nerp.shared.dto.CreateWarehouseRequest
 import id.nerp.shared.dto.CustomerDto
 import id.nerp.shared.dto.CustomerGroupDto
+import id.nerp.shared.dto.DashboardGranularity
 import id.nerp.shared.dto.DistributionRouteDto
 import id.nerp.shared.dto.DivisionDto
+import id.nerp.shared.dto.ExecutiveDashboardDto
 import id.nerp.shared.dto.HealthResponse
 import id.nerp.shared.dto.InventoryValuationSummaryDto
 import id.nerp.shared.dto.JournalEntryDto
@@ -43,12 +45,17 @@ import id.nerp.shared.dto.ProfitAndLossReportDto
 import id.nerp.shared.dto.PromoGroupDto
 import id.nerp.shared.dto.PurchaseOrderDto
 import id.nerp.shared.dto.RefreshTokenRequest
+import id.nerp.shared.dto.ReportExportFormat
+import id.nerp.shared.dto.ReportType
 import id.nerp.shared.dto.ReverseJournalRequest
 import id.nerp.shared.dto.RoleDto
+import id.nerp.shared.dto.SalesKpiDashboardDto
 import id.nerp.shared.dto.SalesOrderDto
 import id.nerp.shared.dto.SalesmanDto
+import id.nerp.shared.dto.ScheduledReportDto
 import id.nerp.shared.dto.StockBatchDto
 import id.nerp.shared.dto.SupplierDto
+import id.nerp.shared.dto.TabularReportDto
 import id.nerp.shared.dto.TaxInvoiceDto
 import id.nerp.shared.dto.TaxSummaryReportDto
 import id.nerp.shared.dto.TrialBalanceReportDto
@@ -66,6 +73,7 @@ import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.request.post
 import io.ktor.client.request.setBody
+import io.ktor.client.statement.readRawBytes
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
@@ -526,6 +534,62 @@ class NerpApiClient(
     suspend fun getCashFlowStatement(): CashFlowStatementDto = authenticated { token ->
         val resp = client.get("$baseUrl/api/v1/finance/reports/cash-flow") { header(HttpHeaders.Authorization, "Bearer $token") }
         resp.status to resp.body()
+    }
+
+    // --- Phase 6: Executive Dashboard, Sales KPI & BI Reporting APIs ---
+    suspend fun getExecutiveDashboard(
+        granularity: DashboardGranularity = DashboardGranularity.MONTHLY,
+        branchId: String? = null,
+    ): ExecutiveDashboardDto = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/dashboard/executive") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            parameter("granularity", granularity.name)
+            if (!branchId.isNullOrBlank()) parameter("branchId", branchId)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun getSalesKpiDashboard(branchId: String? = null): SalesKpiDashboardDto = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/kpi/sales") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            if (!branchId.isNullOrBlank()) parameter("branchId", branchId)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun generateBiReport(
+        reportType: ReportType,
+        branchId: String? = null,
+        search: String? = null,
+    ): TabularReportDto = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/reports/${reportType.name}") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            if (!branchId.isNullOrBlank()) parameter("branchId", branchId)
+            if (!search.isNullOrBlank()) parameter("q", search)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun listScheduledReports(): List<ScheduledReportDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/reports/schedules") { header(HttpHeaders.Authorization, "Bearer $token") }
+        resp.status to resp.body()
+    }
+
+    suspend fun exportBiReportBytes(
+        reportType: ReportType,
+        format: ReportExportFormat,
+        branchId: String? = null,
+    ): ByteArray {
+        val token = accessToken ?: throw ApiClientException("AUTH_REQUIRED", "Sesi tidak aktif.", 401)
+        val resp = client.get("$baseUrl/api/v1/reports/${reportType.name}/export") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            parameter("format", format.name)
+            if (!branchId.isNullOrBlank()) parameter("branchId", branchId)
+        }
+        if (resp.status != HttpStatusCode.OK) {
+            throw ApiClientException("EXPORT_FAILED", "Gagal mengekspor laporan (${resp.status}).", resp.status.value)
+        }
+        return resp.readRawBytes()
     }
 
     private suspend fun <T> authenticated(call: suspend (String) -> Pair<HttpStatusCode, ApiResponse<T>>): T {

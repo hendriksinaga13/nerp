@@ -3,12 +3,14 @@ package id.nerp.server.presentation
 import id.nerp.server.application.AccountingService
 import id.nerp.server.application.AdminService
 import id.nerp.server.application.AuthService
+import id.nerp.server.application.DashboardKpiService
 import id.nerp.server.application.FinanceTreasuryReportService
 import id.nerp.server.application.InventoryService
 import id.nerp.server.application.MasterCatalogService
 import id.nerp.server.application.MasterPartnerOrgService
 import id.nerp.server.application.PurchasingService
 import id.nerp.server.application.ReceivablePayableService
+import id.nerp.server.application.ReportingBiService
 import id.nerp.server.application.SalesService
 import id.nerp.server.application.SystemService
 import id.nerp.server.domain.AuthPrincipal
@@ -52,6 +54,8 @@ fun Application.configureNerpRoutes() {
     val rpService by inject<ReceivablePayableService>()
     val accountingService by inject<AccountingService>()
     val treasuryReportService by inject<FinanceTreasuryReportService>()
+    val dashboardKpiService by inject<DashboardKpiService>()
+    val reportingBiService by inject<ReportingBiService>()
 
     routing {
         route("/api/v1") {
@@ -89,6 +93,7 @@ fun Application.configureNerpRoutes() {
                 masterDataRoutes(masterCatalogService, masterPartnerOrgService)
                 operationalRoutes(inventoryService, purchasingService, salesService, rpService)
                 financeRoutes(accountingService, treasuryReportService)
+                analyticsRoutes(dashboardKpiService, reportingBiService)
                 route("/auth") {
                     get("/me") {
                         val principal = call.requirePrincipal()

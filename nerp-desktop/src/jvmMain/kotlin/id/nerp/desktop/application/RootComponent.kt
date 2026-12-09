@@ -36,8 +36,10 @@ import id.nerp.shared.dto.CreateSupplierRequest
 import id.nerp.shared.dto.CreateWarehouseRequest
 import id.nerp.shared.dto.CustomerDto
 import id.nerp.shared.dto.CustomerGroupDto
+import id.nerp.shared.dto.DashboardGranularity
 import id.nerp.shared.dto.DistributionRouteDto
 import id.nerp.shared.dto.DivisionDto
+import id.nerp.shared.dto.ExecutiveDashboardDto
 import id.nerp.shared.dto.HealthResponse
 import id.nerp.shared.dto.InventoryValuationSummaryDto
 import id.nerp.shared.dto.JournalEntryDto
@@ -50,12 +52,17 @@ import id.nerp.shared.dto.ProductUomDto
 import id.nerp.shared.dto.ProfitAndLossReportDto
 import id.nerp.shared.dto.PromoGroupDto
 import id.nerp.shared.dto.PurchaseOrderDto
+import id.nerp.shared.dto.ReportExportFormat
+import id.nerp.shared.dto.ReportType
 import id.nerp.shared.dto.ReverseJournalRequest
 import id.nerp.shared.dto.RoleDto
+import id.nerp.shared.dto.SalesKpiDashboardDto
 import id.nerp.shared.dto.SalesOrderDto
 import id.nerp.shared.dto.SalesmanDto
+import id.nerp.shared.dto.ScheduledReportDto
 import id.nerp.shared.dto.StockBatchDto
 import id.nerp.shared.dto.SupplierDto
+import id.nerp.shared.dto.TabularReportDto
 import id.nerp.shared.dto.TaxInvoiceDto
 import id.nerp.shared.dto.TaxSummaryReportDto
 import id.nerp.shared.dto.TrialBalanceReportDto
@@ -74,9 +81,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
+import java.io.File
 import java.time.LocalDate
 
-const val DESKTOP_APP_VERSION = "0.5.0"
+const val DESKTOP_APP_VERSION = "0.6.0"
 
 enum class AdminTab(val label: String, val icon: NerpIcon, val requiredPermission: Permission?) {
     Branches("Cabang", NerpIcon.Cabang, Permission.ADMIN_BRANCH_VIEW),
@@ -110,7 +118,7 @@ enum class SidebarModule(
     val requiredPermission: Permission?,
     val readyInCurrentPhase: Boolean,
 ) {
-    Dashboard("Dashboard Eksekutif", NerpIcon.Dashboard, Permission.DASHBOARD_EXECUTIVE_VIEW, false),
+    Dashboard("Dashboard Eksekutif", NerpIcon.Dashboard, Permission.DASHBOARD_EXECUTIVE_VIEW, true),
     MasterData("Master Data", NerpIcon.Produk, Permission.MASTER_PRODUCT_VIEW, true),
     Purchasing("Pembelian", NerpIcon.Pembelian, Permission.PURCHASING_ORDER_VIEW, true),
     Inventory("Persediaan", NerpIcon.Stok, Permission.INVENTORY_STOCK_VIEW, true),
@@ -118,8 +126,8 @@ enum class SidebarModule(
     Receivable("Piutang (AR)", NerpIcon.Piutang, Permission.AR_RECEIVABLE_VIEW, true),
     Payable("Hutang (AP)", NerpIcon.Hutang, Permission.AP_PAYABLE_VIEW, true),
     Finance("Keuangan & Akuntansi", NerpIcon.Kas, Permission.FINANCE_JOURNAL_VIEW, true),
-    Kpi("KPI & Target", NerpIcon.Target, Permission.KPI_SALES_VIEW, false),
-    Reporting("Laporan & BI", NerpIcon.Laporan, Permission.REPORT_VIEW, false),
+    Kpi("KPI & Target", NerpIcon.Target, Permission.KPI_SALES_VIEW, true),
+    Reporting("Laporan & BI", NerpIcon.Laporan, Permission.REPORT_VIEW, true),
     SystemAdmin("Administrasi Sistem", NerpIcon.Pengaturan, null, true),
 }
 
@@ -141,7 +149,7 @@ data class LoginState(
 data class WorkspaceState(
     val user: UserProfileDto,
     val activeBranchId: String?,
-    val activeModule: SidebarModule = SidebarModule.MasterData,
+    val activeModule: SidebarModule = SidebarModule.Dashboard,
     val activeAdminTab: AdminTab = AdminTab.Branches,
     val activeMasterTab: MasterTab = MasterTab.Products,
     val activeFinanceTab: FinanceTab = FinanceTab.Journals,
@@ -210,6 +218,14 @@ data class WorkspaceState(
     val taxSummary: TaxSummaryReportDto? = null,
     val accountingPeriods: List<AccountingPeriodDto> = emptyList(),
     val showManualJournalDialog: Boolean = false,
+    // Analytics, KPI & BI Reporting Data (Phase 6)
+    val dashboardGranularity: DashboardGranularity = DashboardGranularity.MONTHLY,
+    val executiveDashboard: ExecutiveDashboardDto? = null,
+    val salesKpiDashboard: SalesKpiDashboardDto? = null,
+    val selectedReportType: ReportType = ReportType.SALES_REPORT,
+    val activeTabularReport: TabularReportDto? = null,
+    val scheduledReports: List<ScheduledReportDto> = emptyList(),
+    val exportStatusMessage: String? = null,
 )
 
 class RootComponent(
@@ -363,6 +379,17 @@ class RootComponent(
 
     fun selectBranch(branchId: String) {
         _workspaceState.update { it?.copy(activeBranchId = branchId) }
+        refreshActiveScreen()
+    }
+
+    fun selectDashboardGranularity(granularity: DashboardGranularity) {
+        _workspaceState.update { it?.copy(dashboardGranularity = granularity) }
+        refreshExecutiveDashboard()
+    }
+
+    fun selectReportType(reportType: ReportType) {
+        _workspaceState.update { it?.copy(selectedReportType = reportType, exportStatusMessage = null) }
+        refreshReportingBi()
     }
 
     fun toggleSidebar() {
@@ -384,16 +411,95 @@ class RootComponent(
     fun refreshActiveScreen(page: Int = 1) {
         val state = _workspaceState.value ?: return
         when (state.activeModule) {
+            SidebarModule.Dashboard -> refreshExecutiveDashboard()
             SidebarModule.SystemAdmin -> refreshActiveAdminTab(page)
             SidebarModule.MasterData -> refreshActiveMasterTab(page)
             SidebarModule.Finance -> refreshFinanceTab()
+            SidebarModule.Kpi -> refreshSalesKpi()
+            SidebarModule.Reporting -> refreshReportingBi()
             SidebarModule.Purchasing,
             SidebarModule.Inventory,
             SidebarModule.Sales,
             SidebarModule.Receivable,
             SidebarModule.Payable,
             -> refreshOperationalModule(state.activeModule)
-            else -> Unit
+        }
+    }
+
+    fun refreshExecutiveDashboard() {
+        val state = _workspaceState.value ?: return
+        scope.launch {
+            _workspaceState.update { it?.copy(loadingData = true, errorMessage = null) }
+            runCatching {
+                val dash = apiClient.getExecutiveDashboard(
+                    granularity = state.dashboardGranularity,
+                    branchId = state.activeBranchId,
+                )
+                _workspaceState.update { it?.copy(online = true, loadingData = false, executiveDashboard = dash) }
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(online = false, loadingData = false, errorMessage = err.message ?: "Gagal memuat Dashboard Eksekutif.") }
+            }
+        }
+    }
+
+    fun refreshSalesKpi() {
+        val state = _workspaceState.value ?: return
+        scope.launch {
+            _workspaceState.update { it?.copy(loadingData = true, errorMessage = null) }
+            runCatching {
+                val kpi = apiClient.getSalesKpiDashboard(branchId = state.activeBranchId)
+                _workspaceState.update { it?.copy(online = true, loadingData = false, salesKpiDashboard = kpi) }
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(online = false, loadingData = false, errorMessage = err.message ?: "Gagal memuat Sales KPI.") }
+            }
+        }
+    }
+
+    fun refreshReportingBi() {
+        val state = _workspaceState.value ?: return
+        scope.launch {
+            _workspaceState.update { it?.copy(loadingData = true, errorMessage = null) }
+            runCatching {
+                val report = apiClient.generateBiReport(
+                    reportType = state.selectedReportType,
+                    branchId = state.activeBranchId,
+                    search = state.globalSearchQuery,
+                )
+                val schedules = apiClient.listScheduledReports()
+                _workspaceState.update {
+                    it?.copy(online = true, loadingData = false, activeTabularReport = report, scheduledReports = schedules)
+                }
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(online = false, loadingData = false, errorMessage = err.message ?: "Gagal memuat laporan BI.") }
+            }
+        }
+    }
+
+    fun exportCurrentReport(format: ReportExportFormat) {
+        val state = _workspaceState.value ?: return
+        scope.launch {
+            _workspaceState.update {
+                it?.copy(blockingOverlayMessage = "Mengekspor ${state.selectedReportType.title} ke ${format.name}...", errorMessage = null)
+            }
+            runCatching {
+                val bytes = apiClient.exportBiReportBytes(
+                    reportType = state.selectedReportType,
+                    format = format,
+                    branchId = state.activeBranchId,
+                )
+                val ext = if (format == ReportExportFormat.EXCEL) "xlsx" else "pdf"
+                val exportDir = File(System.getProperty("user.home"), "NERP-Exports").apply { mkdirs() }
+                val outFile = File(exportDir, "NERP_${state.selectedReportType.name}_${LocalDate.now()}.$ext")
+                outFile.writeBytes(bytes)
+                _workspaceState.update {
+                    it?.copy(
+                        blockingOverlayMessage = null,
+                        exportStatusMessage = "Berhasil disimpan ke ${outFile.absolutePath} (${bytes.size} bytes)",
+                    )
+                }
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal mengekspor laporan.") }
+            }
         }
     }
 

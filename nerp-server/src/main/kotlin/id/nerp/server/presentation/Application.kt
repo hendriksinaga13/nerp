@@ -3,6 +3,7 @@ package id.nerp.server.presentation
 import id.nerp.server.application.AccountingService
 import id.nerp.server.application.AdminService
 import id.nerp.server.application.AuthService
+import id.nerp.server.application.DashboardKpiService
 import id.nerp.server.application.FinanceTreasuryReportService
 import id.nerp.server.application.IdempotencyService
 import id.nerp.server.application.InventoryService
@@ -10,6 +11,7 @@ import id.nerp.server.application.MasterCatalogService
 import id.nerp.server.application.MasterPartnerOrgService
 import id.nerp.server.application.PurchasingService
 import id.nerp.server.application.ReceivablePayableService
+import id.nerp.server.application.ReportingBiService
 import id.nerp.server.application.SalesService
 import id.nerp.server.application.SystemService
 import id.nerp.server.domain.AuditLogRepository
@@ -149,13 +151,17 @@ fun Application.nerpModule(
                 single { PurchasingService(get(), get(), get(), get(), get(), get(), get(), get()) }
                 single { SalesService(get(), get(), get(), get(), get(), get(), get(), get(), get()) }
                 single { ReceivablePayableService(get(), get(), get(), get(), get(), get()) }
+                single { DashboardKpiService(get(), get(), get(), get()) }
+                single { ReportingBiService(get(), get(), get(), get()) }
             },
         )
     }
 
     val jwtService by inject<JwtService>()
     val seedBootstrap by inject<SeedBootstrap>()
+    val reportingBiService by inject<ReportingBiService>()
     seedBootstrap.ensureInitialAdmin()
+    reportingBiService.startScheduler()
 
     install(Authentication) {
         jwt(JWT_AUTH_NAME) {
@@ -225,6 +231,7 @@ fun Application.nerpModule(
     configureNerpRoutes()
 
     monitor.subscribe(ApplicationStopped) {
+        reportingBiService.shutdownScheduler()
         ownedDataSource?.close()
     }
 }

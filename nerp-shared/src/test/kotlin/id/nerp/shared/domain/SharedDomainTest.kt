@@ -124,4 +124,27 @@ class SharedDomainTest : FunSpec({
         )
         bothSides.valid shouldBe false
     }
+
+    test("KpiCalculator menghitung achievement, growth, strike rate, AOV, margin, dan Pareto 80/20 ABC secara presisi") {
+        KpiCalculator.achievementPercent(Money.of("7500000"), Money.of("10000000")) shouldBe BigDecimal("75.00")
+        KpiCalculator.growthPercent(Money.of("12500000"), Money.of("10000000")) shouldBe BigDecimal("25.00")
+        KpiCalculator.strikeRatePercent(effectiveCalls = 15, totalVisits = 20) shouldBe BigDecimal("75.00")
+        KpiCalculator.averageOrderValue(Money.of("6000000"), orderCount = 4) shouldBe Money.of("1500000")
+        KpiCalculator.grossMarginPercent(Money.of("1000000"), Money.of("650000")) shouldBe BigDecimal("35.00")
+
+        val pareto = KpiCalculator.classifyPareto(
+            listOf(
+                Triple("p1", "SKU-1" to "Top Item", Money.of("750000")),
+                Triple("p2", "SKU-2" to "Mid Item", Money.of("150000")),
+                Triple("p3", "SKU-3" to "Small Item", Money.of("70000")),
+                Triple("p4", "SKU-4" to "Tail Item", Money.of("30000")),
+            ),
+        )
+        pareto.map { it.code to it.paretoClass } shouldBe listOf(
+            "SKU-1" to "A",
+            "SKU-2" to "A",
+            "SKU-3" to "B",
+            "SKU-4" to "C",
+        )
+    }
 })

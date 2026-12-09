@@ -155,4 +155,20 @@
 | `GET` | `/api/v1/finance/reports/profit-loss` | `finance:journal:view` | **Laporan Laba Rugi (Profit & Loss)** (Net Revenue, COGS, Gross Profit/Margin %, Beban, Laba Bersih) |
 | `GET` | `/api/v1/finance/reports/cash-flow` | `finance:journal:view` | **Laporan Arus Kas (Cash Flow Statement — Metode Langsung)** (Operasi, Investasi, Pendanaan + rekonsiliasi GL Kas/Bank) |
 
+## 7. Daftar Endpoint Phase 6 (Dashboard, KPI & BI Reporting — Modules 01, 09, 11)
+
+| Method | Path | Permission | Deskripsi |
+|---|---|---|---|
+| `GET` | `/api/v1/dashboard/executive` | `dashboard:executive:view` | **Dashboard Eksekutif** real-time (filter `dateFrom`, `dateTo`, `granularity=DAILY\|WEEKLY\|MONTHLY\|YEARLY`, `branchId`, `warehouseId`, `divisionId`, `salesmanId`) |
+| `GET` | `/api/v1/dashboard/alerts` | `dashboard:executive:view` | **Intelligent Alerts** (`LOW_STOCK`, `NEAR_EXPIRY`, `OVERDUE_AR`, `CREDIT_RISK`, `PENDING_APPROVAL`) |
+| `GET` | `/api/v1/kpi/sales` | `kpi:sales:view` | **Sales KPI & Pareto 80/20**: Target, Achievement %, Omzet, EC, OA, Strike Rate %, AOV, Growth %, Gross Margin %, Ranking Salesman & Cabang, Product & Customer Pareto ABC |
+| `GET/POST` | `/api/v1/kpi/targets` | `kpi:sales:view` / `sales:order:approve` | Daftar & upsert Target Penjualan per cabang/salesman/divisi/periode |
+| `POST` | `/api/v1/kpi/visits` | `sales:order:create` | Catat kunjungan lapangan salesman (visit & effective call) untuk kalkulasi Strike Rate |
+| `GET` | `/api/v1/reports/{reportType}` | `report:all:view` | 12 Laporan BI (`SALES_REPORT`, `PURCHASE_REPORT`, `INVENTORY_REPORT`, `FINANCE_REPORT`, `PROFITABILITY_REPORT`, `RECEIVABLE_REPORT`, `PAYABLE_REPORT`, `TAX_REPORT`, `BRANCH_REPORT`, `SALESMAN_REPORT`, `PRODUCT_PERFORMANCE`, `CUSTOMER_PERFORMANCE`) dengan filter/sort dinamis & rekonsiliasi data sumber |
+| `GET` | `/api/v1/reports/{reportType}/export` | `report:all:export` | Ekspor biner native **Excel (`.xlsx` Apache POI)** atau **PDF (`.pdf` Apache PDFBox)** (`?format=EXCEL\|PDF`) |
+| `GET/POST` | `/api/v1/reports/schedules` | `report:all:view` / `report:all:export` | Manajemen **Scheduled Reports** berbasis ekspresi Cron **Quartz Scheduler** |
+| `POST` | `/api/v1/reports/schedules/{id}/run` | `report:all:export` | Eksekusi langsung jadwal laporan & catat histori ke `report_execution_logs` |
+| `GET` | `/api/v1/reports/executions` | `report:all:view` | Riwayat eksekusi ekspor & laporan terjadwal (jumlah baris, ukuran file, status) |
+
+
 

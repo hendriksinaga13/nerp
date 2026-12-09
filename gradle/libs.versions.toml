@@ -22,6 +22,8 @@ kotest = "5.9.1"
 mockk = "1.13.16"
 testcontainers = "1.20.4"
 junit = "5.11.4"
+poi = "5.3.0"
+pdfbox = "3.0.3"
 
 [libraries]
 # Kotlinx
@@ -62,10 +64,12 @@ postgresql = { module = "org.postgresql:postgresql", version.ref = "postgresql" 
 sqldelight-sqlite-driver = { module = "app.cash.sqldelight:sqlite-driver", version.ref = "sqldelight" }
 sqldelight-coroutines = { module = "app.cash.sqldelight:coroutines-extensions", version.ref = "sqldelight" }
 
-# Security, Scheduling, Hardware, DI, Navigation
+# Security, Scheduling, Hardware, DI, Navigation, Export
 argon2-jvm = { module = "de.mkammerer:argon2-jvm", version.ref = "argon2" }
 quartz = { module = "org.quartz-scheduler:quartz", version.ref = "quartz" }
 oshi-core = { module = "com.github.oshi:oshi-core", version.ref = "oshi" }
+poi-ooxml = { module = "org.apache.poi:poi-ooxml", version.ref = "poi" }
+pdfbox = { module = "org.apache.pdfbox:pdfbox", version.ref = "pdfbox" }
 koin-core = { module = "io.insert-koin:koin-core", version.ref = "koin" }
 koin-ktor = { module = "io.insert-koin:koin-ktor", version.ref = "koin" }
 koin-logger-slf4j = { module = "io.insert-koin:koin-logger-slf4j", version.ref = "koin" }

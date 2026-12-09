@@ -284,6 +284,7 @@ private fun WorkspaceScreen(root: RootComponent) {
                 // Workspace Body
                 Box(Modifier.weight(1f).fillMaxWidth().padding(NerpSpace.lg)) {
                     when (state.activeModule) {
+                        SidebarModule.Dashboard -> ExecutiveDashboardView(state = state, root = root)
                         SidebarModule.MasterData -> MasterDataView(state = state, root = root)
                         SidebarModule.Inventory -> InventoryView(state = state, root = root)
                         SidebarModule.Purchasing -> PurchasingView(state = state, root = root)
@@ -291,18 +292,9 @@ private fun WorkspaceScreen(root: RootComponent) {
                         SidebarModule.Receivable -> ReceivableView(state = state, root = root)
                         SidebarModule.Payable -> PayableView(state = state, root = root)
                         SidebarModule.Finance -> FinanceModuleView(state = state, root = root)
+                        SidebarModule.Kpi -> SalesKpiView(state = state, root = root)
+                        SidebarModule.Reporting -> ReportingBiView(state = state, root = root)
                         SidebarModule.SystemAdmin -> SystemAdminView(state = state, root = root)
-                        else -> {
-                            NerpCard(Modifier.fillMaxSize()) {
-                                NerpEmptyState(
-                                    icon = state.activeModule.icon,
-                                    title = "Modul ${state.activeModule.label}",
-                                    subtitle = "Kerangka modul terdaftar pada arsitektur NERP dan dijadwalkan aktif sesuai roadmap Phase 6–7.",
-                                    actionLabel = "Buka Keuangan & Akuntansi (Aktif Phase 5)",
-                                    onAction = { root.selectModule(SidebarModule.Finance) },
-                                )
-                            }
-                        }
                     }
                 }
 
