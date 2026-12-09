@@ -66,4 +66,32 @@ class SharedDomainTest : FunSpec({
         )
         UomConverter.validateProductUoms(inconsistent).isNotEmpty() shouldBe true
     }
+
+    test("PricingCalculator menghitung diskon bertingkat (disc1% -> disc2% -> flat) + PPN dan bonus produk") {
+        // Gross = 10 * 100.000 = 1.000.000
+        // Disc1 10% = 100.000 -> 900.000
+        // Disc2 5% = 45.000 -> 855.000
+        // Flat = 5.000 -> Net = 850.000
+        // PPN 11% = 93.500 -> Total = 943.500
+        val calc = PricingCalculator.calculateLine(
+            qty = BigDecimal("10"),
+            unitPrice = Money.of("100000"),
+            discPercent1 = BigDecimal("10"),
+            discPercent2 = BigDecimal("5"),
+            discFlatAmount = Money.of("5000"),
+            taxRatePercent = BigDecimal("11"),
+        )
+        calc.grossAmount shouldBe Money.of("1000000")
+        calc.discountAmount shouldBe Money.of("150000")
+        calc.netBeforeTax shouldBe Money.of("850000")
+        calc.taxAmount shouldBe Money.of("93500")
+        calc.lineTotal shouldBe Money.of("943500")
+
+        val bonus = PricingCalculator.calculateLine(
+            qty = BigDecimal("2"),
+            unitPrice = Money.of("100000"),
+            isBonus = true,
+        )
+        bonus.lineTotal shouldBe Money.ZERO
+    }
 })

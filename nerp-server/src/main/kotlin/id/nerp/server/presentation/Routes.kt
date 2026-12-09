@@ -2,8 +2,12 @@ package id.nerp.server.presentation
 
 import id.nerp.server.application.AdminService
 import id.nerp.server.application.AuthService
+import id.nerp.server.application.InventoryService
 import id.nerp.server.application.MasterCatalogService
 import id.nerp.server.application.MasterPartnerOrgService
+import id.nerp.server.application.PurchasingService
+import id.nerp.server.application.ReceivablePayableService
+import id.nerp.server.application.SalesService
 import id.nerp.server.application.SystemService
 import id.nerp.server.domain.AuthPrincipal
 import id.nerp.server.domain.ForbiddenException
@@ -40,6 +44,10 @@ fun Application.configureNerpRoutes() {
     val systemService by inject<SystemService>()
     val masterCatalogService by inject<MasterCatalogService>()
     val masterPartnerOrgService by inject<MasterPartnerOrgService>()
+    val inventoryService by inject<InventoryService>()
+    val purchasingService by inject<PurchasingService>()
+    val salesService by inject<SalesService>()
+    val rpService by inject<ReceivablePayableService>()
 
     routing {
         route("/api/v1") {
@@ -75,6 +83,7 @@ fun Application.configureNerpRoutes() {
             // Protected Endpoints (JWT + Granular RBAC + Branch Scope)
             authenticate(JWT_AUTH_NAME) {
                 masterDataRoutes(masterCatalogService, masterPartnerOrgService)
+                operationalRoutes(inventoryService, purchasingService, salesService, rpService)
                 route("/auth") {
                     get("/me") {
                         val principal = call.requirePrincipal()

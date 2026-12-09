@@ -12,6 +12,9 @@ import id.nerp.license.HardwareFingerprintProvider
 import id.nerp.shared.domain.Money
 import id.nerp.shared.domain.Permission
 import id.nerp.shared.dto.AccountType
+import id.nerp.shared.dto.AgingReportDto
+import id.nerp.shared.dto.ApLedgerDto
+import id.nerp.shared.dto.ArLedgerDto
 import id.nerp.shared.dto.AuditLogDto
 import id.nerp.shared.dto.BranchDto
 import id.nerp.shared.dto.BrandDto
@@ -29,14 +32,18 @@ import id.nerp.shared.dto.CustomerGroupDto
 import id.nerp.shared.dto.DistributionRouteDto
 import id.nerp.shared.dto.DivisionDto
 import id.nerp.shared.dto.HealthResponse
+import id.nerp.shared.dto.InventoryValuationSummaryDto
 import id.nerp.shared.dto.LoginRequest
 import id.nerp.shared.dto.NormalBalance
 import id.nerp.shared.dto.PaymentMethodDto
 import id.nerp.shared.dto.ProductDto
 import id.nerp.shared.dto.ProductUomDto
 import id.nerp.shared.dto.PromoGroupDto
+import id.nerp.shared.dto.PurchaseOrderDto
 import id.nerp.shared.dto.RoleDto
+import id.nerp.shared.dto.SalesOrderDto
 import id.nerp.shared.dto.SalesmanDto
+import id.nerp.shared.dto.StockBatchDto
 import id.nerp.shared.dto.SupplierDto
 import id.nerp.shared.dto.UomDto
 import id.nerp.shared.dto.UserDto
@@ -54,7 +61,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
-const val DESKTOP_APP_VERSION = "0.3.0"
+const val DESKTOP_APP_VERSION = "0.4.0"
 
 enum class AdminTab(val label: String, val icon: NerpIcon, val requiredPermission: Permission?) {
     Branches("Cabang", NerpIcon.Cabang, Permission.ADMIN_BRANCH_VIEW),
@@ -82,11 +89,11 @@ enum class SidebarModule(
 ) {
     Dashboard("Dashboard Eksekutif", NerpIcon.Dashboard, Permission.DASHBOARD_EXECUTIVE_VIEW, false),
     MasterData("Master Data", NerpIcon.Produk, Permission.MASTER_PRODUCT_VIEW, true),
-    Purchasing("Pembelian", NerpIcon.Pembelian, Permission.PURCHASING_ORDER_VIEW, false),
-    Inventory("Persediaan", NerpIcon.Stok, Permission.INVENTORY_STOCK_VIEW, false),
-    Sales("Penjualan", NerpIcon.Penjualan, Permission.SALES_ORDER_VIEW, false),
-    Receivable("Piutang (AR)", NerpIcon.Piutang, Permission.AR_RECEIVABLE_VIEW, false),
-    Payable("Hutang (AP)", NerpIcon.Hutang, Permission.AP_PAYABLE_VIEW, false),
+    Purchasing("Pembelian", NerpIcon.Pembelian, Permission.PURCHASING_ORDER_VIEW, true),
+    Inventory("Persediaan", NerpIcon.Stok, Permission.INVENTORY_STOCK_VIEW, true),
+    Sales("Penjualan", NerpIcon.Penjualan, Permission.SALES_ORDER_VIEW, true),
+    Receivable("Piutang (AR)", NerpIcon.Piutang, Permission.AR_RECEIVABLE_VIEW, true),
+    Payable("Hutang (AP)", NerpIcon.Hutang, Permission.AP_PAYABLE_VIEW, true),
     Finance("Keuangan & Akuntansi", NerpIcon.Kas, Permission.FINANCE_JOURNAL_VIEW, false),
     Kpi("KPI & Target", NerpIcon.Target, Permission.KPI_SALES_VIEW, false),
     Reporting("Laporan & BI", NerpIcon.Laporan, Permission.REPORT_VIEW, false),
@@ -157,7 +164,16 @@ data class WorkspaceState(
     val promoGroups: List<PromoGroupDto> = emptyList(),
     val paymentMethods: List<PaymentMethodDto> = emptyList(),
     val chartOfAccounts: List<ChartOfAccountDto> = emptyList(),
-    val activeMasterModal: String? = null, // "PRODUCT", "CUSTOMER", "SUPPLIER", "WAREHOUSE", "COA"
+    val activeMasterModal: String? = null,
+    // Operational Data (Phase 4)
+    val stockBatches: List<StockBatchDto> = emptyList(),
+    val inventorySummary: InventoryValuationSummaryDto? = null,
+    val purchaseOrders: List<PurchaseOrderDto> = emptyList(),
+    val salesOrders: List<SalesOrderDto> = emptyList(),
+    val arLedgers: List<ArLedgerDto> = emptyList(),
+    val arAging: AgingReportDto? = null,
+    val apLedgers: List<ApLedgerDto> = emptyList(),
+    val apAging: AgingReportDto? = null,
 )
 
 class RootComponent(
@@ -319,7 +335,75 @@ class RootComponent(
         when (state.activeModule) {
             SidebarModule.SystemAdmin -> refreshActiveAdminTab(page)
             SidebarModule.MasterData -> refreshActiveMasterTab(page)
+            SidebarModule.Purchasing,
+            SidebarModule.Inventory,
+            SidebarModule.Sales,
+            SidebarModule.Receivable,
+            SidebarModule.Payable,
+            -> refreshOperationalModule(state.activeModule)
             else -> Unit
+        }
+    }
+
+    fun refreshOperationalModule(module: SidebarModule) {
+        scope.launch {
+            _workspaceState.update { it?.copy(loadingData = true, errorMessage = null) }
+            runCatching {
+                when (module) {
+                    SidebarModule.Inventory -> {
+                        val batches = apiClient.listStockBatches()
+                        val summary = apiClient.getInventoryValuation()
+                        _workspaceState.update { it?.copy(online = true, loadingData = false, stockBatches = batches, inventorySummary = summary) }
+                    }
+                    SidebarModule.Purchasing -> {
+                        val pos = apiClient.listPurchaseOrders()
+                        _workspaceState.update { it?.copy(online = true, loadingData = false, purchaseOrders = pos) }
+                    }
+                    SidebarModule.Sales -> {
+                        val sos = apiClient.listSalesOrders()
+                        _workspaceState.update { it?.copy(online = true, loadingData = false, salesOrders = sos) }
+                    }
+                    SidebarModule.Receivable -> {
+                        val ledgers = apiClient.listArLedgers()
+                        val aging = apiClient.getArAging()
+                        _workspaceState.update { it?.copy(online = true, loadingData = false, arLedgers = ledgers, arAging = aging) }
+                    }
+                    SidebarModule.Payable -> {
+                        val ledgers = apiClient.listApLedgers()
+                        val aging = apiClient.getApAging()
+                        _workspaceState.update { it?.copy(online = true, loadingData = false, apLedgers = ledgers, apAging = aging) }
+                    }
+                    else -> _workspaceState.update { it?.copy(loadingData = false) }
+                }
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(online = false, loadingData = false, errorMessage = err.message ?: "Gagal memuat data operasional.") }
+            }
+        }
+    }
+
+    fun approvePurchaseOrder(poId: String) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Menyetujui Purchase Order...", errorMessage = null) }
+            runCatching {
+                apiClient.approvePurchaseOrder(poId)
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null) }
+                refreshOperationalModule(SidebarModule.Purchasing)
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal menyetujui PO.") }
+            }
+        }
+    }
+
+    fun approveSalesOrder(soId: String) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Menyetujui Sales Order & mereservasi stok FEFO...", errorMessage = null) }
+            runCatching {
+                apiClient.approveSalesOrder(soId)
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null) }
+                refreshOperationalModule(SidebarModule.Sales)
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal menyetujui SO.") }
+            }
         }
     }
 

@@ -1,5 +1,13 @@
 # CHANGELOG — NERP Enterprise
 
+## [0.4.0] - 2026-12-09 (Phase 4 — Operational Modules: M03–M07)
+### Added
+- **Migrasi Flyway `V003__inventory_and_purchasing.sql` & `V004__sales_ar_ap.sql`**: `stock_batches` (`available_qty` generated + constraint anti-negatif), `stock_reservations`, trigger immutability `trg_inventory_ledger_immutable`, P2P (`purchase_requisitions`, `purchase_orders`, `goods_receipts`, `purchase_invoices`, `purchase_returns`), O2C (`sales_orders`, `delivery_orders`, `sales_invoices`, `sales_returns`), AR (`ar_ledgers`, `customer_payments`, `ar_payment_allocations`, `giro_instruments`), dan AP (`ap_ledgers`, `supplier_payments`, `ap_payment_allocations`).
+- **`nerp-shared`**: `PricingCalculator` (diskon bertingkat `disc1% -> disc2% -> flat` + PPN + bonus produk) dan kontrak lengkap [OperationalDtos.kt](nerp-shared/src/main/kotlin/id/nerp/shared/dto/OperationalDtos.kt).
+- **`nerp-server`**: `IdempotencyService`, `InventoryService` (`SELECT ... FOR UPDATE` FEFO/FIFO, reservasi, transfer antar gudang, stock opname/adjustment, stock card & valuation), `PurchasingService` (PR/PO approval threshold, partial GR, **Three-Way Matching**, AP otomatis, retur beli), `SalesService` (SO/Taking Order/Canvas, credit limit auto-approval, FEFO reservation & COGS, Surat Jalan, SI + AR otomatis, retur jual), `ReceivablePayableService` (multi-invoice allocation, partial/overpayment, Giro clear/bounce reversal, AR/AP Aging, Idempotency-Key), dan `OperationalRoutes.kt`.
+- **`nerp-desktop`**: Ke-5 modul operasional aktif penuh pada `OperationsScreens.kt` (Persediaan, Pembelian, Penjualan, Piutang AR, Hutang AP) terhubung ke REST API v1.
+- **`nerp-testing`**: `Phase4OperationalIntegrationTest` pada PostgreSQL 16 nyata via Testcontainers termasuk stress test konkurensi 20 coroutine paralel.
+
 ## [0.3.0] - 2026-12-09 (Phase 3 — Core Master Data)
 ### Added
 - **Migrasi Flyway `V002__master_data_core.sql`**: 18 tabel Master Data ter-normalisasi + relasi `departments.division_id` + seed standar Indonesia (8 UoM, 4 Kelompok Pelanggan, 26 akun Chart of Accounts, 4 Metode Pembayaran).

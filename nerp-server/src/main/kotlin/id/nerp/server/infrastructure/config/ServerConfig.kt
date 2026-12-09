@@ -16,7 +16,7 @@ data class ServerConfig(
     val refreshTokenTtlDays: Long,
     val licensePublicKeyBase64: String,
     val seedAdminPassword: String,
-    val serverVersion: String = "0.3.0",
+    val serverVersion: String = "0.4.0",
     val apiVersion: String = "v1",
     val loginRateLimitPerMinute: Int = 30,
 ) {

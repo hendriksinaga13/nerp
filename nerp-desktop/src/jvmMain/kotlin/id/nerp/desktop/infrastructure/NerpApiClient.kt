@@ -1,6 +1,9 @@
 package id.nerp.desktop.infrastructure
 
 import id.nerp.shared.api.ApiResponse
+import id.nerp.shared.dto.AgingReportDto
+import id.nerp.shared.dto.ApLedgerDto
+import id.nerp.shared.dto.ArLedgerDto
 import id.nerp.shared.dto.AuditLogDto
 import id.nerp.shared.dto.BranchDto
 import id.nerp.shared.dto.BrandDto
@@ -20,15 +23,19 @@ import id.nerp.shared.dto.CustomerGroupDto
 import id.nerp.shared.dto.DistributionRouteDto
 import id.nerp.shared.dto.DivisionDto
 import id.nerp.shared.dto.HealthResponse
+import id.nerp.shared.dto.InventoryValuationSummaryDto
 import id.nerp.shared.dto.LoginRequest
 import id.nerp.shared.dto.LoginResponse
 import id.nerp.shared.dto.LogoutRequest
 import id.nerp.shared.dto.PaymentMethodDto
 import id.nerp.shared.dto.ProductDto
 import id.nerp.shared.dto.PromoGroupDto
+import id.nerp.shared.dto.PurchaseOrderDto
 import id.nerp.shared.dto.RefreshTokenRequest
 import id.nerp.shared.dto.RoleDto
+import id.nerp.shared.dto.SalesOrderDto
 import id.nerp.shared.dto.SalesmanDto
+import id.nerp.shared.dto.StockBatchDto
 import id.nerp.shared.dto.SupplierDto
 import id.nerp.shared.dto.UomDto
 import id.nerp.shared.dto.UserDto
@@ -357,6 +364,57 @@ class NerpApiClient(
             contentType(ContentType.Application.Json)
             setBody(req)
         }
+        resp.status to resp.body()
+    }
+
+    // --- Phase 4: Operational Modules APIs ---
+    suspend fun listStockBatches(): List<StockBatchDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/inventory/batches") { header(HttpHeaders.Authorization, "Bearer $token") }
+        resp.status to resp.body()
+    }
+
+    suspend fun getInventoryValuation(): InventoryValuationSummaryDto = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/inventory/valuation") { header(HttpHeaders.Authorization, "Bearer $token") }
+        resp.status to resp.body()
+    }
+
+    suspend fun listPurchaseOrders(): List<PurchaseOrderDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/purchasing/orders") { header(HttpHeaders.Authorization, "Bearer $token") }
+        resp.status to resp.body()
+    }
+
+    suspend fun approvePurchaseOrder(poId: String): PurchaseOrderDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/purchasing/orders/$poId/approve") { header(HttpHeaders.Authorization, "Bearer $token") }
+        resp.status to resp.body()
+    }
+
+    suspend fun listSalesOrders(): List<SalesOrderDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/sales/orders") { header(HttpHeaders.Authorization, "Bearer $token") }
+        resp.status to resp.body()
+    }
+
+    suspend fun approveSalesOrder(soId: String): SalesOrderDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/sales/orders/$soId/approve") { header(HttpHeaders.Authorization, "Bearer $token") }
+        resp.status to resp.body()
+    }
+
+    suspend fun listArLedgers(): List<ArLedgerDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/ar/ledgers") { header(HttpHeaders.Authorization, "Bearer $token") }
+        resp.status to resp.body()
+    }
+
+    suspend fun getArAging(): AgingReportDto = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/ar/aging") { header(HttpHeaders.Authorization, "Bearer $token") }
+        resp.status to resp.body()
+    }
+
+    suspend fun listApLedgers(): List<ApLedgerDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/ap/ledgers") { header(HttpHeaders.Authorization, "Bearer $token") }
+        resp.status to resp.body()
+    }
+
+    suspend fun getApAging(): AgingReportDto = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/ap/aging") { header(HttpHeaders.Authorization, "Bearer $token") }
         resp.status to resp.body()
     }
 
