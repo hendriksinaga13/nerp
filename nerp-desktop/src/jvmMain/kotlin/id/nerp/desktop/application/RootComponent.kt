@@ -12,18 +12,25 @@ import id.nerp.license.HardwareFingerprintProvider
 import id.nerp.shared.domain.Money
 import id.nerp.shared.domain.Permission
 import id.nerp.shared.dto.AccountType
+import id.nerp.shared.dto.AccountingPeriodDto
 import id.nerp.shared.dto.AgingReportDto
 import id.nerp.shared.dto.ApLedgerDto
 import id.nerp.shared.dto.ArLedgerDto
 import id.nerp.shared.dto.AuditLogDto
+import id.nerp.shared.dto.BalanceSheetReportDto
 import id.nerp.shared.dto.BranchDto
 import id.nerp.shared.dto.BrandDto
+import id.nerp.shared.dto.CashBankAccountDto
+import id.nerp.shared.dto.CashBankTransactionDto
+import id.nerp.shared.dto.CashFlowStatementDto
 import id.nerp.shared.dto.CategoryDto
 import id.nerp.shared.dto.ChartOfAccountDto
+import id.nerp.shared.dto.CloseAccountingPeriodRequest
 import id.nerp.shared.dto.CompatibilityResponse
 import id.nerp.shared.dto.CreateBranchRequest
 import id.nerp.shared.dto.CreateChartOfAccountRequest
 import id.nerp.shared.dto.CreateCustomerRequest
+import id.nerp.shared.dto.CreateJournalEntryRequest
 import id.nerp.shared.dto.CreateProductRequest
 import id.nerp.shared.dto.CreateSupplierRequest
 import id.nerp.shared.dto.CreateWarehouseRequest
@@ -33,18 +40,25 @@ import id.nerp.shared.dto.DistributionRouteDto
 import id.nerp.shared.dto.DivisionDto
 import id.nerp.shared.dto.HealthResponse
 import id.nerp.shared.dto.InventoryValuationSummaryDto
+import id.nerp.shared.dto.JournalEntryDto
+import id.nerp.shared.dto.JournalLineRequest
 import id.nerp.shared.dto.LoginRequest
 import id.nerp.shared.dto.NormalBalance
 import id.nerp.shared.dto.PaymentMethodDto
 import id.nerp.shared.dto.ProductDto
 import id.nerp.shared.dto.ProductUomDto
+import id.nerp.shared.dto.ProfitAndLossReportDto
 import id.nerp.shared.dto.PromoGroupDto
 import id.nerp.shared.dto.PurchaseOrderDto
+import id.nerp.shared.dto.ReverseJournalRequest
 import id.nerp.shared.dto.RoleDto
 import id.nerp.shared.dto.SalesOrderDto
 import id.nerp.shared.dto.SalesmanDto
 import id.nerp.shared.dto.StockBatchDto
 import id.nerp.shared.dto.SupplierDto
+import id.nerp.shared.dto.TaxInvoiceDto
+import id.nerp.shared.dto.TaxSummaryReportDto
+import id.nerp.shared.dto.TrialBalanceReportDto
 import id.nerp.shared.dto.UomDto
 import id.nerp.shared.dto.UserDto
 import id.nerp.shared.dto.UserProfileDto
@@ -60,8 +74,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
+import java.time.LocalDate
 
-const val DESKTOP_APP_VERSION = "0.4.0"
+const val DESKTOP_APP_VERSION = "0.5.0"
 
 enum class AdminTab(val label: String, val icon: NerpIcon, val requiredPermission: Permission?) {
     Branches("Cabang", NerpIcon.Cabang, Permission.ADMIN_BRANCH_VIEW),
@@ -81,6 +96,14 @@ enum class MasterTab(val label: String, val icon: NerpIcon, val requiredPermissi
     ChartOfAccounts("Chart of Accounts", NerpIcon.Coa, Permission.MASTER_COA_VIEW),
 }
 
+enum class FinanceTab(val label: String, val icon: NerpIcon) {
+    Journals("Jurnal & Reversal", NerpIcon.Coa),
+    CashBank("Kas & Bank", NerpIcon.Kas),
+    Reports("Laporan Keuangan", NerpIcon.Laporan),
+    Tax("Pajak PPN", NerpIcon.Audit),
+    Periods("Periode & Closing", NerpIcon.Pengaturan),
+}
+
 enum class SidebarModule(
     val label: String,
     val icon: NerpIcon,
@@ -94,7 +117,7 @@ enum class SidebarModule(
     Sales("Penjualan", NerpIcon.Penjualan, Permission.SALES_ORDER_VIEW, true),
     Receivable("Piutang (AR)", NerpIcon.Piutang, Permission.AR_RECEIVABLE_VIEW, true),
     Payable("Hutang (AP)", NerpIcon.Hutang, Permission.AP_PAYABLE_VIEW, true),
-    Finance("Keuangan & Akuntansi", NerpIcon.Kas, Permission.FINANCE_JOURNAL_VIEW, false),
+    Finance("Keuangan & Akuntansi", NerpIcon.Kas, Permission.FINANCE_JOURNAL_VIEW, true),
     Kpi("KPI & Target", NerpIcon.Target, Permission.KPI_SALES_VIEW, false),
     Reporting("Laporan & BI", NerpIcon.Laporan, Permission.REPORT_VIEW, false),
     SystemAdmin("Administrasi Sistem", NerpIcon.Pengaturan, null, true),
@@ -121,6 +144,7 @@ data class WorkspaceState(
     val activeModule: SidebarModule = SidebarModule.MasterData,
     val activeAdminTab: AdminTab = AdminTab.Branches,
     val activeMasterTab: MasterTab = MasterTab.Products,
+    val activeFinanceTab: FinanceTab = FinanceTab.Journals,
     val sidebarCollapsed: Boolean = false,
     val darkTheme: Boolean = false,
     val online: Boolean = true,
@@ -174,6 +198,18 @@ data class WorkspaceState(
     val arAging: AgingReportDto? = null,
     val apLedgers: List<ApLedgerDto> = emptyList(),
     val apAging: AgingReportDto? = null,
+    // Finance & Accounting Data (Phase 5)
+    val journals: List<JournalEntryDto> = emptyList(),
+    val cashBankAccounts: List<CashBankAccountDto> = emptyList(),
+    val cashBankTransactions: List<CashBankTransactionDto> = emptyList(),
+    val trialBalance: TrialBalanceReportDto? = null,
+    val balanceSheet: BalanceSheetReportDto? = null,
+    val profitAndLoss: ProfitAndLossReportDto? = null,
+    val cashFlowStatement: CashFlowStatementDto? = null,
+    val taxInvoices: List<TaxInvoiceDto> = emptyList(),
+    val taxSummary: TaxSummaryReportDto? = null,
+    val accountingPeriods: List<AccountingPeriodDto> = emptyList(),
+    val showManualJournalDialog: Boolean = false,
 )
 
 class RootComponent(
@@ -310,6 +346,21 @@ class RootComponent(
         refreshActiveMasterTab()
     }
 
+    fun selectFinanceTab(tab: FinanceTab) {
+        _workspaceState.update { it?.copy(activeFinanceTab = tab, errorMessage = null) }
+        refreshFinanceTab()
+    }
+
+    fun setShowManualJournalDialog(visible: Boolean) {
+        _workspaceState.update { it?.copy(showManualJournalDialog = visible) }
+        if (visible && _workspaceState.value?.chartOfAccounts.isNullOrEmpty()) {
+            scope.launch {
+                runCatching { apiClient.listChartOfAccounts() }
+                    .onSuccess { coas -> _workspaceState.update { it?.copy(chartOfAccounts = coas) } }
+            }
+        }
+    }
+
     fun selectBranch(branchId: String) {
         _workspaceState.update { it?.copy(activeBranchId = branchId) }
     }
@@ -335,6 +386,7 @@ class RootComponent(
         when (state.activeModule) {
             SidebarModule.SystemAdmin -> refreshActiveAdminTab(page)
             SidebarModule.MasterData -> refreshActiveMasterTab(page)
+            SidebarModule.Finance -> refreshFinanceTab()
             SidebarModule.Purchasing,
             SidebarModule.Inventory,
             SidebarModule.Sales,
@@ -342,6 +394,115 @@ class RootComponent(
             SidebarModule.Payable,
             -> refreshOperationalModule(state.activeModule)
             else -> Unit
+        }
+    }
+
+    fun refreshFinanceTab() {
+        val state = _workspaceState.value ?: return
+        scope.launch {
+            _workspaceState.update { it?.copy(loadingData = true, errorMessage = null) }
+            runCatching {
+                when (state.activeFinanceTab) {
+                    FinanceTab.Journals -> {
+                        val journals = apiClient.listJournals()
+                        _workspaceState.update { it?.copy(online = true, loadingData = false, journals = journals) }
+                    }
+                    FinanceTab.CashBank -> {
+                        val accounts = apiClient.listCashBankAccounts()
+                        val txs = apiClient.listCashBankTransactions()
+                        _workspaceState.update {
+                            it?.copy(online = true, loadingData = false, cashBankAccounts = accounts, cashBankTransactions = txs)
+                        }
+                    }
+                    FinanceTab.Reports -> {
+                        val tb = apiClient.getTrialBalance()
+                        val bs = apiClient.getBalanceSheet()
+                        val pl = apiClient.getProfitAndLoss()
+                        val cf = apiClient.getCashFlowStatement()
+                        _workspaceState.update {
+                            it?.copy(
+                                online = true,
+                                loadingData = false,
+                                trialBalance = tb,
+                                balanceSheet = bs,
+                                profitAndLoss = pl,
+                                cashFlowStatement = cf,
+                            )
+                        }
+                    }
+                    FinanceTab.Tax -> {
+                        val invoices = apiClient.listTaxInvoices()
+                        val summary = apiClient.getTaxSummary()
+                        _workspaceState.update {
+                            it?.copy(online = true, loadingData = false, taxInvoices = invoices, taxSummary = summary)
+                        }
+                    }
+                    FinanceTab.Periods -> {
+                        val periods = apiClient.listAccountingPeriods()
+                        _workspaceState.update { it?.copy(online = true, loadingData = false, accountingPeriods = periods) }
+                    }
+                }
+            }.onFailure { err ->
+                _workspaceState.update {
+                    it?.copy(online = false, loadingData = false, errorMessage = err.message ?: "Gagal memuat data keuangan.")
+                }
+            }
+        }
+    }
+
+    fun createManualJournal(date: String, description: String, debitCoaId: String, creditCoaId: String, amount: String) {
+        val branchId = _workspaceState.value?.activeBranchId
+            ?: _workspaceState.value?.user?.branches?.firstOrNull()?.id
+            ?: return
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Memposting jurnal umum double-entry...", errorMessage = null) }
+            runCatching {
+                val money = Money.of(amount)
+                apiClient.createJournal(
+                    CreateJournalEntryRequest(
+                        branchId = branchId,
+                        entryDate = date,
+                        description = description,
+                        lines = listOf(
+                            JournalLineRequest(coaId = debitCoaId, debit = money),
+                            JournalLineRequest(coaId = creditCoaId, credit = money),
+                        ),
+                    ),
+                )
+                _workspaceState.update { it?.copy(showManualJournalDialog = false, blockingOverlayMessage = null) }
+                refreshFinanceTab()
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal memposting jurnal.") }
+            }
+        }
+    }
+
+    fun reverseJournal(journalId: String, reason: String) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Membuat jurnal pembalik (Reversing Journal)...", errorMessage = null) }
+            runCatching {
+                apiClient.reverseJournal(journalId, ReverseJournalRequest(LocalDate.now().toString(), reason))
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null) }
+                refreshFinanceTab()
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal membalik jurnal.") }
+            }
+        }
+    }
+
+    fun closeAccountingPeriod(periodCode: String) {
+        val branchId = _workspaceState.value?.activeBranchId
+            ?: _workspaceState.value?.user?.branches?.firstOrNull()?.id
+            ?: return
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Menutup periode akuntansi $periodCode...", errorMessage = null) }
+            runCatching {
+                apiClient.closeAccountingPeriod(periodCode, CloseAccountingPeriodRequest(branchId = branchId, generateClosingJournal = true))
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null) }
+                refreshFinanceTab()
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal menutup periode.") }
+            }
         }
     }
 

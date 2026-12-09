@@ -61,9 +61,10 @@ RETURNING last_seq;
 
 Format nomor dokumen standar: `<DOC_TYPE>/<BRANCH_CODE>/<YYYYMM>/<000001>` (mis. `SO/JKT/202612/000001`).
 
-## 5. Rencana Migrasi Fase Lanjutan
+## 5. Riwayat Migrasi Flyway Terimplementasi & Lanjutan
 
-- `V002__master_data_core.sql` (Phase 3): `categories`, `brands`, `uoms`, `products`, `product_uoms`, `product_prices`, `customer_groups`, `customers`, `suppliers`, `salesmen`, `warehouses`, `distribution_routes`, `promotions`, `payment_methods`, `chart_of_accounts`.
-- `V003__purchasing_and_inventory.sql` (Phase 4): `purchase_requisitions`, `purchase_orders`, `goods_receipts`, `purchase_invoices`, `purchase_returns`, `stock_batches`, `stock_balances`, `inventory_ledger`, `stock_reservations`, `stock_transfers`, `stock_opnames`.
-- `V004__sales_ar_ap.sql` (Phase 4): `sales_orders`, `delivery_orders`, `sales_invoices`, `sales_returns`, `ar_ledgers`, `customer_payments`, `ar_payment_allocations`, `giro_instruments`, `ap_ledgers`, `supplier_payments`, `ap_payment_allocations`.
-- `V005__accounting_tax_kpi_hrm.sql` (Phase 5–7): `accounting_periods`, `account_mappings`, `journal_entries`, `journal_lines`, `cash_bank_accounts`, `bank_reconciliations`, `tax_invoices`, `sales_targets`, `employees`, `payrolls`.
+- `V002__master_data_core.sql` (**Completed — Phase 3**): 18 tabel master data (`divisions`, `categories`, `brands`, `uoms`, `products`, `product_uoms`, `product_prices`, `customer_groups`, `warehouses`, `salesmen`, `customers`, `suppliers`, `distribution_routes`, `route_customers`, `promo_groups`, `chart_of_accounts`, `payment_methods`) + seed distribusi Indonesia.
+- `V003__inventory_and_purchasing.sql` (**Completed — Phase 4**): `stock_batches` (`available_qty` generated + constraint `reserved_qty <= on_hand_qty`), `stock_reservations`, `inventory_ledger` (*append-only* via `trg_inventory_ledger_immutable`), `stock_transfers`, `stock_adjustments`, serta P2P (`purchase_requisitions`, `purchase_orders`, `goods_receipts`, `purchase_invoices`, `purchase_returns`).
+- `V004__sales_ar_ap.sql` (**Completed — Phase 4**): O2C (`sales_orders`, `delivery_orders`, `sales_invoices`, `sales_returns`), AR (`ar_ledgers`, `customer_payments`, `ar_payment_allocations`, `giro_instruments`), dan AP (`ap_ledgers`, `supplier_payments`, `ap_payment_allocations`).
+- `V005__finance_and_accounting.sql` (**Completed — Phase 5**): `accounting_periods` (`OPEN`/`CLOSED`), `account_mappings` (19 pemetaan akun auto-journal), `journal_entries` (`CHECK (total_debit = total_credit AND total_debit > 0)` + trigger `trg_journal_entries_immutable`), `journal_lines` (trigger `trg_journal_lines_immutable`), `cash_bank_accounts`, `cash_bank_transactions`, `bank_reconciliations`, `bank_reconciliation_items`, dan `tax_invoices`.
+- `V006__kpi_reporting_and_hrm.sql` (Planned — Phase 6–7): `sales_targets`, `scheduled_reports`, `alert_rules`, `employees`, `attendances`, `leaves`, `payrolls`.

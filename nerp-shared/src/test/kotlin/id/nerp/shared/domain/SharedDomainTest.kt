@@ -94,4 +94,34 @@ class SharedDomainTest : FunSpec({
         )
         bonus.lineTotal shouldBe Money.ZERO
     }
+
+    test("DoubleEntryValidator menegakkan keseimbangan debit==kredit dan menolak jurnal cacat") {
+        val valid = DoubleEntryValidator.validate(
+            listOf(
+                DoubleEntryLine("coa-ar", debit = Money.of("1110000")),
+                DoubleEntryLine("coa-rev", credit = Money.of("1000000")),
+                DoubleEntryLine("coa-ppn", credit = Money.of("110000")),
+            ),
+        )
+        valid.valid shouldBe true
+        valid.totalDebit shouldBe Money.of("1110000")
+        valid.totalCredit shouldBe Money.of("1110000")
+
+        val unbalanced = DoubleEntryValidator.validate(
+            listOf(
+                DoubleEntryLine("coa-ar", debit = Money.of("1110000")),
+                DoubleEntryLine("coa-rev", credit = Money.of("1000000")),
+            ),
+        )
+        unbalanced.valid shouldBe false
+        unbalanced.errors.any { it.contains("tidak seimbang") } shouldBe true
+
+        val bothSides = DoubleEntryValidator.validate(
+            listOf(
+                DoubleEntryLine("coa-1", debit = Money.of("100"), credit = Money.of("100")),
+                DoubleEntryLine("coa-2", debit = Money.of("0"), credit = Money.of("0")),
+            ),
+        )
+        bothSides.valid shouldBe false
+    }
 })

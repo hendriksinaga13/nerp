@@ -57,6 +57,7 @@ class InventoryService(
     private val catalogRepo: MasterCatalogRepository,
     private val branchRepo: BranchRepository,
     private val sequenceRepo: DocumentSequenceRepository,
+    private val accountingService: AccountingService,
     private val auditRepo: AuditLogRepository,
 ) {
     private val json = Json { encodeDefaults = true }
@@ -719,6 +720,8 @@ class InventoryService(
             val seq = sequenceRepo.nextSequence(branchId, "ADJ", periodYm)
             val adjNo = "ADJ/${branch.code}/$periodYm/%06d".format(seq)
             val adjId = UUID.randomUUID()
+            var totalInCost = BigDecimal.ZERO
+            var totalOutCost = BigDecimal.ZERO
 
             for (item in req.items) {
                 val prodId = parseUuid(item.productId, "items.productId")
@@ -752,8 +755,9 @@ class InventoryService(
                         notes = req.notes ?: kind,
                         actorId = principal.userId,
                     )
+                    totalInCost = totalInCost.add(absBase.multiply(costBase).setScale(4, RoundingMode.HALF_UP))
                 } else {
-                    deductFromSpecificBatch(
+                    val outCost = deductFromSpecificBatch(
                         warehouseId = whId,
                         productId = prodId,
                         batchNo = item.batchNo,
@@ -765,6 +769,7 @@ class InventoryService(
                         notes = req.notes ?: kind,
                         actorId = principal.userId,
                     )
+                    totalOutCost = totalOutCost.add(outCost)
                 }
             }
 
@@ -774,6 +779,16 @@ class InventoryService(
                 VALUES (?, ?, ?, ?, ?, ?, ?, NOW(), ?)
                 """.trimIndent(),
                 adjId, adjNo, whId, adjDate, kind, DocumentStatus.POSTED.name, req.notes, principal.userId,
+            )
+
+            accountingService.postStockAdjustmentJournal(
+                branchId = branchId,
+                adjustmentDate = adjDate,
+                adjId = adjId,
+                adjNo = adjNo,
+                totalInCost = Money.of(totalInCost),
+                totalOutCost = Money.of(totalOutCost),
+                ctx = ctx,
             )
 
             val dto = StockAdjustmentDto(

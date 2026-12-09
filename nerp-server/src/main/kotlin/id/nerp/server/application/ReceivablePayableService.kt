@@ -42,6 +42,7 @@ class ReceivablePayableService(
     private val branchRepo: BranchRepository,
     private val sequenceRepo: DocumentSequenceRepository,
     private val idempotencyService: IdempotencyService,
+    private val accountingService: AccountingService,
     private val auditRepo: AuditLogRepository,
 ) {
     private val json = Json { encodeDefaults = true }
@@ -139,9 +140,10 @@ class ReceivablePayableService(
 
         return tx.inTransaction {
             val branch = branchRepo.findById(branchId) ?: throw NotFoundException("Cabang tidak ditemukan.")
-            val method = tx.dsl().fetchOne("SELECT requires_clearing FROM payment_methods WHERE id = ?", methodId)
+            val method = tx.dsl().fetchOne("SELECT requires_clearing, coa_id FROM payment_methods WHERE id = ?", methodId)
                 ?: throw NotFoundException("Metode pembayaran tidak ditemukan.")
             val requiresClearing = method.get("requires_clearing", Boolean::class.java) ?: false
+            val methodCoaId = method.get("coa_id", UUID::class.java)
             if (requiresClearing && (req.giroNo.isNullOrBlank() || req.giroDueDate.isNullOrBlank())) {
                 throw ValidationException("Pembayaran giro wajib menyertakan giroNo dan giroDueDate.")
             }
@@ -211,6 +213,19 @@ class ReceivablePayableService(
             }
 
             val overpayment = req.totalAmount - totalAlloc
+            accountingService.postCustomerPaymentJournal(
+                branchId = branchId,
+                paymentDate = payDate,
+                paymentId = payId,
+                paymentNo = payNo,
+                paymentMethodCoaId = methodCoaId,
+                requiresClearing = requiresClearing,
+                totalAmount = req.totalAmount,
+                allocatedAmount = totalAlloc,
+                overpayment = overpayment,
+                ctx = ctx,
+            )
+
             val dto = CustomerPaymentDto(
                 payId.toString(), payNo, branchId.toString(), customerId.toString(), payDate.toString(),
                 req.totalAmount, totalAlloc, overpayment, giroId?.toString(), giroStatus,
@@ -228,7 +243,8 @@ class ReceivablePayableService(
         return tx.inTransaction {
             val giro = tx.dsl().fetchOne(
                 """
-                SELECT g.customer_payment_id, g.status, cp.branch_id
+                SELECT g.customer_payment_id, g.status, g.giro_no, g.amount,
+                       cp.branch_id, cp.total_amount, cp.allocated_amount, cp.payment_date
                 FROM giro_instruments g
                 JOIN customer_payments cp ON cp.id = g.customer_payment_id
                 WHERE g.id = ?
@@ -245,10 +261,24 @@ class ReceivablePayableService(
             }
 
             val paymentId = giro.get("customer_payment_id", UUID::class.java)
+            val giroNo = giro.get("giro_no", String::class.java)
+            val giroAmount = Money.of(giro.get("amount", BigDecimal::class.java))
+            val totalAmt = Money.of(giro.get("total_amount", BigDecimal::class.java))
+            val allocAmt = Money.of(giro.get("allocated_amount", BigDecimal::class.java))
+            val eventDate = giro.get("payment_date", LocalDate::class.java)
+
             if (targetStatus == GiroStatus.CLEARED) {
                 tx.dsl().execute(
                     "UPDATE giro_instruments SET status = 'CLEARED', cleared_at = NOW(), updated_at = NOW() WHERE id = ?",
                     giroId,
+                )
+                accountingService.postGiroClearedJournal(
+                    branchId = branchId,
+                    clearDate = eventDate,
+                    giroId = giroId,
+                    giroNo = giroNo,
+                    amount = giroAmount,
+                    ctx = ctx,
                 )
             } else {
                 // Bounced giro: reverse all allocations and restore customer AR balances atomically
@@ -270,6 +300,16 @@ class ReceivablePayableService(
                 tx.dsl().execute(
                     "UPDATE giro_instruments SET status = 'BOUNCED', bounced_reason = ?, updated_at = NOW() WHERE id = ?",
                     reason ?: "Giro ditolak bank", giroId,
+                )
+                accountingService.postGiroBouncedJournal(
+                    branchId = branchId,
+                    bounceDate = eventDate,
+                    giroId = giroId,
+                    giroNo = giroNo,
+                    totalAmount = totalAmt,
+                    allocatedAmount = allocAmt,
+                    overpayment = totalAmt - allocAmt,
+                    ctx = ctx,
                 )
             }
 
@@ -368,6 +408,8 @@ class ReceivablePayableService(
 
         return tx.inTransaction {
             val branch = branchRepo.findById(branchId) ?: throw NotFoundException("Cabang tidak ditemukan.")
+            val methodCoaId = tx.dsl().fetchOne("SELECT coa_id FROM payment_methods WHERE id = ?", methodId)
+                ?.get("coa_id", UUID::class.java)
             val periodYm = payDate.format(ymFmt)
             val seq = sequenceRepo.nextSequence(branchId, "APPAY", periodYm)
             val payNo = "APPAY/${branch.code}/$periodYm/%06d".format(seq)
@@ -412,9 +454,22 @@ class ReceivablePayableService(
                 )
             }
 
+            val overpayment = req.totalAmount - totalAlloc
+            accountingService.postSupplierPaymentJournal(
+                branchId = branchId,
+                paymentDate = payDate,
+                paymentId = payId,
+                paymentNo = payNo,
+                paymentMethodCoaId = methodCoaId,
+                totalAmount = req.totalAmount,
+                allocatedAmount = totalAlloc,
+                overpayment = overpayment,
+                ctx = ctx,
+            )
+
             val dto = SupplierPaymentDto(
                 payId.toString(), payNo, branchId.toString(), supplierId.toString(), payDate.toString(),
-                req.totalAmount, totalAlloc, req.totalAmount - totalAlloc,
+                req.totalAmount, totalAlloc, overpayment,
             )
             appendAudit(ctx, "AP_PAYMENT", "POST", payId.toString(), json.encodeToString(dto))
             dto

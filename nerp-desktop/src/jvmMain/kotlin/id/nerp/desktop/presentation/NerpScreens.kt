@@ -290,15 +290,16 @@ private fun WorkspaceScreen(root: RootComponent) {
                         SidebarModule.Sales -> SalesView(state = state, root = root)
                         SidebarModule.Receivable -> ReceivableView(state = state, root = root)
                         SidebarModule.Payable -> PayableView(state = state, root = root)
+                        SidebarModule.Finance -> FinanceModuleView(state = state, root = root)
                         SidebarModule.SystemAdmin -> SystemAdminView(state = state, root = root)
                         else -> {
                             NerpCard(Modifier.fillMaxSize()) {
                                 NerpEmptyState(
                                     icon = state.activeModule.icon,
                                     title = "Modul ${state.activeModule.label}",
-                                    subtitle = "Kerangka modul terdaftar pada arsitektur NERP dan dijadwalkan aktif sesuai roadmap Phase 5–6.",
-                                    actionLabel = "Buka Penjualan (Aktif Phase 4)",
-                                    onAction = { root.selectModule(SidebarModule.Sales) },
+                                    subtitle = "Kerangka modul terdaftar pada arsitektur NERP dan dijadwalkan aktif sesuai roadmap Phase 6–7.",
+                                    actionLabel = "Buka Keuangan & Akuntansi (Aktif Phase 5)",
+                                    onAction = { root.selectModule(SidebarModule.Finance) },
                                 )
                             }
                         }

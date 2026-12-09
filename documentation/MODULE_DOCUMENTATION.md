@@ -11,7 +11,7 @@ Pemetaan menyeluruh 12 modul NERP Enterprise, ruang lingkup fungsional, ketergan
 | `M05` | Sales Management | M02, M04, M06, M08 | **Completed (Phase 4)** |
 | `M06` | Account Receivable | M02, M05, M08 | **Completed (Phase 4)** |
 | `M07` | Account Payable | M02, M03, M08 | **Completed (Phase 4)** |
-| `M08` | Finance & Accounting | M02, M03–M07 | Planned (Phase 5) |
+| `M08` | Finance & Accounting | M02, M03–M07 | **Completed (Phase 5)** |
 | `M09` | Sales Performance & KPI | M02, M05, M06 | Planned (Phase 6) |
 | `M10` | Human Resource Management | M02, M08, M12 | Planned (Phase 7) |
 | `M11` | Reporting & BI | M02–M10 | Planned (Phase 6) |

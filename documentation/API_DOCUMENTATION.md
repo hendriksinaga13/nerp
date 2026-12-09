@@ -132,3 +132,27 @@
 | `GET` | `/api/v1/ap/aging` | `ap:payable:view` | Laporan Aging Hutang (`Current`, `1-30`, `31-60`, `61-90`, `>90` hari) per `asOfDate` |
 | `POST` | `/api/v1/ap/payments` | `ap:payment:post` | Pembayaran hutang supplier (multi-invoice, parsial, overpayment; mendukung header `Idempotency-Key`) |
 
+## 6. Daftar Endpoint Phase 5 (Finance & Accounting — `/api/v1/finance`)
+
+| Method | Path | Permission | Deskripsi |
+|---|---|---|---|
+| `GET/POST` | `/api/v1/finance/periods` | `finance:journal:view` / `finance:period:close` | Daftar & buat periode akuntansi (`YYYY-MM`, `OPEN`/`CLOSED`) |
+| `POST` | `/api/v1/finance/periods/{code}/close` | `finance:period:close` | **Period Closing**: buat jurnal penutup ke Laba Ditahan (`3-2000`) & kunci permanen periode (`CLOSED`) |
+| `GET` | `/api/v1/finance/account-mappings` | `finance:journal:view` | Daftar pemetaan akun otomatis (*Auto-Journal Engine*, 19 kunci standar distribusi) |
+| `PUT` | `/api/v1/finance/account-mappings/{key}` | `master:coa:manage` | Ubah pemetaan akun CoA untuk auto-journaling (tercatat audit `before/after`) |
+| `GET/POST` | `/api/v1/finance/journals` | `finance:journal:view` / `finance:journal:post` | Daftar & posting Jurnal Umum Double-Entry (`SUM(debit) == SUM(credit)`, tolak `422 JOURNAL_UNBALANCED` & `409 ACCOUNTING_PERIOD_CLOSED`) |
+| `GET` | `/api/v1/finance/journals/{id}` | `finance:journal:view` | Detail header & seluruh baris jurnal double-entry |
+| `POST` | `/api/v1/finance/journals/{id}/reverse` | `finance:journal:post` | Buat **Jurnal Pembalik (Reversing Journal)** tanpa memodifikasi jurnal `POSTED` (*immutable*) |
+| `GET/POST` | `/api/v1/finance/cash-accounts` | `finance:journal:view` / `finance:journal:post` | Master akun Kas & Bank per cabang dengan saldo buku real-time tersinkron GL |
+| `GET/POST` | `/api/v1/finance/cash-transactions` | `finance:journal:view` / `finance:journal:post` | Transaksi `CASH_IN`, `CASH_OUT`, dan `BANK_TRANSFER` (auto-journal + `Idempotency-Key`) |
+| `GET` | `/api/v1/finance/cash-accounts/{id}/unreconciled-lines` | `finance:journal:view` | Daftar baris jurnal Kas/Bank yang belum direkonsiliasi s/d `asOfDate` |
+| `GET/POST` | `/api/v1/finance/reconciliations` | `finance:journal:view` / `finance:journal:post` | **Bank Reconciliation** (cocokkan rekening koran vs buku, tolak `422 RECONCILIATION_UNBALANCED` bila selisih != 0 saat finalisasi) |
+| `GET/POST` | `/api/v1/finance/tax/invoices` | `finance:journal:view` / `finance:journal:post` | Daftar & input Faktur Pajak (`INPUT_VAT` / `OUTPUT_VAT`, terisi otomatis dari PI & SI) |
+| `GET` | `/api/v1/finance/tax/summary` | `finance:journal:view` | Ringkasan PPN Masukan vs PPN Keluaran & Kurang/Lebih Bayar PPN terekonsiliasi dengan GL `1-1500` & `2-1300` |
+| `GET` | `/api/v1/finance/reports/general-ledger` | `finance:journal:view` | **Buku Besar (General Ledger)** per CoA dengan saldo awal & running balance |
+| `GET` | `/api/v1/finance/reports/trial-balance` | `finance:journal:view` | **Neraca Saldo (Trial Balance)** (Opening, Period, Ending Dr/Cr + validasi keseimbangan) |
+| `GET` | `/api/v1/finance/reports/balance-sheet` | `finance:journal:view` | **Neraca (Balance Sheet)** per `asOfDate` (`Total Assets == Total Liabilities + Equity + Current Net Income`) |
+| `GET` | `/api/v1/finance/reports/profit-loss` | `finance:journal:view` | **Laporan Laba Rugi (Profit & Loss)** (Net Revenue, COGS, Gross Profit/Margin %, Beban, Laba Bersih) |
+| `GET` | `/api/v1/finance/reports/cash-flow` | `finance:journal:view` | **Laporan Arus Kas (Cash Flow Statement — Metode Langsung)** (Operasi, Investasi, Pendanaan + rekonsiliasi GL Kas/Bank) |
+
+

@@ -54,6 +54,7 @@ class PurchasingService(
     private val sequenceRepo: DocumentSequenceRepository,
     private val systemRepo: SystemRepository,
     private val inventoryService: InventoryService,
+    private val accountingService: AccountingService,
     private val auditRepo: AuditLogRepository,
 ) {
     private val json = Json { encodeDefaults = true }
@@ -427,6 +428,14 @@ class PurchasingService(
                 grId.toString(), grNo, poId.toString(), branchId.toString(), whId.toString(),
                 receiptDate.toString(), DocumentStatus.POSTED, req.supplierDeliveryNo, Money.of(totalCost),
             )
+            accountingService.postGoodsReceiptJournal(
+                branchId = branchId,
+                receiptDate = receiptDate,
+                grId = grId,
+                grNo = grNo,
+                totalCost = Money.of(totalCost),
+                ctx = ctx,
+            )
             appendAudit(ctx, "PURCHASING_GR", "POST", grId.toString(), json.encodeToString(dto))
             dto
         }
@@ -472,8 +481,10 @@ class PurchasingService(
                 throw ConflictException(message = "Nomor faktur supplier '${req.supplierInvoiceNo}' sudah pernah diposting.")
             }
 
-            val termDays = tx.dsl().fetchOne("SELECT payment_term_days FROM suppliers WHERE id = ?", supplierId)
-                ?.get("payment_term_days", Int::class.java) ?: 30
+            val supRow = tx.dsl().fetchOne("SELECT name, npwp, payment_term_days FROM suppliers WHERE id = ?", supplierId)
+            val supName = supRow?.get("name", String::class.java) ?: "Supplier"
+            val supNpwp = supRow?.get("npwp", String::class.java)
+            val termDays = supRow?.get("payment_term_days", Int::class.java) ?: 30
             val dueDate = invDate.plusDays(termDays.toLong())
             val tolerancePct = systemRepo.getConfig("three_way_price_tolerance_pct")?.let { BigDecimal(it) } ?: BigDecimal.ZERO
 
@@ -580,6 +591,20 @@ class PurchasingService(
                 apId, branchId, supplierId, piId, piNo, invDate, dueDate, grandTotal.normalized, LedgerStatus.OPEN.name,
             )
 
+            accountingService.postPurchaseInvoiceJournal(
+                branchId = branchId,
+                invoiceDate = invDate,
+                piId = piId,
+                piNo = piNo,
+                supplierInvoiceNo = req.supplierInvoiceNo.trim(),
+                supplierName = supName,
+                supplierNpwp = supNpwp,
+                subtotal = subtotal,
+                taxTotal = taxTotal,
+                grandTotal = grandTotal,
+                ctx = ctx,
+            )
+
             val dto = PurchaseInvoiceDto(
                 piId.toString(), piNo, req.supplierInvoiceNo.trim(), poId.toString(), grId.toString(),
                 branchId.toString(), supplierId.toString(), invDate.toString(), dueDate.toString(),
@@ -612,6 +637,7 @@ class PurchasingService(
             val retNo = "PRN/${branch.code}/$periodYm/%06d".format(seq)
             val retId = UUID.randomUUID()
             var totalReturn = Money.ZERO
+            var totalDeductedCost = BigDecimal.ZERO
 
             for (item in req.items) {
                 val pid = parseUuid(item.productId, "items.productId")
@@ -621,7 +647,7 @@ class PurchasingService(
                 val uom = prod.uoms.find { it.uomId == uid } ?: throw ValidationException("Satuan tidak terdaftar pada produk.")
                 val qtyBase = UomConverter.toBaseQty(qty, uom.baseMultiplier)
 
-                inventoryService.deductFromSpecificBatch(
+                val costOut = inventoryService.deductFromSpecificBatch(
                     warehouseId = whId,
                     productId = pid,
                     batchNo = item.batchNo,
@@ -633,6 +659,7 @@ class PurchasingService(
                     notes = req.reason,
                     actorId = principal.userId,
                 )
+                totalDeductedCost = totalDeductedCost.add(costOut)
                 totalReturn += item.unitPrice.multiply(qty)
             }
 
@@ -665,6 +692,16 @@ class PurchasingService(
                     newDebit, status.name, apId,
                 )
             }
+
+            accountingService.postPurchaseReturnJournal(
+                branchId = branchId,
+                returnDate = retDate,
+                retId = retId,
+                retNo = retNo,
+                apReduction = totalReturn,
+                inventoryCost = Money.of(totalDeductedCost),
+                ctx = ctx,
+            )
 
             val dto = PurchaseReturnDto(retId.toString(), retNo, piId.toString(), retDate.toString(), DocumentStatus.POSTED, totalReturn)
             appendAudit(ctx, "PURCHASING_RETURN", "POST", retId.toString(), json.encodeToString(dto))

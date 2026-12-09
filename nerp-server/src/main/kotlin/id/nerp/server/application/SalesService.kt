@@ -58,6 +58,7 @@ class SalesService(
     private val sequenceRepo: DocumentSequenceRepository,
     private val catalogService: MasterCatalogService,
     private val inventoryService: InventoryService,
+    private val accountingService: AccountingService,
     private val auditRepo: AuditLogRepository,
 ) {
     private val json = Json { encodeDefaults = true }
@@ -395,6 +396,14 @@ class SalesService(
                 doId.toString(), doNo, soId.toString(), branchId.toString(), whId.toString(),
                 deliveryDate.toString(), DocumentStatus.POSTED, Money.of(totalCogs), req.driverName, req.vehicleNo,
             )
+            accountingService.postDeliveryOrderJournal(
+                branchId = branchId,
+                deliveryDate = deliveryDate,
+                doId = doId,
+                doNo = doNo,
+                totalCogs = Money.of(totalCogs),
+                ctx = ctx,
+            )
             appendAudit(ctx, "SALES_DELIVERY", "POST", doId.toString(), json.encodeToString(dto))
             dto
         }
@@ -497,6 +506,20 @@ class SalesService(
                 arId, branchId, customerId, siId, siNo, invDate, dueDate, grandTotal.normalized, LedgerStatus.OPEN.name,
             )
 
+            accountingService.postSalesInvoiceJournal(
+                branchId = branchId,
+                invoiceDate = invDate,
+                siId = siId,
+                siNo = siNo,
+                customerName = customer.name,
+                customerNpwp = customer.npwp,
+                subtotal = subtotal,
+                discountTotal = discountTotal,
+                taxTotal = taxTotal,
+                grandTotal = grandTotal,
+                ctx = ctx,
+            )
+
             val dto = SalesInvoiceDto(
                 siId.toString(), siNo, soId.toString(), doId.toString(), branchId.toString(),
                 customerId.toString(), salesmanId?.toString(), invDate.toString(), dueDate.toString(),
@@ -588,6 +611,16 @@ class SalesService(
                     newCredit, status.name, arId,
                 )
             }
+
+            accountingService.postSalesReturnJournal(
+                branchId = branchId,
+                returnDate = retDate,
+                retId = retId,
+                retNo = retNo,
+                returnAmount = totalAmount,
+                returnCogs = totalCogs,
+                ctx = ctx,
+            )
 
             val dto = SalesReturnDto(retId.toString(), retNo, siId.toString(), retDate.toString(), DocumentStatus.POSTED, totalAmount)
             appendAudit(ctx, "SALES_RETURN", "POST", retId.toString(), json.encodeToString(dto))

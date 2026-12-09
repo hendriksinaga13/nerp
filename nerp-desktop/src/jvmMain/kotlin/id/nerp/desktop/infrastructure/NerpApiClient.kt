@@ -1,20 +1,29 @@
 package id.nerp.desktop.infrastructure
 
 import id.nerp.shared.api.ApiResponse
+import id.nerp.shared.dto.AccountingPeriodDto
 import id.nerp.shared.dto.AgingReportDto
 import id.nerp.shared.dto.ApLedgerDto
 import id.nerp.shared.dto.ArLedgerDto
 import id.nerp.shared.dto.AuditLogDto
+import id.nerp.shared.dto.BalanceSheetReportDto
+import id.nerp.shared.dto.BankReconciliationDto
 import id.nerp.shared.dto.BranchDto
 import id.nerp.shared.dto.BrandDto
+import id.nerp.shared.dto.CashBankAccountDto
+import id.nerp.shared.dto.CashBankTransactionDto
+import id.nerp.shared.dto.CashFlowStatementDto
 import id.nerp.shared.dto.CategoryDto
 import id.nerp.shared.dto.ChartOfAccountDto
+import id.nerp.shared.dto.CloseAccountingPeriodRequest
 import id.nerp.shared.dto.CompatibilityResponse
 import id.nerp.shared.dto.CreateBranchRequest
 import id.nerp.shared.dto.CreateBrandRequest
+import id.nerp.shared.dto.CreateCashBankTxRequest
 import id.nerp.shared.dto.CreateCategoryRequest
 import id.nerp.shared.dto.CreateChartOfAccountRequest
 import id.nerp.shared.dto.CreateCustomerRequest
+import id.nerp.shared.dto.CreateJournalEntryRequest
 import id.nerp.shared.dto.CreateProductRequest
 import id.nerp.shared.dto.CreateSupplierRequest
 import id.nerp.shared.dto.CreateWarehouseRequest
@@ -24,19 +33,25 @@ import id.nerp.shared.dto.DistributionRouteDto
 import id.nerp.shared.dto.DivisionDto
 import id.nerp.shared.dto.HealthResponse
 import id.nerp.shared.dto.InventoryValuationSummaryDto
+import id.nerp.shared.dto.JournalEntryDto
 import id.nerp.shared.dto.LoginRequest
 import id.nerp.shared.dto.LoginResponse
 import id.nerp.shared.dto.LogoutRequest
 import id.nerp.shared.dto.PaymentMethodDto
 import id.nerp.shared.dto.ProductDto
+import id.nerp.shared.dto.ProfitAndLossReportDto
 import id.nerp.shared.dto.PromoGroupDto
 import id.nerp.shared.dto.PurchaseOrderDto
 import id.nerp.shared.dto.RefreshTokenRequest
+import id.nerp.shared.dto.ReverseJournalRequest
 import id.nerp.shared.dto.RoleDto
 import id.nerp.shared.dto.SalesOrderDto
 import id.nerp.shared.dto.SalesmanDto
 import id.nerp.shared.dto.StockBatchDto
 import id.nerp.shared.dto.SupplierDto
+import id.nerp.shared.dto.TaxInvoiceDto
+import id.nerp.shared.dto.TaxSummaryReportDto
+import id.nerp.shared.dto.TrialBalanceReportDto
 import id.nerp.shared.dto.UomDto
 import id.nerp.shared.dto.UserDto
 import id.nerp.shared.dto.UserProfileDto
@@ -415,6 +430,101 @@ class NerpApiClient(
 
     suspend fun getApAging(): AgingReportDto = authenticated { token ->
         val resp = client.get("$baseUrl/api/v1/ap/aging") { header(HttpHeaders.Authorization, "Bearer $token") }
+        resp.status to resp.body()
+    }
+
+    // --- Phase 5: Finance & Accounting APIs ---
+    suspend fun listJournals(): List<JournalEntryDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/finance/journals") { header(HttpHeaders.Authorization, "Bearer $token") }
+        resp.status to resp.body()
+    }
+
+    suspend fun createJournal(req: CreateJournalEntryRequest): JournalEntryDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/finance/journals") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun reverseJournal(journalId: String, req: ReverseJournalRequest): JournalEntryDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/finance/journals/$journalId/reverse") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun listCashBankAccounts(): List<CashBankAccountDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/finance/cash-accounts") { header(HttpHeaders.Authorization, "Bearer $token") }
+        resp.status to resp.body()
+    }
+
+    suspend fun listCashBankTransactions(): List<CashBankTransactionDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/finance/cash-transactions") { header(HttpHeaders.Authorization, "Bearer $token") }
+        resp.status to resp.body()
+    }
+
+    suspend fun createCashBankTransaction(req: CreateCashBankTxRequest, idempotencyKey: String? = null): CashBankTransactionDto =
+        authenticated { token ->
+            val resp = client.post("$baseUrl/api/v1/finance/cash-transactions") {
+                header(HttpHeaders.Authorization, "Bearer $token")
+                if (!idempotencyKey.isNullOrBlank()) header("Idempotency-Key", idempotencyKey)
+                contentType(ContentType.Application.Json)
+                setBody(req)
+            }
+            resp.status to resp.body()
+        }
+
+    suspend fun listReconciliations(): List<BankReconciliationDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/finance/reconciliations") { header(HttpHeaders.Authorization, "Bearer $token") }
+        resp.status to resp.body()
+    }
+
+    suspend fun listTaxInvoices(): List<TaxInvoiceDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/finance/tax/invoices") { header(HttpHeaders.Authorization, "Bearer $token") }
+        resp.status to resp.body()
+    }
+
+    suspend fun getTaxSummary(): TaxSummaryReportDto = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/finance/tax/summary") { header(HttpHeaders.Authorization, "Bearer $token") }
+        resp.status to resp.body()
+    }
+
+    suspend fun listAccountingPeriods(): List<AccountingPeriodDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/finance/periods") { header(HttpHeaders.Authorization, "Bearer $token") }
+        resp.status to resp.body()
+    }
+
+    suspend fun closeAccountingPeriod(periodCode: String, req: CloseAccountingPeriodRequest): AccountingPeriodDto =
+        authenticated { token ->
+            val resp = client.post("$baseUrl/api/v1/finance/periods/$periodCode/close") {
+                header(HttpHeaders.Authorization, "Bearer $token")
+                contentType(ContentType.Application.Json)
+                setBody(req)
+            }
+            resp.status to resp.body()
+        }
+
+    suspend fun getTrialBalance(): TrialBalanceReportDto = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/finance/reports/trial-balance") { header(HttpHeaders.Authorization, "Bearer $token") }
+        resp.status to resp.body()
+    }
+
+    suspend fun getBalanceSheet(): BalanceSheetReportDto = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/finance/reports/balance-sheet") { header(HttpHeaders.Authorization, "Bearer $token") }
+        resp.status to resp.body()
+    }
+
+    suspend fun getProfitAndLoss(): ProfitAndLossReportDto = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/finance/reports/profit-loss") { header(HttpHeaders.Authorization, "Bearer $token") }
+        resp.status to resp.body()
+    }
+
+    suspend fun getCashFlowStatement(): CashFlowStatementDto = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/finance/reports/cash-flow") { header(HttpHeaders.Authorization, "Bearer $token") }
         resp.status to resp.body()
     }
 
