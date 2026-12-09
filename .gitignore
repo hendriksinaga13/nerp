@@ -1,0 +1,22 @@
+# Gradle & Build
+.gradle/
+build/
+**/build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# Local runtime & secrets
+.env
+.env.*
+*.db
+*.sqlite
+*.log
+logs/
+
+# OS
+.DS_Store
+Thumbs.db

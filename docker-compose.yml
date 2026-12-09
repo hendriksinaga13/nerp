@@ -1,0 +1,20 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: nerp-postgres
+    environment:
+      POSTGRES_DB: nerp
+      POSTGRES_USER: nerp_app
+      POSTGRES_PASSWORD: nerp_dev_password
+    ports:
+      - "5432:5432"
+    volumes:
+      - nerp_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U nerp_app -d nerp"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  nerp_pgdata:

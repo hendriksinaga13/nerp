@@ -1,0 +1,53 @@
+name: NERP CI & Multi-OS Packaging
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    name: Build & Automated Tests (PostgreSQL 16 Testcontainers)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run Full Build & Test Suite
+        run: ./gradlew check --no-daemon
+
+  package-desktop:
+    name: Package Desktop (${{ matrix.os }})
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            task: ":nerp-desktop:packageMsi"
+            artifact_path: "nerp-desktop/build/compose/binaries/main/msi/*.msi"
+          - os: ubuntu-latest
+            task: ":nerp-desktop:packageDeb"
+            artifact_path: "nerp-desktop/build/compose/binaries/main/deb/*.deb"
+          - os: macos-latest
+            task: ":nerp-desktop:packageDmg"
+            artifact_path: "nerp-desktop/build/compose/binaries/main/dmg/*.dmg"
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build Native Installer
+        run: ./gradlew ${{ matrix.task }} --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nerp-installer-${{ matrix.os }}
+          path: ${{ matrix.artifact_path }}
