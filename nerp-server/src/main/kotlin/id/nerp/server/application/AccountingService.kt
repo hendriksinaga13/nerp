@@ -1069,6 +1069,53 @@ class AccountingService(
         )
     }
 
+    /**
+     * Auto-Journal Payroll HRM (Module 10):
+     * Dr 6-1000 Beban Gaji & Tunjangan = netPay + taxWithholding (earned taxable wage)
+     * Cr 2-1600 Hutang Pajak PPh 21    = taxWithholding (jika > 0)
+     * Cr 1-1200 Bank / Kas Pembayar    = netPay
+     */
+    fun postPayrollJournal(
+        branchId: UUID,
+        paymentDate: LocalDate,
+        payrollId: UUID,
+        payrollNo: String,
+        periodLabel: String,
+        taxWithholding: Money,
+        netPay: Money,
+        paymentCoaId: UUID?,
+        ctx: RequestContext,
+    ): JournalEntryDto {
+        val totalExpense = netPay + taxWithholding
+        if (!totalExpense.isPositive) {
+            throw ValidationException("Total beban payroll harus lebih dari nol untuk diposting ke akuntansi.")
+        }
+        val expenseCoa = resolveMappedCoaId("PAYROLL_EXPENSE").toString()
+        val taxCoa = resolveMappedCoaId("PAYROLL_TAX_PAYABLE").toString()
+        val creditCoa = (paymentCoaId ?: resolveMappedCoaId("BANK_DEFAULT")).toString()
+
+        val lines = mutableListOf<DoubleEntryLine>()
+        lines += DoubleEntryLine(expenseCoa, debit = totalExpense, description = "Beban Gaji & Tunjangan $payrollNo ($periodLabel)")
+        if (taxWithholding.isPositive) {
+            lines += DoubleEntryLine(taxCoa, credit = taxWithholding, description = "Potongan PPh 21 Karyawan $payrollNo")
+        }
+        if (netPay.isPositive) {
+            lines += DoubleEntryLine(creditCoa, credit = netPay, description = "Pembayaran Gaji Bersih $payrollNo")
+        }
+
+        return postJournalInCurrentTx(
+            branchId = branchId,
+            entryDate = paymentDate,
+            sourceType = JournalSourceType.HRM_PAYROLL,
+            sourceId = payrollId,
+            sourceNo = payrollNo,
+            cashFlowCategory = CashFlowCategory.OPERATING,
+            description = "Posting Payroll Karyawan $payrollNo — Periode $periodLabel",
+            lines = lines,
+            ctx = ctx,
+        )
+    }
+
     internal fun recordTaxInvoiceInTx(
         taxInvoiceNo: String,
         taxType: TaxInvoiceType,

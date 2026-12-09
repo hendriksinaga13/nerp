@@ -65,6 +65,22 @@ import id.nerp.shared.dto.SupplierDto
 import id.nerp.shared.dto.TabularReportDto
 import id.nerp.shared.dto.TaxInvoiceDto
 import id.nerp.shared.dto.TaxSummaryReportDto
+import id.nerp.shared.dto.ActiveSessionDto
+import id.nerp.shared.dto.AttendanceDto
+import id.nerp.shared.dto.BackupRecordDto
+import id.nerp.shared.dto.ConflictResolutionAction
+import id.nerp.shared.dto.CreateEmployeeRequest
+import id.nerp.shared.dto.CreatePayrollRunRequest
+import id.nerp.shared.dto.EmployeeDto
+import id.nerp.shared.dto.LeaveRequestDto
+import id.nerp.shared.dto.LoginHistoryDto
+import id.nerp.shared.dto.NotificationItemDto
+import id.nerp.shared.dto.OfflineSyncEventDto
+import id.nerp.shared.dto.OrgBranchNodeDto
+import id.nerp.shared.dto.PayrollRunDto
+import id.nerp.shared.dto.PerformanceReviewDto
+import id.nerp.shared.dto.PositionDto
+import id.nerp.shared.dto.SystemConfigDto
 import id.nerp.shared.dto.TrialBalanceReportDto
 import id.nerp.shared.dto.UomDto
 import id.nerp.shared.dto.UserDto
@@ -83,15 +99,26 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import java.io.File
 import java.time.LocalDate
+import java.util.UUID
 
-const val DESKTOP_APP_VERSION = "0.6.0"
+const val DESKTOP_APP_VERSION = "0.7.0"
 
 enum class AdminTab(val label: String, val icon: NerpIcon, val requiredPermission: Permission?) {
     Branches("Cabang", NerpIcon.Cabang, Permission.ADMIN_BRANCH_VIEW),
     Users("Pengguna", NerpIcon.User, Permission.ADMIN_USER_VIEW),
     Roles("Role & Hak Akses", NerpIcon.Pengaturan, Permission.ADMIN_ROLE_VIEW),
     AuditLogs("Audit Log", NerpIcon.Audit, Permission.ADMIN_AUDIT_VIEW),
-    SystemHealth("Kesehatan & Sinkronisasi", NerpIcon.Sinkron, null),
+    BackupSync("Backup & Sinkronisasi", NerpIcon.Sinkron, Permission.ADMIN_SYSTEM_CONFIG),
+    SecurityConfig("Konfigurasi & Sesi", NerpIcon.Lisensi, Permission.ADMIN_SYSTEM_CONFIG),
+    SystemHealth("Kesehatan Server", NerpIcon.Notifikasi, null),
+}
+
+enum class HrmTab(val label: String, val icon: NerpIcon) {
+    Employees("Karyawan & Organisasi", NerpIcon.User),
+    Positions("Jabatan", NerpIcon.Divisi),
+    AttendanceLeave("Kehadiran & Cuti", NerpIcon.Audit),
+    Reviews("Penilaian Kinerja", NerpIcon.Target),
+    Payroll("Payroll & Jurnal", NerpIcon.Kas),
 }
 
 enum class MasterTab(val label: String, val icon: NerpIcon, val requiredPermission: Permission?) {
@@ -127,6 +154,7 @@ enum class SidebarModule(
     Payable("Hutang (AP)", NerpIcon.Hutang, Permission.AP_PAYABLE_VIEW, true),
     Finance("Keuangan & Akuntansi", NerpIcon.Kas, Permission.FINANCE_JOURNAL_VIEW, true),
     Kpi("KPI & Target", NerpIcon.Target, Permission.KPI_SALES_VIEW, true),
+    Hrm("SDM & Payroll", NerpIcon.User, Permission.HRM_EMPLOYEE_VIEW, true),
     Reporting("Laporan & BI", NerpIcon.Laporan, Permission.REPORT_VIEW, true),
     SystemAdmin("Administrasi Sistem", NerpIcon.Pengaturan, null, true),
 }
@@ -153,6 +181,7 @@ data class WorkspaceState(
     val activeAdminTab: AdminTab = AdminTab.Branches,
     val activeMasterTab: MasterTab = MasterTab.Products,
     val activeFinanceTab: FinanceTab = FinanceTab.Journals,
+    val activeHrmTab: HrmTab = HrmTab.Employees,
     val sidebarCollapsed: Boolean = false,
     val darkTheme: Boolean = false,
     val online: Boolean = true,
@@ -226,6 +255,22 @@ data class WorkspaceState(
     val activeTabularReport: TabularReportDto? = null,
     val scheduledReports: List<ScheduledReportDto> = emptyList(),
     val exportStatusMessage: String? = null,
+    // HRM & Enterprise Hardening Data (Phase 7)
+    val hrmPositions: List<PositionDto> = emptyList(),
+    val hrmEmployees: List<EmployeeDto> = emptyList(),
+    val hrmOrgStructure: List<OrgBranchNodeDto> = emptyList(),
+    val hrmAttendances: List<AttendanceDto> = emptyList(),
+    val hrmLeaves: List<LeaveRequestDto> = emptyList(),
+    val hrmReviews: List<PerformanceReviewDto> = emptyList(),
+    val hrmPayrolls: List<PayrollRunDto> = emptyList(),
+    val showCreateEmployeeDialog: Boolean = false,
+    val backupRecords: List<BackupRecordDto> = emptyList(),
+    val backupStatusMessage: String? = null,
+    val syncEvents: List<OfflineSyncEventDto> = emptyList(),
+    val systemConfigs: List<SystemConfigDto> = emptyList(),
+    val activeSessions: List<ActiveSessionDto> = emptyList(),
+    val loginHistories: List<LoginHistoryDto> = emptyList(),
+    val notifications: List<NotificationItemDto> = emptyList(),
 )
 
 class RootComponent(
@@ -416,6 +461,7 @@ class RootComponent(
             SidebarModule.MasterData -> refreshActiveMasterTab(page)
             SidebarModule.Finance -> refreshFinanceTab()
             SidebarModule.Kpi -> refreshSalesKpi()
+            SidebarModule.Hrm -> refreshHrmTab()
             SidebarModule.Reporting -> refreshReportingBi()
             SidebarModule.Purchasing,
             SidebarModule.Inventory,
@@ -974,11 +1020,50 @@ class RootComponent(
                         }
                     }
 
+                    AdminTab.BackupSync -> {
+                        val backups = apiClient.listBackups()
+                        val events = apiClient.listSyncEvents(state.activeBranchId)
+                        val pending = cacheStore.countPendingSync()
+                        _workspaceState.update {
+                            it?.copy(
+                                online = true,
+                                loadingData = false,
+                                backupRecords = backups,
+                                syncEvents = events,
+                                pendingSyncCount = pending,
+                            )
+                        }
+                    }
+
+                    AdminTab.SecurityConfig -> {
+                        val configs = apiClient.listSystemConfigs()
+                        val sessions = apiClient.listActiveSessions()
+                        val logins = apiClient.listLoginHistories()
+                        val notifs = apiClient.listNotifications(state.activeBranchId)
+                        _workspaceState.update {
+                            it?.copy(
+                                online = true,
+                                loadingData = false,
+                                systemConfigs = configs,
+                                activeSessions = sessions,
+                                loginHistories = logins,
+                                notifications = notifs,
+                            )
+                        }
+                    }
+
                     AdminTab.SystemHealth -> {
                         val h = apiClient.health()
                         val pending = cacheStore.countPendingSync()
+                        val notifs = apiClient.listNotifications(state.activeBranchId)
                         _workspaceState.update {
-                            it?.copy(online = true, loadingData = false, health = h, pendingSyncCount = pending)
+                            it?.copy(
+                                online = true,
+                                loadingData = false,
+                                health = h,
+                                pendingSyncCount = pending,
+                                notifications = notifs,
+                            )
                         }
                     }
                 }
@@ -994,6 +1079,201 @@ class RootComponent(
                     )
                 }
             }
+        }
+    }
+
+    // --- Phase 7: HRM & Hardening Actions ---
+    fun selectHrmTab(tab: HrmTab) {
+        _workspaceState.update { it?.copy(activeHrmTab = tab, errorMessage = null) }
+        refreshHrmTab()
+    }
+
+    fun setCreateEmployeeDialog(visible: Boolean) {
+        _workspaceState.update { it?.copy(showCreateEmployeeDialog = visible) }
+    }
+
+    fun refreshHrmTab() {
+        val state = _workspaceState.value ?: return
+        scope.launch {
+            _workspaceState.update { it?.copy(loadingData = true, errorMessage = null) }
+            runCatching {
+                when (state.activeHrmTab) {
+                    HrmTab.Employees -> {
+                        val positions = apiClient.listPositions()
+                        val emps = apiClient.listEmployees(state.activeBranchId, state.globalSearchQuery)
+                        val org = apiClient.getOrgStructure(state.activeBranchId)
+                        _workspaceState.update {
+                            it?.copy(online = true, loadingData = false, hrmPositions = positions, hrmEmployees = emps, hrmOrgStructure = org)
+                        }
+                    }
+                    HrmTab.Positions -> {
+                        val positions = apiClient.listPositions()
+                        _workspaceState.update { it?.copy(online = true, loadingData = false, hrmPositions = positions) }
+                    }
+                    HrmTab.AttendanceLeave -> {
+                        val att = apiClient.listAttendances(state.activeBranchId)
+                        val leaves = apiClient.listLeaveRequests(state.activeBranchId)
+                        _workspaceState.update { it?.copy(online = true, loadingData = false, hrmAttendances = att, hrmLeaves = leaves) }
+                    }
+                    HrmTab.Reviews -> {
+                        val reviews = apiClient.listPerformanceReviews(state.activeBranchId)
+                        _workspaceState.update { it?.copy(online = true, loadingData = false, hrmReviews = reviews) }
+                    }
+                    HrmTab.Payroll -> {
+                        val runs = apiClient.listPayrollRuns(state.activeBranchId)
+                        _workspaceState.update { it?.copy(online = true, loadingData = false, hrmPayrolls = runs) }
+                    }
+                }
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(online = false, loadingData = false, errorMessage = err.message ?: "Gagal memuat data HRM.") }
+            }
+        }
+    }
+
+    fun createEmployee(empNo: String, fullName: String, positionId: String, baseSalary: String, allowance: String) {
+        val state = _workspaceState.value ?: return
+        val branchId = state.activeBranchId ?: state.user.branches.firstOrNull()?.id ?: return
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Menyimpan data karyawan...", errorMessage = null) }
+            runCatching {
+                apiClient.createEmployee(
+                    CreateEmployeeRequest(
+                        employeeNo = empNo.trim().uppercase(),
+                        fullName = fullName.trim(),
+                        branchId = branchId,
+                        positionId = positionId,
+                        hireDate = LocalDate.now().toString(),
+                        baseSalary = Money.of(baseSalary.trim()),
+                        defaultAllowance = Money.of(allowance.trim().ifBlank { "0" }),
+                    ),
+                )
+            }.onSuccess {
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, showCreateEmployeeDialog = false) }
+                refreshHrmTab()
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal membuat karyawan.") }
+            }
+        }
+    }
+
+    fun decideLeave(leaveId: String, approve: Boolean) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Memproses keputusan cuti...", errorMessage = null) }
+            runCatching { apiClient.decideLeaveRequest(leaveId, approve) }
+                .onSuccess {
+                    _workspaceState.update { it?.copy(blockingOverlayMessage = null) }
+                    refreshHrmTab()
+                }.onFailure { err ->
+                    _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message) }
+                }
+        }
+    }
+
+    fun createCurrentMonthPayroll() {
+        val state = _workspaceState.value ?: return
+        val branchId = state.activeBranchId ?: state.user.branches.firstOrNull()?.id ?: return
+        val today = LocalDate.now()
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Menghitung draft payroll cabang...", errorMessage = null) }
+            runCatching {
+                apiClient.createPayrollRun(
+                    CreatePayrollRunRequest(
+                        branchId = branchId,
+                        periodYear = today.year,
+                        periodMonth = today.monthValue,
+                        paymentDate = today.toString(),
+                    ),
+                )
+            }.onSuccess {
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null) }
+                refreshHrmTab()
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message) }
+            }
+        }
+    }
+
+    fun postPayrollToAccounting(payrollId: String) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Memposting payroll & jurnal akuntansi...", errorMessage = null) }
+            runCatching {
+                apiClient.postPayrollRun(payrollId, "pay-${UUID.randomUUID()}")
+            }.onSuccess {
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null) }
+                refreshHrmTab()
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message) }
+            }
+        }
+    }
+
+    fun triggerEncryptedBackup() {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Membuat backup terenkripsi AES-256-GCM...", errorMessage = null) }
+            runCatching { apiClient.createBackup("Manual backup dari NERP Desktop") }
+                .onSuccess { rec ->
+                    _workspaceState.update {
+                        it?.copy(
+                            blockingOverlayMessage = null,
+                            backupStatusMessage = "Backup ${rec.backupCode} berhasil dibuat (${rec.fileSizeBytes} byte, SHA-256: ${rec.sha256Checksum.take(12)}...).",
+                        )
+                    }
+                    refreshActiveAdminTab()
+                }.onFailure { err ->
+                    _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message) }
+                }
+        }
+    }
+
+    fun verifyBackupIntegrity(backupId: String) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Memverifikasi SHA-256 & dekripsi AES-256-GCM...", errorMessage = null) }
+            runCatching { apiClient.verifyBackup(backupId) }
+                .onSuccess { res ->
+                    _workspaceState.update { it?.copy(blockingOverlayMessage = null, backupStatusMessage = res.message) }
+                    refreshActiveAdminTab()
+                }.onFailure { err ->
+                    _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message) }
+                }
+        }
+    }
+
+    fun dryRunRestoreBackup(backupId: String) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Menjalankan simulasi pemulihan (dry-run)...", errorMessage = null) }
+            runCatching { apiClient.restoreBackup(backupId, dryRunOnly = true) }
+                .onSuccess { res ->
+                    _workspaceState.update { it?.copy(blockingOverlayMessage = null, backupStatusMessage = res.message) }
+                    refreshActiveAdminTab()
+                }.onFailure { err ->
+                    _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message) }
+                }
+        }
+    }
+
+    fun resolveOfflineConflict(eventId: String, action: ConflictResolutionAction) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Menyelesaikan konflik sinkronisasi...", errorMessage = null) }
+            runCatching { apiClient.resolveSyncConflict(eventId, action) }
+                .onSuccess {
+                    _workspaceState.update { it?.copy(blockingOverlayMessage = null) }
+                    refreshActiveAdminTab()
+                }.onFailure { err ->
+                    _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message) }
+                }
+        }
+    }
+
+    fun revokeActiveSession(familyId: String) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Mencabut sesi aktif...", errorMessage = null) }
+            runCatching { apiClient.revokeSession(familyId) }
+                .onSuccess {
+                    _workspaceState.update { it?.copy(blockingOverlayMessage = null) }
+                    refreshActiveAdminTab()
+                }.onFailure { err ->
+                    _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message) }
+                }
         }
     }
 

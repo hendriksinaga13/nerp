@@ -125,6 +125,25 @@ class LocalCacheStore(
     fun getCachedChartOfAccounts(): List<ChartOfAccountDto> =
         queries.selectAllCoa().executeAsList().map { json.decodeFromString(it) }
 
+    data class OutboxRecord(
+        val id: String,
+        val idempotencyKey: String,
+        val entityType: String,
+        val payloadJson: String,
+        val status: String,
+        val errorMessage: String?,
+        val createdAtEpochMs: Long,
+    )
+
+    data class SyncLogRecord(
+        val id: String,
+        val direction: String,
+        val entityType: String,
+        val status: String,
+        val detail: String,
+        val occurredAtEpochMs: Long,
+    )
+
     fun enqueueOfflineOperation(idempotencyKey: String, entityType: String, payloadJson: String): String {
         val id = UUID.randomUUID().toString()
         val now = System.currentTimeMillis()
@@ -140,6 +159,50 @@ class LocalCacheStore(
         )
         return id
     }
+
+    fun getPendingOutboxItems(): List<OutboxRecord> = queries.selectPendingOutbox().executeAsList().map { r ->
+        OutboxRecord(
+            id = r.id,
+            idempotencyKey = r.idempotency_key,
+            entityType = r.entity_type,
+            payloadJson = r.payload_json,
+            status = r.status,
+            errorMessage = r.error_message,
+            createdAtEpochMs = r.created_at_epoch_ms,
+        )
+    }
+
+    fun updateOutboxStatus(id: String, status: String, errorMessage: String? = null) {
+        queries.updateOutboxStatus(
+            status = status,
+            error_message = errorMessage,
+            updated_at_epoch_ms = System.currentTimeMillis(),
+            id = id,
+        )
+    }
+
+    fun appendSyncLog(direction: String, entityType: String, status: String, detail: String) {
+        queries.insertSyncLog(
+            id = UUID.randomUUID().toString(),
+            direction = direction,
+            entity_type = entityType,
+            status = status,
+            detail = detail,
+            occurred_at_epoch_ms = System.currentTimeMillis(),
+        )
+    }
+
+    fun getRecentSyncLogs(limit: Long = 50L): List<SyncLogRecord> =
+        queries.selectRecentSyncLogs(limit).executeAsList().map { r ->
+            SyncLogRecord(
+                id = r.id,
+                direction = r.direction,
+                entityType = r.entity_type,
+                status = r.status,
+                detail = r.detail,
+                occurredAtEpochMs = r.occurred_at_epoch_ms,
+            )
+        }
 
     fun countPendingSync(): Long = queries.countPendingOutbox().executeAsOne()
 

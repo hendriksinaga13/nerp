@@ -3,12 +3,16 @@ package id.nerp.server.presentation
 import id.nerp.server.application.AccountingService
 import id.nerp.server.application.AdminService
 import id.nerp.server.application.AuthService
+import id.nerp.server.application.BackupRestoreService
 import id.nerp.server.application.DashboardKpiService
 import id.nerp.server.application.FinanceTreasuryReportService
+import id.nerp.server.application.HardeningAdminService
+import id.nerp.server.application.HrmService
 import id.nerp.server.application.IdempotencyService
 import id.nerp.server.application.InventoryService
 import id.nerp.server.application.MasterCatalogService
 import id.nerp.server.application.MasterPartnerOrgService
+import id.nerp.server.application.OfflineSyncService
 import id.nerp.server.application.PurchasingService
 import id.nerp.server.application.ReceivablePayableService
 import id.nerp.server.application.ReportingBiService
@@ -153,6 +157,10 @@ fun Application.nerpModule(
                 single { ReceivablePayableService(get(), get(), get(), get(), get(), get()) }
                 single { DashboardKpiService(get(), get(), get(), get()) }
                 single { ReportingBiService(get(), get(), get(), get()) }
+                single { HrmService(get(), get(), get(), get(), get(), get()) }
+                single { BackupRestoreService(get(), get(), get(), get(), get()) }
+                single { OfflineSyncService(get(), get(), get(), get(), get(), get(), get()) }
+                single { HardeningAdminService(get(), get(), get(), get(), get()) }
             },
         )
     }

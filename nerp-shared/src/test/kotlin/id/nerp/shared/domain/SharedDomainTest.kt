@@ -147,4 +147,27 @@ class SharedDomainTest : FunSpec({
             "SKU-4" to "C",
         )
     }
+
+    test("PayrollCalculator menghitung gaji, tunjangan, lembur (173 jam), potongan absen (22 hari), PPh 21, dan THP presisi BigDecimal") {
+        // Base = 8,650,000 -> hourly = 50,000 -> 4h overtime * 1.5 = 300,000
+        // Allowances = 1,050,000 -> Gross = 10,000,000
+        // Additional deduction = 500,000 -> Taxable = 9,500,000 -> PPh21 5% = 475,000 -> Net = 9,025,000
+        val calc = PayrollCalculator.calculate(
+            PayrollLineInput(
+                baseSalary = Money.of("8650000"),
+                allowances = Money.of("1050000"),
+                overtimeHours = BigDecimal("4"),
+                absentDays = 0,
+                additionalDeductions = Money.of("500000"),
+                taxRatePercent = BigDecimal("5"),
+            ),
+        )
+        calc.overtimePay shouldBe Money.of("300000")
+        calc.grossPay shouldBe Money.of("10000000")
+        calc.deductions shouldBe Money.of("500000")
+        calc.taxableIncome shouldBe Money.of("9500000")
+        calc.taxWithholding shouldBe Money.of("475000")
+        calc.netPay shouldBe Money.of("9025000")
+        (calc.netPay + calc.taxWithholding) shouldBe calc.taxableIncome
+    }
 })

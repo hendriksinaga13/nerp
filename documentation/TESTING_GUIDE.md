@@ -32,5 +32,5 @@ Fitur tidak pernah dinyatakan selesai hanya karena terkompilasi. Seluruh alur bi
 | 12 | Laporan keuangan, 12 Laporan BI, Export Excel/PDF, KPI/Pareto & Period Closing | **Aktif (Phase 5 & 6)** |
 | 13 | Isolasi & operasional multi-cabang | **Aktif (Phase 2, 4, 6)** |
 | 14 | Concurrent transactions (atomic sequence & stock locking paralel) | **Aktif (Phase 2 & 4)** |
-| 15 | Offline synchronization & conflict resolution | **Local Cache (Phase 2–3)** + Full Sync Phase 7 |
-| 16 | Encrypted backup & verified restore | Phase 7 |
+| 15 | Offline synchronization & conflict resolution | **Aktif (Phase 2, 3 & 7)** |
+| 16 | Encrypted backup (AES-256-GCM) & verified ACID restore + tamper detection | **Aktif (Phase 7)** |

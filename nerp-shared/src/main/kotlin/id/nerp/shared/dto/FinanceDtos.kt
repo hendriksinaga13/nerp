@@ -39,6 +39,7 @@ enum class JournalSourceType {
     CASH_IN,
     CASH_OUT,
     BANK_TRANSFER,
+    HRM_PAYROLL,
 }
 
 @Serializable

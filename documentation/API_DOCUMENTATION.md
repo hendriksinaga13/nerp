@@ -170,5 +170,35 @@
 | `POST` | `/api/v1/reports/schedules/{id}/run` | `report:all:export` | Eksekusi langsung jadwal laporan & catat histori ke `report_execution_logs` |
 | `GET` | `/api/v1/reports/executions` | `report:all:view` | Riwayat eksekusi ekspor & laporan terjadwal (jumlah baris, ukuran file, status) |
 
+## 8. Daftar Endpoint Phase 7 (HRM, Offline Sync, Encrypted Backup & Hardening — Modules 10 & 12)
+
+| Method | Path | Permission | Deskripsi |
+|---|---|---|---|
+| `GET/POST` | `/api/v1/hrm/positions` | `hrm:employee:view` / `hrm:employee:manage` | Daftar & tambah master jabatan beserta grade & rentang gaji |
+| `GET/POST` | `/api/v1/hrm/employees` | `hrm:employee:view` / `hrm:employee:manage` | Daftar (isolasi cabang + pencarian) & registrasi karyawan baru (append `employment_histories`) |
+| `GET/PUT` | `/api/v1/hrm/employees/{id}` | `hrm:employee:view` / `hrm:employee:manage` | Detail & pembaruan karyawan dengan **Optimistic Locking** (`409 CONCURRENCY_VERSION_MISMATCH`) + riwayat karir otomatis |
+| `GET` | `/api/v1/hrm/employees/{id}/histories` | `hrm:employee:view` | Riwayat pekerjaan append-only (`HIRED`, `PROMOTED`, `TRANSFERRED`, `SALARY_ADJUSTED`, `STATUS_CHANGED`) |
+| `GET` | `/api/v1/hrm/org-structure` | `hrm:employee:view` | Pohon struktur organisasi Cabang → Departemen → Karyawan |
+| `GET/POST` | `/api/v1/hrm/attendances` | `hrm:employee:view` / `hrm:employee:manage` | Daftar & pencatatan kehadiran + jam lembur karyawan |
+| `GET/POST` | `/api/v1/hrm/leaves` | `hrm:employee:view` / `hrm:employee:manage` | Daftar & pengajuan cuti (validasi otomatis sisa kuota cuti tahunan) |
+| `POST` | `/api/v1/hrm/leaves/{id}/decide` | `hrm:employee:manage` | Persetujuan / penolakan cuti (otomatis mengisi kehadiran `LEAVE` saat disetujui) |
+| `GET/POST` | `/api/v1/hrm/reviews` | `hrm:employee:view` / `hrm:employee:manage` | Penilaian kinerja berkala karyawan |
+| `GET/POST` | `/api/v1/hrm/payrolls` | `hrm:employee:view` / `hrm:employee:manage` | Daftar & kalkulasi draft payroll bulanan berbasis `PayrollCalculator` (`BigDecimal`) |
+| `POST` | `/api/v1/hrm/payrolls/{id}/post` | `hrm:employee:manage` | Posting payroll (`Idempotency-Key`) + **Auto-Journal ACID** (`Dr 6-1000 Beban Gaji / Cr 2-1600 PPh 21 & Cr 1-1200 Bank`, tunduk pada kunci periode `CLOSED`) |
+| `GET` | `/api/v1/sync/events` | Authenticated | Daftar log sinkronisasi offline & konflik per cabang |
+| `POST` | `/api/v1/sync/push` | `sales:order:create` | Batch push outbox offline (ADR-003): idempotent, tolak posting terlarang (`REJECTED_FORBIDDEN`), deteksi konflik harga/stok/kredit (`CONFLICT_REVIEW`) |
+| `POST` | `/api/v1/sync/events/{id}/resolve` | `sales:order:create` | Resolusi konflik eksplisit (`ACCEPT_SERVER_PRICE`, `ACCEPT_AVAILABLE_QTY`, `DISCARD_LOCAL`) |
+| `GET/POST` | `/api/v1/admin/backups` | `admin:system:config` | Daftar & buat **Backup Terenkripsi AES-256-GCM** + checksum SHA-256 & retensi |
+| `POST` | `/api/v1/admin/backups/{id}/verify` | `admin:system:config` | Verifikasi integritas SHA-256, tag autentikasi AES-256-GCM, & kompatibilitas skema (tolak `422 BACKUP_INTEGRITY_FAILED` jika korup/dimodifikasi) |
+| `POST` | `/api/v1/admin/backups/{id}/restore` | `admin:system:config` | Dry-run atau **Full ACID Restore** terverifikasi seluruh tabel bisnis PostgreSQL |
+| `POST` | `/api/v1/admin/backups/purge-expired` | `admin:system:config` | Bersihkan file backup melewati kebijakan retensi |
+| `GET/PUT` | `/api/v1/admin/configs` | `admin:system:config` | Manajemen `system_configs` beraudit `before/after` JSONB |
+| `GET` | `/api/v1/admin/sessions` | `admin:user:view` | Daftar sesi refresh token aktif |
+| `POST` | `/api/v1/admin/sessions/{familyId}/revoke` | `admin:user:edit` | Pencabutan paksa sesi pengguna secara jarak jauh |
+| `GET` | `/api/v1/admin/login-history` | `admin:audit:view` | Riwayat seluruh upaya login berhasil maupun gagal |
+| `GET` | `/api/v1/admin/notifications` | Authenticated | Pusat Notifikasi agregasi Intelligent Alerts, konflik sinkronisasi offline, & persetujuan cuti |
+| `POST` | `/api/v1/license/activate` | `admin:system:config` | Aktivasi lisensi Ed25519 terverifikasi ke database |
+| `POST` | `/api/v1/license/{licenseId}/revoke` | `admin:system:config` | Pencabutan lisensi secara permanen |
+
 
 

@@ -13,9 +13,9 @@ Pemetaan menyeluruh 12 modul NERP Enterprise, ruang lingkup fungsional, ketergan
 | `M07` | Account Payable | M02, M03, M08 | **Completed (Phase 4)** |
 | `M08` | Finance & Accounting | M02, M03–M07 | **Completed (Phase 5)** |
 | `M09` | Sales Performance & KPI | M02, M05, M06 | **Completed (Phase 6)** |
-| `M10` | Human Resource Management | M02, M08, M12 | Planned (Phase 7) |
+| `M10` | Human Resource Management | M02, M08, M12 | **Completed (Phase 7)** |
 | `M11` | Reporting & BI | M02–M10 | **Completed (Phase 6)** |
-| `M12` | System Administration | Core Foundation | **Completed Foundation (Phase 2)** |
+| `M12` | System Administration | Core Foundation + Hardening | **Completed (Phase 2 & 7)** |
 
 ## Standar Definition of Done Per Modul
 

@@ -16,9 +16,11 @@ data class ServerConfig(
     val refreshTokenTtlDays: Long,
     val licensePublicKeyBase64: String,
     val seedAdminPassword: String,
-    val serverVersion: String = "0.6.0",
+    val serverVersion: String = "0.7.0",
     val apiVersion: String = "v1",
     val loginRateLimitPerMinute: Int = 30,
+    val backupMasterKey: String = "dev-only-change-in-production-nerp-aes256-backup-master-key!",
+    val backupStorageDir: String = System.getProperty("java.io.tmpdir") + "/nerp-backups",
 ) {
     companion object {
         fun fromEnv(env: Map<String, String> = System.getenv()): ServerConfig {
@@ -39,6 +41,10 @@ data class ServerConfig(
                 licensePublicKeyBase64 = env["NERP_LICENSE_PUBLIC_KEY"] ?: defaultKeyPair.publicKeyBase64,
                 seedAdminPassword = env["NERP_SEED_ADMIN_PASSWORD"] ?: "AdminNerp#2026",
                 loginRateLimitPerMinute = env["NERP_LOGIN_RATE_LIMIT"]?.toIntOrNull() ?: 30,
+                backupMasterKey = env["NERP_BACKUP_MASTER_KEY"]
+                    ?: "dev-only-change-in-production-nerp-aes256-backup-master-key!",
+                backupStorageDir = env["NERP_BACKUP_DIR"]
+                    ?: (System.getProperty("java.io.tmpdir") + "/nerp-backups"),
             )
         }
     }

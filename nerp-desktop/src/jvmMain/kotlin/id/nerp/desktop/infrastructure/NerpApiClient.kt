@@ -59,6 +59,35 @@ import id.nerp.shared.dto.TabularReportDto
 import id.nerp.shared.dto.TaxInvoiceDto
 import id.nerp.shared.dto.TaxSummaryReportDto
 import id.nerp.shared.dto.TrialBalanceReportDto
+import id.nerp.shared.dto.ActiveSessionDto
+import id.nerp.shared.dto.AttendanceDto
+import id.nerp.shared.dto.BackupRecordDto
+import id.nerp.shared.dto.BackupVerificationResultDto
+import id.nerp.shared.dto.ConflictResolutionAction
+import id.nerp.shared.dto.CreateBackupRequest
+import id.nerp.shared.dto.CreateEmployeeRequest
+import id.nerp.shared.dto.CreateLeaveRequest
+import id.nerp.shared.dto.CreatePayrollRunRequest
+import id.nerp.shared.dto.CreatePerformanceReviewRequest
+import id.nerp.shared.dto.CreatePositionRequest
+import id.nerp.shared.dto.DecideLeaveRequest
+import id.nerp.shared.dto.EmployeeDto
+import id.nerp.shared.dto.LeaveRequestDto
+import id.nerp.shared.dto.LoginHistoryDto
+import id.nerp.shared.dto.NotificationItemDto
+import id.nerp.shared.dto.OfflineSyncEventDto
+import id.nerp.shared.dto.OfflineSyncPushBatchRequest
+import id.nerp.shared.dto.OfflineSyncPushResultDto
+import id.nerp.shared.dto.OrgBranchNodeDto
+import id.nerp.shared.dto.PayrollRunDto
+import id.nerp.shared.dto.PerformanceReviewDto
+import id.nerp.shared.dto.PositionDto
+import id.nerp.shared.dto.RecordAttendanceRequest
+import id.nerp.shared.dto.ResolveSyncConflictRequest
+import id.nerp.shared.dto.RestoreBackupRequest
+import id.nerp.shared.dto.RestoreBackupResultDto
+import id.nerp.shared.dto.SystemConfigDto
+import id.nerp.shared.dto.UpdateSystemConfigRequest
 import id.nerp.shared.dto.UomDto
 import id.nerp.shared.dto.UserDto
 import id.nerp.shared.dto.UserProfileDto
@@ -72,6 +101,7 @@ import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.request.post
+import io.ktor.client.request.put
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.readRawBytes
 import io.ktor.http.ContentType
@@ -590,6 +620,226 @@ class NerpApiClient(
             throw ApiClientException("EXPORT_FAILED", "Gagal mengekspor laporan (${resp.status}).", resp.status.value)
         }
         return resp.readRawBytes()
+    }
+
+    // --- Phase 7: Module 10 (HRM) APIs ---
+    suspend fun listPositions(): List<PositionDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/hrm/positions") { header(HttpHeaders.Authorization, "Bearer $token") }
+        resp.status to resp.body()
+    }
+
+    suspend fun createPosition(req: CreatePositionRequest): PositionDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/hrm/positions") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun listEmployees(branchId: String? = null, search: String? = null): List<EmployeeDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/hrm/employees") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            if (!branchId.isNullOrBlank()) parameter("branchId", branchId)
+            if (!search.isNullOrBlank()) parameter("search", search)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun createEmployee(req: CreateEmployeeRequest): EmployeeDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/hrm/employees") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun getOrgStructure(branchId: String? = null): List<OrgBranchNodeDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/hrm/org-structure") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            if (!branchId.isNullOrBlank()) parameter("branchId", branchId)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun listAttendances(branchId: String? = null): List<AttendanceDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/hrm/attendances") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            if (!branchId.isNullOrBlank()) parameter("branchId", branchId)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun recordAttendance(req: RecordAttendanceRequest): AttendanceDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/hrm/attendances") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun listLeaveRequests(branchId: String? = null): List<LeaveRequestDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/hrm/leaves") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            if (!branchId.isNullOrBlank()) parameter("branchId", branchId)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun createLeaveRequest(req: CreateLeaveRequest): LeaveRequestDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/hrm/leaves") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun decideLeaveRequest(leaveId: String, approve: Boolean, notes: String? = null): LeaveRequestDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/hrm/leaves/$leaveId/decide") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(DecideLeaveRequest(approve, notes))
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun listPerformanceReviews(branchId: String? = null): List<PerformanceReviewDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/hrm/reviews") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            if (!branchId.isNullOrBlank()) parameter("branchId", branchId)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun createPerformanceReview(req: CreatePerformanceReviewRequest): PerformanceReviewDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/hrm/reviews") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun listPayrollRuns(branchId: String? = null): List<PayrollRunDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/hrm/payrolls") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            if (!branchId.isNullOrBlank()) parameter("branchId", branchId)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun createPayrollRun(req: CreatePayrollRunRequest): PayrollRunDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/hrm/payrolls") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun postPayrollRun(payrollId: String, idempotencyKey: String): PayrollRunDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/hrm/payrolls/$payrollId/post") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            header("Idempotency-Key", idempotencyKey)
+        }
+        resp.status to resp.body()
+    }
+
+    // --- Phase 7: Module 12 (Backup/Restore, Sync, Configs, Sessions, Login History, Notifications) ---
+    suspend fun listBackups(): List<BackupRecordDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/admin/backups") { header(HttpHeaders.Authorization, "Bearer $token") }
+        resp.status to resp.body()
+    }
+
+    suspend fun createBackup(notes: String? = null): BackupRecordDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/admin/backups") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(CreateBackupRequest(triggerType = "MANUAL", notes = notes))
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun verifyBackup(backupId: String): BackupVerificationResultDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/admin/backups/$backupId/verify") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun restoreBackup(backupId: String, dryRunOnly: Boolean): RestoreBackupResultDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/admin/backups/$backupId/restore") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(RestoreBackupRequest(confirmRestore = !dryRunOnly, dryRunOnly = dryRunOnly))
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun listSyncEvents(branchId: String? = null): List<OfflineSyncEventDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/sync/events") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            if (!branchId.isNullOrBlank()) parameter("branchId", branchId)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun pushOfflineSync(req: OfflineSyncPushBatchRequest): OfflineSyncPushResultDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/sync/push") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun resolveSyncConflict(eventId: String, action: ConflictResolutionAction, notes: String? = null): OfflineSyncEventDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/sync/events/$eventId/resolve") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(ResolveSyncConflictRequest(action, notes))
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun listSystemConfigs(): List<SystemConfigDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/admin/configs") { header(HttpHeaders.Authorization, "Bearer $token") }
+        resp.status to resp.body()
+    }
+
+    suspend fun updateSystemConfig(key: String, value: String): SystemConfigDto = authenticated { token ->
+        val resp = client.put("$baseUrl/api/v1/admin/configs/$key") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(UpdateSystemConfigRequest(value))
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun listActiveSessions(): List<ActiveSessionDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/admin/sessions") { header(HttpHeaders.Authorization, "Bearer $token") }
+        resp.status to resp.body()
+    }
+
+    suspend fun revokeSession(familyId: String): Map<String, Int> = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/admin/sessions/$familyId/revoke") { header(HttpHeaders.Authorization, "Bearer $token") }
+        resp.status to resp.body()
+    }
+
+    suspend fun listLoginHistories(): List<LoginHistoryDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/admin/login-history") { header(HttpHeaders.Authorization, "Bearer $token") }
+        resp.status to resp.body()
+    }
+
+    suspend fun listNotifications(branchId: String? = null): List<NotificationItemDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/admin/notifications") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            if (!branchId.isNullOrBlank()) parameter("branchId", branchId)
+        }
+        resp.status to resp.body()
     }
 
     private suspend fun <T> authenticated(call: suspend (String) -> Pair<HttpStatusCode, ApiResponse<T>>): T {

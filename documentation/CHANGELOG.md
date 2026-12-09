@@ -1,5 +1,17 @@
 # CHANGELOG — NERP Enterprise
 
+## [0.7.0] - 2026-12-09 (Phase 7 — Enterprise Hardening & HRM: Modules 10 & 12)
+### Added
+- **Migrasi Flyway `V007__hrm_and_hardening.sql`**: CoA `2-1600` (`Hutang Pajak PPh 21 Karyawan`), pemetaan auto-journal payroll (`PAYROLL_EXPENSE`, `PAYROLL_TAX_PAYABLE`), 8 tabel HRM (`positions`, `employees`, `employment_histories`, `attendances`, `leave_requests`, `performance_reviews`, `payroll_runs`, `payroll_items`), `backup_records`, `offline_sync_events`, serta konfigurasi retensi & sinkronisasi offline.
+- **`nerp-shared`**: [`PayrollCalculator`](nerp-shared/src/main/kotlin/id/nerp/shared/domain/PayrollCalculator.kt) (`BigDecimal` skala 4 untuk gaji pokok, tunjangan, lembur 173 jam, potongan absen 22 hari, PPh 21, & THP), `JournalSourceType.HRM_PAYROLL`, 4 kode error hardening, dan [HrmHardeningDtos.kt](nerp-shared/src/main/kotlin/id/nerp/shared/dto/HrmHardeningDtos.kt).
+- **`nerp-server`**:
+  - [`HrmService`](nerp-server/src/main/kotlin/id/nerp/server/application/HrmService.kt) & [`AccountingService.postPayrollJournal`](nerp-server/src/main/kotlin/id/nerp/server/application/AccountingService.kt): manajemen karyawan (Optimistic Locking + riwayat pekerjaan append-only), struktur organisasi, kehadiran, cuti (validasi kuota), penilaian kinerja, serta payroll terintegrasi auto-journal ACID ke `6-1000`, `2-1600`, dan `1-1200` (mematuhi kunci periode `CLOSED`).
+  - [`BackupRestoreService`](nerp-server/src/main/kotlin/id/nerp/server/application/BackupRestoreService.kt): snapshot transaksi `REPEATABLE READ` terkompresi GZIP & terenkripsi **AES-256-GCM**, verifikasi checksum **SHA-256** + deteksi modifikasi file (`422 BACKUP_INTEGRITY_FAILED`), dry-run, **Verified Full ACID Restore**, dan kebijakan retensi.
+  - [`OfflineSyncService`](nerp-server/src/main/kotlin/id/nerp/server/application/OfflineSyncService.kt): mesin sinkronisasi offline sesuai **ADR-003** (`POST /api/v1/sync/push` idempotent, penolakan `REJECTED_FORBIDDEN` untuk posting finansial/stok, deteksi konflik harga/stok/kredit `CONFLICT_REVIEW` tanpa *silent overwrite*, dan resolusi eksplisit).
+  - [`HardeningAdminService`](nerp-server/src/main/kotlin/id/nerp/server/application/HardeningAdminService.kt) & [HrmHardeningRoutes.kt](nerp-server/src/main/kotlin/id/nerp/server/presentation/HrmHardeningRoutes.kt): konfigurasi sistem beraudit, monitoring & pencabutan sesi aktif, riwayat login, Pusat Notifikasi, serta aktivasi & pencabutan lisensi Ed25519.
+- **`nerp-desktop`**: Aktivasi modul **SDM & Payroll (M10)** dan tab admin **Backup & Sinkronisasi** serta **Konfigurasi & Sesi** di [HrmHardeningScreens.kt](nerp-desktop/src/jvmMain/kotlin/id/nerp/desktop/presentation/HrmHardeningScreens.kt) + perluasan API antrean outbox SQLDelight pada [LocalCacheStore.kt](nerp-desktop/src/jvmMain/kotlin/id/nerp/desktop/infrastructure/LocalCacheStore.kt).
+- **`nerp-testing`**: `Phase7HrmHardeningIntegrationTest` memverifikasi HRM + Auto-Journal Payroll, Offline Sync & Conflict Resolution (Skenario Wajib #15), Encrypted Backup AES-256-GCM + Tamper Detection + Full ACID Restore (Skenario Wajib #16), Security Hardening (RBAC/SQLi/Session Revoke/License), dan uji beban paralel 40 coroutine pada PostgreSQL 16 nyata.
+
 ## [0.6.0] - 2026-12-09 (Phase 6 — Management, KPI & Reporting: Modules 01, 09, 11)
 ### Added
 - **Migrasi Flyway `V006__kpi_reporting_and_alerts.sql`**: `sales_targets`, `sales_visit_logs`, `scheduled_reports`, `report_execution_logs`, serta parameter threshold intelligent alerts pada `system_configs`.

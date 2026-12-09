@@ -293,6 +293,7 @@ private fun WorkspaceScreen(root: RootComponent) {
                         SidebarModule.Payable -> PayableView(state = state, root = root)
                         SidebarModule.Finance -> FinanceModuleView(state = state, root = root)
                         SidebarModule.Kpi -> SalesKpiView(state = state, root = root)
+                        SidebarModule.Hrm -> HrmModuleView(state = state, root = root)
                         SidebarModule.Reporting -> ReportingBiView(state = state, root = root)
                         SidebarModule.SystemAdmin -> SystemAdminView(state = state, root = root)
                     }
@@ -656,6 +657,10 @@ private fun SystemAdminView(state: WorkspaceState, root: RootComponent) {
                     },
                 )
             }
+
+            AdminTab.BackupSync -> BackupSyncAdminView(state = state, root = root)
+
+            AdminTab.SecurityConfig -> SecurityConfigAdminView(state = state, root = root)
 
             AdminTab.SystemHealth -> {
                 NerpCard(Modifier.fillMaxWidth()) {
