@@ -93,18 +93,61 @@ object VendorWorkspace {
         }
 
         val kp = LicenseCrypto.generateKeyPair()
+        writeKeyPairFiles(dir, kp, writeClientEnv = true)
+        return VendorInitResult(dir, createdNew = true, kp.publicKeyBase64, privFile, pubFile, envFile)
+    }
+
+    /** Menulis pasangan file kunci vendor Ed25519 dengan izin POSIX 600 pada private key. */
+    fun writeKeyPairFiles(dir: File, kp: LicenseKeyPair, writeClientEnv: Boolean = true): Pair<File, File> {
+        dir.mkdirs()
+        val privFile = File(dir, "vendor_private.key")
+        val pubFile = File(dir, "vendor_public.key")
         privFile.writeText(kp.privateKeyBase64 + "\n")
         pubFile.writeText(kp.publicKeyBase64 + "\n")
-        writeClientEnvHint(envFile, kp.publicKeyBase64)
-
+        if (writeClientEnv) {
+            writeClientEnvHint(File(dir, "client-server.env"), kp.publicKeyBase64)
+        }
         runCatching {
             Files.setPosixFilePermissions(
                 privFile.toPath(),
                 setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
             )
         }
+        return privFile to pubFile
+    }
 
-        return VendorInitResult(dir, createdNew = true, kp.publicKeyBase64, privFile, pubFile, envFile)
+    /** Membentuk LicensePayload tervalidasi dengan format ID konsisten antara CLI & Studio. */
+    fun buildPayload(
+        companyName: String,
+        maxBranches: Int,
+        maxUsers: Int,
+        days: Long,
+        hardwareFingerprint: String? = null,
+        customLicenseId: String? = null,
+        clock: Clock = Clock.System,
+    ): LicensePayload {
+        val cleanCompany = companyName.trim()
+        require(cleanCompany.isNotEmpty()) { "Nama perusahaan tidak boleh kosong." }
+        require(maxBranches > 0) { "Kuota cabang harus > 0." }
+        require(maxUsers > 0) { "Kuota pengguna harus > 0." }
+        require(days > 0) { "Masa berlaku hari harus > 0." }
+
+        val nowSec = clock.now().epochSeconds
+        val expSec = nowSec + (days * 86_400L)
+        val dateTag = java.time.Instant.ofEpochSecond(nowSec).atOffset(ZoneOffset.UTC).format(dateFmt)
+        val licenseId = customLicenseId?.trim()?.takeIf { it.isNotEmpty() }
+            ?: "LIC-$dateTag-${UUID.randomUUID().toString().substring(0, 6).uppercase()}"
+        val hw = hardwareFingerprint?.trim()?.takeIf { it.isNotEmpty() }
+
+        return LicensePayload(
+            licenseId = licenseId,
+            companyName = cleanCompany,
+            maxBranches = maxBranches,
+            maxUsers = maxUsers,
+            issuedAtEpochSec = nowSec,
+            expiresAtEpochSec = expSec,
+            hardwareFingerprint = hw,
+        )
     }
 
     fun issueAndRecord(
@@ -118,29 +161,21 @@ object VendorWorkspace {
         clock: Clock = Clock.System,
     ): IssuedLicenseRecord {
         val init = ensureInitialized(dir)
-        val cleanCompany = companyName.trim()
-        require(cleanCompany.isNotEmpty()) { "Nama perusahaan tidak boleh kosong." }
-        require(maxBranches > 0) { "Kuota cabang harus > 0." }
-        require(maxUsers > 0) { "Kuota pengguna harus > 0." }
-        require(days > 0) { "Masa berlaku hari harus > 0." }
-
-        val privKey = init.privateKeyFile.readText().trim()
-        val nowSec = clock.now().epochSeconds
-        val expSec = nowSec + (days * 86_400L)
-        val dateTag = java.time.Instant.ofEpochSecond(nowSec).atOffset(ZoneOffset.UTC).format(dateFmt)
-        val licenseId = customLicenseId?.trim()?.takeIf { it.isNotEmpty() }
-            ?: "LIC-$dateTag-${UUID.randomUUID().toString().substring(0, 6).uppercase()}"
-        val hw = hardwareFingerprint?.trim()?.takeIf { it.isNotEmpty() }
-
-        val payload = LicensePayload(
-            licenseId = licenseId,
-            companyName = cleanCompany,
+        val payload = buildPayload(
+            companyName = companyName,
             maxBranches = maxBranches,
             maxUsers = maxUsers,
-            issuedAtEpochSec = nowSec,
-            expiresAtEpochSec = expSec,
-            hardwareFingerprint = hw,
+            days = days,
+            hardwareFingerprint = hardwareFingerprint,
+            customLicenseId = customLicenseId,
+            clock = clock,
         )
+        val cleanCompany = payload.companyName
+        val licenseId = payload.licenseId
+        val hw = payload.hardwareFingerprint
+        val nowSec = payload.issuedAtEpochSec
+        val expSec = payload.expiresAtEpochSec
+        val privKey = init.privateKeyFile.readText().trim()
         val token = LicenseCrypto.sign(payload, privKey)
         val expiresIso = Instant.fromEpochSeconds(expSec).toString()
 

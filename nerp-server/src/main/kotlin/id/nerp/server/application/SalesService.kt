@@ -61,8 +61,8 @@ class SalesService(
     private val accountingService: AccountingService,
     private val auditRepo: AuditLogRepository,
 ) {
-    private val json = Json { encodeDefaults = true }
-    private val ymFmt = DateTimeFormatter.ofPattern("yyyyMM")
+    private val json get() = NerpServiceSupport.json
+    private val ymFmt get() = NerpServiceSupport.yearMonthFmt
 
     fun createSalesOrder(req: CreateSalesOrderRequest, ctx: RequestContext): SalesOrderDto {
         val principal = requireNotNull(ctx.principal)
@@ -689,23 +689,6 @@ class SalesService(
         )
     }
 
-    private fun appendAudit(ctx: RequestContext, module: String, action: String, docId: String, after: String) {
-        val p = ctx.principal
-        auditRepo.append(
-            AuditLogRecord(
-                id = UUID.randomUUID(),
-                occurredAt = OffsetDateTime.now(ZoneOffset.UTC),
-                userId = p?.userId,
-                username = p?.username,
-                ipAddress = ctx.ipAddress,
-                sessionId = p?.sessionId,
-                module = module,
-                action = action,
-                documentId = docId,
-                beforeValue = null,
-                afterValue = after,
-                result = "SUCCESS",
-            ),
-        )
-    }
+    private fun appendAudit(ctx: RequestContext, module: String, action: String, docId: String, after: String) =
+        auditRepo.appendForContext(ctx, module, action, docId, after = after)
 }

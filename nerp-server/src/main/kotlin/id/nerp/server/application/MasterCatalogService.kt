@@ -53,7 +53,7 @@ class MasterCatalogService(
     private val branchRepo: BranchRepository,
     private val auditRepo: AuditLogRepository,
 ) {
-    private val json = Json { encodeDefaults = true }
+    private val json get() = NerpServiceSupport.json
 
     // --- Categories ---
     fun listCategories(q: String?, page: Int, size: Int): PageResult<CategoryDto> {
@@ -436,25 +436,7 @@ class MasterCatalogService(
         docId: String,
         before: String?,
         after: String?,
-    ) {
-        val p = ctx.principal
-        auditRepo.append(
-            AuditLogRecord(
-                id = UUID.randomUUID(),
-                occurredAt = OffsetDateTime.now(ZoneOffset.UTC),
-                userId = p?.userId,
-                username = p?.username,
-                ipAddress = ctx.ipAddress,
-                sessionId = p?.sessionId,
-                module = module,
-                action = action,
-                documentId = docId,
-                beforeValue = before,
-                afterValue = after,
-                result = "SUCCESS",
-            ),
-        )
-    }
+    ) = auditRepo.appendForContext(ctx, module, action, docId, after = after, before = before)
 
     private fun toCategoryDto(e: CategoryEntity) = CategoryDto(e.id.toString(), e.code, e.name, e.parentId?.toString(), e.isActive, e.version)
     private fun toBrandDto(e: BrandEntity) = BrandDto(e.id.toString(), e.code, e.name, e.isActive, e.version)

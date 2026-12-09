@@ -49,7 +49,7 @@ fun Route.operationalRoutes(
     // =========================================================================
     route("/inventory") {
         get("/batches") {
-            val p = call.requireOpPerm(Permission.INVENTORY_STOCK_VIEW)
+            val p = call.requirePermission(Permission.INVENTORY_STOCK_VIEW)
             val data = inventoryService.listStockBatches(
                 p,
                 call.request.queryParameters["warehouseId"],
@@ -58,7 +58,7 @@ fun Route.operationalRoutes(
             call.respond(ApiResponse.ok(data, ResponseMeta(requestId = call.callId)))
         }
         get("/stock-card") {
-            val p = call.requireOpPerm(Permission.INVENTORY_STOCK_VIEW)
+            val p = call.requirePermission(Permission.INVENTORY_STOCK_VIEW)
             val whId = call.request.queryParameters["warehouseId"] ?: ""
             val prodId = call.request.queryParameters["productId"] ?: ""
             val page = call.request.queryParameters["page"]?.toIntOrNull() ?: 1
@@ -72,18 +72,18 @@ fun Route.operationalRoutes(
             )
         }
         get("/valuation") {
-            val p = call.requireOpPerm(Permission.INVENTORY_STOCK_VIEW)
+            val p = call.requirePermission(Permission.INVENTORY_STOCK_VIEW)
             val summary = inventoryService.getValuationSummary(p, call.request.queryParameters["warehouseId"])
             call.respond(ApiResponse.ok(summary, ResponseMeta(requestId = call.callId)))
         }
         post("/transfers") {
-            val p = call.requireOpPerm(Permission.INVENTORY_MUTATION_POST)
-            val created = inventoryService.createStockTransfer(call.receive<CreateStockTransferRequest>(), call.opCtx(p))
+            val p = call.requirePermission(Permission.INVENTORY_MUTATION_POST)
+            val created = inventoryService.createStockTransfer(call.receive<CreateStockTransferRequest>(), call.toRequestContext(p))
             call.respond(HttpStatusCode.Created, ApiResponse.ok(created, ResponseMeta(requestId = call.callId)))
         }
         post("/adjustments") {
-            val p = call.requireOpPerm(Permission.INVENTORY_MUTATION_POST)
-            val created = inventoryService.createStockAdjustment(call.receive<CreateStockAdjustmentRequest>(), call.opCtx(p))
+            val p = call.requirePermission(Permission.INVENTORY_MUTATION_POST)
+            val created = inventoryService.createStockAdjustment(call.receive<CreateStockAdjustmentRequest>(), call.toRequestContext(p))
             call.respond(HttpStatusCode.Created, ApiResponse.ok(created, ResponseMeta(requestId = call.callId)))
         }
     }
@@ -93,42 +93,42 @@ fun Route.operationalRoutes(
     // =========================================================================
     route("/purchasing") {
         post("/requisitions") {
-            val p = call.requireOpPerm(Permission.PURCHASING_ORDER_CREATE)
-            val created = purchasingService.createRequisition(call.receive<CreatePurchaseRequisitionRequest>(), call.opCtx(p))
+            val p = call.requirePermission(Permission.PURCHASING_ORDER_CREATE)
+            val created = purchasingService.createRequisition(call.receive<CreatePurchaseRequisitionRequest>(), call.toRequestContext(p))
             call.respond(HttpStatusCode.Created, ApiResponse.ok(created, ResponseMeta(requestId = call.callId)))
         }
         post("/requisitions/{id}/approve") {
-            val p = call.requireOpPerm(Permission.PURCHASING_ORDER_APPROVE)
-            val approved = purchasingService.approveRequisition(call.parameters["id"] ?: "", call.opCtx(p))
+            val p = call.requirePermission(Permission.PURCHASING_ORDER_APPROVE)
+            val approved = purchasingService.approveRequisition(call.parameters["id"] ?: "", call.toRequestContext(p))
             call.respond(ApiResponse.ok(approved, ResponseMeta(requestId = call.callId)))
         }
         get("/orders") {
-            val p = call.requireOpPerm(Permission.PURCHASING_ORDER_VIEW)
+            val p = call.requirePermission(Permission.PURCHASING_ORDER_VIEW)
             call.respond(ApiResponse.ok(purchasingService.listPurchaseOrders(p), ResponseMeta(requestId = call.callId)))
         }
         post("/orders") {
-            val p = call.requireOpPerm(Permission.PURCHASING_ORDER_CREATE)
-            val created = purchasingService.createPurchaseOrder(call.receive<CreatePurchaseOrderRequest>(), call.opCtx(p))
+            val p = call.requirePermission(Permission.PURCHASING_ORDER_CREATE)
+            val created = purchasingService.createPurchaseOrder(call.receive<CreatePurchaseOrderRequest>(), call.toRequestContext(p))
             call.respond(HttpStatusCode.Created, ApiResponse.ok(created, ResponseMeta(requestId = call.callId)))
         }
         post("/orders/{id}/approve") {
-            val p = call.requireOpPerm(Permission.PURCHASING_ORDER_APPROVE)
-            val approved = purchasingService.approvePurchaseOrder(call.parameters["id"] ?: "", call.opCtx(p))
+            val p = call.requirePermission(Permission.PURCHASING_ORDER_APPROVE)
+            val approved = purchasingService.approvePurchaseOrder(call.parameters["id"] ?: "", call.toRequestContext(p))
             call.respond(ApiResponse.ok(approved, ResponseMeta(requestId = call.callId)))
         }
         post("/goods-receipts") {
-            val p = call.requireOpPerm(Permission.INVENTORY_MUTATION_POST)
-            val created = purchasingService.createGoodsReceipt(call.receive<CreateGoodsReceiptRequest>(), call.opCtx(p))
+            val p = call.requirePermission(Permission.INVENTORY_MUTATION_POST)
+            val created = purchasingService.createGoodsReceipt(call.receive<CreateGoodsReceiptRequest>(), call.toRequestContext(p))
             call.respond(HttpStatusCode.Created, ApiResponse.ok(created, ResponseMeta(requestId = call.callId)))
         }
         post("/invoices") {
-            val p = call.requireOpPerm(Permission.PURCHASING_INVOICE_POST)
-            val created = purchasingService.createPurchaseInvoice(call.receive<CreatePurchaseInvoiceRequest>(), call.opCtx(p))
+            val p = call.requirePermission(Permission.PURCHASING_INVOICE_POST)
+            val created = purchasingService.createPurchaseInvoice(call.receive<CreatePurchaseInvoiceRequest>(), call.toRequestContext(p))
             call.respond(HttpStatusCode.Created, ApiResponse.ok(created, ResponseMeta(requestId = call.callId)))
         }
         post("/returns") {
-            val p = call.requireOpPerm(Permission.PURCHASING_INVOICE_POST)
-            val created = purchasingService.createPurchaseReturn(call.receive<CreatePurchaseReturnRequest>(), call.opCtx(p))
+            val p = call.requirePermission(Permission.PURCHASING_INVOICE_POST)
+            val created = purchasingService.createPurchaseReturn(call.receive<CreatePurchaseReturnRequest>(), call.toRequestContext(p))
             call.respond(HttpStatusCode.Created, ApiResponse.ok(created, ResponseMeta(requestId = call.callId)))
         }
     }
@@ -138,32 +138,32 @@ fun Route.operationalRoutes(
     // =========================================================================
     route("/sales") {
         get("/orders") {
-            val p = call.requireOpPerm(Permission.SALES_ORDER_VIEW)
+            val p = call.requirePermission(Permission.SALES_ORDER_VIEW)
             call.respond(ApiResponse.ok(salesService.listSalesOrders(p), ResponseMeta(requestId = call.callId)))
         }
         post("/orders") {
-            val p = call.requireOpPerm(Permission.SALES_ORDER_CREATE)
-            val created = salesService.createSalesOrder(call.receive<CreateSalesOrderRequest>(), call.opCtx(p))
+            val p = call.requirePermission(Permission.SALES_ORDER_CREATE)
+            val created = salesService.createSalesOrder(call.receive<CreateSalesOrderRequest>(), call.toRequestContext(p))
             call.respond(HttpStatusCode.Created, ApiResponse.ok(created, ResponseMeta(requestId = call.callId)))
         }
         post("/orders/{id}/approve") {
-            val p = call.requireOpPerm(Permission.SALES_ORDER_APPROVE)
-            val approved = salesService.approveSalesOrder(call.parameters["id"] ?: "", call.opCtx(p))
+            val p = call.requirePermission(Permission.SALES_ORDER_APPROVE)
+            val approved = salesService.approveSalesOrder(call.parameters["id"] ?: "", call.toRequestContext(p))
             call.respond(ApiResponse.ok(approved, ResponseMeta(requestId = call.callId)))
         }
         post("/deliveries") {
-            val p = call.requireOpPerm(Permission.INVENTORY_MUTATION_POST)
-            val created = salesService.createDeliveryOrder(call.receive<CreateDeliveryOrderRequest>(), call.opCtx(p))
+            val p = call.requirePermission(Permission.INVENTORY_MUTATION_POST)
+            val created = salesService.createDeliveryOrder(call.receive<CreateDeliveryOrderRequest>(), call.toRequestContext(p))
             call.respond(HttpStatusCode.Created, ApiResponse.ok(created, ResponseMeta(requestId = call.callId)))
         }
         post("/invoices") {
-            val p = call.requireOpPerm(Permission.SALES_INVOICE_POST)
-            val created = salesService.createSalesInvoice(call.receive<CreateSalesInvoiceRequest>(), call.opCtx(p))
+            val p = call.requirePermission(Permission.SALES_INVOICE_POST)
+            val created = salesService.createSalesInvoice(call.receive<CreateSalesInvoiceRequest>(), call.toRequestContext(p))
             call.respond(HttpStatusCode.Created, ApiResponse.ok(created, ResponseMeta(requestId = call.callId)))
         }
         post("/returns") {
-            val p = call.requireOpPerm(Permission.SALES_INVOICE_CANCEL)
-            val created = salesService.createSalesReturn(call.receive<CreateSalesReturnRequest>(), call.opCtx(p))
+            val p = call.requirePermission(Permission.SALES_INVOICE_CANCEL)
+            val created = salesService.createSalesReturn(call.receive<CreateSalesReturnRequest>(), call.toRequestContext(p))
             call.respond(HttpStatusCode.Created, ApiResponse.ok(created, ResponseMeta(requestId = call.callId)))
         }
     }
@@ -173,30 +173,30 @@ fun Route.operationalRoutes(
     // =========================================================================
     route("/ar") {
         get("/ledgers") {
-            val p = call.requireOpPerm(Permission.AR_RECEIVABLE_VIEW)
+            val p = call.requirePermission(Permission.AR_RECEIVABLE_VIEW)
             val data = rpService.listArLedgers(p, call.request.queryParameters["customerId"])
             call.respond(ApiResponse.ok(data, ResponseMeta(requestId = call.callId)))
         }
         get("/aging") {
-            val p = call.requireOpPerm(Permission.AR_RECEIVABLE_VIEW)
+            val p = call.requirePermission(Permission.AR_RECEIVABLE_VIEW)
             val asOf = call.request.queryParameters["asOfDate"] ?: LocalDate.now().toString()
             call.respond(ApiResponse.ok(rpService.getArAging(p, asOf), ResponseMeta(requestId = call.callId)))
         }
         post("/payments") {
-            val p = call.requireOpPerm(Permission.AR_PAYMENT_POST)
+            val p = call.requirePermission(Permission.AR_PAYMENT_POST)
             val idemKey = call.request.header("Idempotency-Key")
-            val created = rpService.createCustomerPayment(call.receive<CreateCustomerPaymentRequest>(), idemKey, call.opCtx(p))
+            val created = rpService.createCustomerPayment(call.receive<CreateCustomerPaymentRequest>(), idemKey, call.toRequestContext(p))
             call.respond(HttpStatusCode.Created, ApiResponse.ok(created, ResponseMeta(requestId = call.callId)))
         }
         post("/giros/{id}/clear") {
-            val p = call.requireOpPerm(Permission.AR_PAYMENT_POST)
-            val res = rpService.updateGiroStatus(call.parameters["id"] ?: "", GiroStatus.CLEARED, null, call.opCtx(p))
+            val p = call.requirePermission(Permission.AR_PAYMENT_POST)
+            val res = rpService.updateGiroStatus(call.parameters["id"] ?: "", GiroStatus.CLEARED, null, call.toRequestContext(p))
             call.respond(ApiResponse.ok(res, ResponseMeta(requestId = call.callId)))
         }
         post("/giros/{id}/bounce") {
-            val p = call.requireOpPerm(Permission.AR_PAYMENT_POST)
+            val p = call.requirePermission(Permission.AR_PAYMENT_POST)
             val reason = call.request.queryParameters["reason"]
-            val res = rpService.updateGiroStatus(call.parameters["id"] ?: "", GiroStatus.BOUNCED, reason, call.opCtx(p))
+            val res = rpService.updateGiroStatus(call.parameters["id"] ?: "", GiroStatus.BOUNCED, reason, call.toRequestContext(p))
             call.respond(ApiResponse.ok(res, ResponseMeta(requestId = call.callId)))
         }
     }
@@ -206,35 +206,20 @@ fun Route.operationalRoutes(
     // =========================================================================
     route("/ap") {
         get("/ledgers") {
-            val p = call.requireOpPerm(Permission.AP_PAYABLE_VIEW)
+            val p = call.requirePermission(Permission.AP_PAYABLE_VIEW)
             val data = rpService.listApLedgers(p, call.request.queryParameters["supplierId"])
             call.respond(ApiResponse.ok(data, ResponseMeta(requestId = call.callId)))
         }
         get("/aging") {
-            val p = call.requireOpPerm(Permission.AP_PAYABLE_VIEW)
+            val p = call.requirePermission(Permission.AP_PAYABLE_VIEW)
             val asOf = call.request.queryParameters["asOfDate"] ?: LocalDate.now().toString()
             call.respond(ApiResponse.ok(rpService.getApAging(p, asOf), ResponseMeta(requestId = call.callId)))
         }
         post("/payments") {
-            val p = call.requireOpPerm(Permission.AP_PAYMENT_POST)
+            val p = call.requirePermission(Permission.AP_PAYMENT_POST)
             val idemKey = call.request.header("Idempotency-Key")
-            val created = rpService.createSupplierPayment(call.receive<CreateSupplierPaymentRequest>(), idemKey, call.opCtx(p))
+            val created = rpService.createSupplierPayment(call.receive<CreateSupplierPaymentRequest>(), idemKey, call.toRequestContext(p))
             call.respond(HttpStatusCode.Created, ApiResponse.ok(created, ResponseMeta(requestId = call.callId)))
         }
     }
 }
-
-private fun ApplicationCall.requireOpPerm(permission: Permission): AuthPrincipal {
-    val p = principal<NerpJwtPrincipal>()?.principal
-        ?: throw ForbiddenException(message = "Konteks autentikasi tidak ditemukan.")
-    if (!p.hasPermission(permission.code)) {
-        throw ForbiddenException(message = "Izin '${permission.code}' diperlukan untuk tindakan ini.")
-    }
-    return p
-}
-
-private fun ApplicationCall.opCtx(principal: AuthPrincipal): RequestContext = RequestContext(
-    principal = principal,
-    ipAddress = request.origin.remoteAddress,
-    requestId = callId ?: "unknown",
-)

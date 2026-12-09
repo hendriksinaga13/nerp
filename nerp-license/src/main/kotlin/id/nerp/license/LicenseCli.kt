@@ -3,11 +3,6 @@ package id.nerp.license
 import kotlinx.datetime.Clock
 import kotlinx.datetime.Instant
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.attribute.PosixFilePermission
-import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
-import java.util.UUID
 
 data class LicenseCliResult(
     val exitCode: Int,
@@ -27,8 +22,6 @@ data class LicenseCliResult(
  * - `./gradlew :nerp-license:run --args="fingerprint"`
  */
 object LicenseCli {
-
-    private val dateFmt = DateTimeFormatter.ofPattern("yyyyMMdd")
 
     fun execute(args: Array<String>, clock: Clock = Clock.System): LicenseCliResult {
         if (args.isEmpty()) {
@@ -51,7 +44,7 @@ object LicenseCli {
     }
 
     private fun handleInit(opts: Map<String, String>): LicenseCliResult {
-        val dir = opts["dir"]?.trim()?.takeIf { it.isNotEmpty() }?.let { File(it) } ?: VendorWorkspace.defaultDir()
+        val dir = resolveDir(opts)
         val res = VendorWorkspace.ensureInitialized(dir)
         val status = if (res.createdNew) "BARU DIINISIALISASI" else "SUDAH ADA (AMAN, TIDAK DITIMPA)"
         val text = buildString {
@@ -77,18 +70,7 @@ object LicenseCli {
         val savedNote = StringBuilder()
 
         if (!outDirPath.isNullOrBlank()) {
-            val dir = File(outDirPath).apply { mkdirs() }
-            val privFile = File(dir, "vendor_private.key")
-            val pubFile = File(dir, "vendor_public.key")
-            privFile.writeText(kp.privateKeyBase64 + "\n")
-            pubFile.writeText(kp.publicKeyBase64 + "\n")
-            // Restrict private key permissions on POSIX systems (chmod 600)
-            runCatching {
-                Files.setPosixFilePermissions(
-                    privFile.toPath(),
-                    setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
-                )
-            }
+            val (privFile, pubFile) = VendorWorkspace.writeKeyPairFiles(File(outDirPath), kp, writeClientEnv = true)
             savedNote.appendLine("File tersimpan:")
             savedNote.appendLine("  Private Key (RAHASIA): ${privFile.absolutePath}")
             savedNote.appendLine("  Public Key  (CLIENT) : ${pubFile.absolutePath}")
@@ -134,22 +116,14 @@ object LicenseCli {
             ?: System.getenv("NERP_VENDOR_PRIVATE_KEY")?.trim()?.takeIf { it.isNotEmpty() }
             ?: return LicenseCliResult(1, "Error: Berikan --key <base64>, --key-file <path>, atau env NERP_VENDOR_PRIVATE_KEY.")
 
-        val now = clock.now()
-        val issuedEpoch = now.epochSeconds
-        val expiresEpoch = issuedEpoch + (days * 86_400L)
-        val dateTag = java.time.Instant.ofEpochSecond(issuedEpoch).atOffset(ZoneOffset.UTC).format(dateFmt)
-        val licenseId = opts["id"]?.trim()?.takeIf { it.isNotEmpty() }
-            ?: "LIC-$dateTag-${UUID.randomUUID().toString().substring(0, 6).uppercase()}"
-        val hw = opts["hw"]?.trim()?.takeIf { it.isNotEmpty() }
-
-        val payload = LicensePayload(
-            licenseId = licenseId,
+        val payload = VendorWorkspace.buildPayload(
             companyName = company,
             maxBranches = branches,
             maxUsers = users,
-            issuedAtEpochSec = issuedEpoch,
-            expiresAtEpochSec = expiresEpoch,
-            hardwareFingerprint = hw,
+            days = days,
+            hardwareFingerprint = opts["hw"],
+            customLicenseId = opts["id"],
+            clock = clock,
         )
 
         val token = runCatching { LicenseCrypto.sign(payload, privateKey) }
@@ -162,12 +136,12 @@ object LicenseCli {
 
         val text = buildString {
             appendLine("=== NERP Enterprise License Issued ===")
-            appendLine("License ID          : $licenseId")
-            appendLine("Perusahaan          : $company")
-            appendLine("Kuota Cabang        : $branches")
-            appendLine("Kuota Pengguna      : $users")
-            appendLine("Berlaku Sampai (UTC): ${Instant.fromEpochSeconds(expiresEpoch)}")
-            appendLine("Hardware Lock       : ${hw ?: "Tidak dikunci (floating)"}")
+            appendLine("License ID          : ${payload.licenseId}")
+            appendLine("Perusahaan          : ${payload.companyName}")
+            appendLine("Kuota Cabang        : ${payload.maxBranches}")
+            appendLine("Kuota Pengguna      : ${payload.maxUsers}")
+            appendLine("Berlaku Sampai (UTC): ${Instant.fromEpochSeconds(payload.expiresAtEpochSec)}")
+            appendLine("Hardware Lock       : ${payload.hardwareFingerprint ?: "Tidak dikunci (floating)"}")
             if (outFile != null) appendLine("Disimpan ke file    : $outFile")
             appendLine()
             appendLine("SIGNED_LICENSE_TOKEN:")
@@ -225,7 +199,7 @@ object LicenseCli {
         )
     }
 
-    private fun parseFlags(raw: List<String>): Map<String, String> {
+    internal fun parseFlags(raw: List<String>): Map<String, String> {
         val map = mutableMapOf<String, String>()
         var i = 0
         while (i < raw.size) {
@@ -246,6 +220,9 @@ object LicenseCli {
         }
         return map
     }
+
+    internal fun resolveDir(opts: Map<String, String>): File =
+        opts["dir"]?.trim()?.takeIf { it.isNotEmpty() }?.let { File(it) } ?: VendorWorkspace.defaultDir()
 
     private fun usageText(): String = """
         NERP Enterprise Developer License Studio & CLI (Ed25519)
@@ -271,13 +248,13 @@ fun main(args: Array<String>) {
     }
     when (args[0].lowercase()) {
         "gui" -> {
-            val dirArg = args.drop(1).windowed(2).firstOrNull { it[0] == "--dir" }?.get(1)
-            LicenseStudio.launchSwingGui(dirArg?.let { File(it) } ?: VendorWorkspace.defaultDir())
+            val dir = LicenseCli.resolveDir(LicenseCli.parseFlags(args.drop(1)))
+            LicenseStudio.launchSwingGui(dir)
             return
         }
         "wizard" -> {
-            val dirArg = args.drop(1).windowed(2).firstOrNull { it[0] == "--dir" }?.get(1)
-            LicenseStudio.runInteractiveWizard(dirArg?.let { File(it) } ?: VendorWorkspace.defaultDir())
+            val dir = LicenseCli.resolveDir(LicenseCli.parseFlags(args.drop(1)))
+            LicenseStudio.runInteractiveWizard(dir)
             return
         }
     }

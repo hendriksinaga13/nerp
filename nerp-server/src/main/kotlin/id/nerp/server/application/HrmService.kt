@@ -66,8 +66,8 @@ class HrmService(
     private val idempotencyService: IdempotencyService,
     private val auditRepo: AuditLogRepository,
 ) {
-    private val json = Json { encodeDefaults = true }
-    private val ymFmt = DateTimeFormatter.ofPattern("yyyyMM")
+    private val json get() = NerpServiceSupport.json
+    private val ymFmt get() = NerpServiceSupport.yearMonthFmt
 
     // =========================================================================
     // 1. Positions (Jabatan)
@@ -1231,11 +1231,9 @@ class HrmService(
         return id
     }
 
-    private fun parseUuid(v: String, field: String): UUID =
-        runCatching { UUID.fromString(v.trim()) }.getOrElse { throw ValidationException("$field tidak valid.") }
+    private fun parseUuid(v: String, field: String): UUID = NerpServiceSupport.parseUuid(v, field)
 
-    private fun parseDate(v: String, field: String): LocalDate =
-        runCatching { LocalDate.parse(v.trim()) }.getOrElse { throw ValidationException("$field harus format YYYY-MM-DD.") }
+    private fun parseDate(v: String, field: String): LocalDate = NerpServiceSupport.parseIsoDate(v, field)
 
     private fun parseDecimal(v: String, field: String): BigDecimal =
         runCatching { BigDecimal(v.trim()) }.getOrElse { throw ValidationException("$field harus angka valid.") }
@@ -1247,23 +1245,5 @@ class HrmService(
         docId: String,
         after: String,
         before: String? = null,
-    ) {
-        val p = ctx.principal
-        auditRepo.append(
-            AuditLogRecord(
-                id = UUID.randomUUID(),
-                occurredAt = OffsetDateTime.now(ZoneOffset.UTC),
-                userId = p?.userId,
-                username = p?.username,
-                ipAddress = ctx.ipAddress,
-                sessionId = p?.sessionId,
-                module = module,
-                action = action,
-                documentId = docId,
-                beforeValue = before,
-                afterValue = after,
-                result = "SUCCESS",
-            ),
-        )
-    }
+    ) = auditRepo.appendForContext(ctx, module, action, docId, after = after, before = before)
 }

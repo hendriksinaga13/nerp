@@ -61,7 +61,7 @@ interface AuthTokenRepository {
     fun findRefreshTokenByHash(tokenHash: String): RefreshTokenEntity?
     fun markTokenRotated(oldTokenId: UUID, newTokenId: UUID, revokedAt: OffsetDateTime)
     fun revokeToken(tokenId: UUID, revokedAt: OffsetDateTime)
-    fun revokeFamily(familyId: UUID, revokedAt: OffsetDateTime)
+    fun revokeFamily(familyId: UUID, revokedAt: OffsetDateTime): Int
     fun recordLoginHistory(
         userId: UUID?,
         username: String,

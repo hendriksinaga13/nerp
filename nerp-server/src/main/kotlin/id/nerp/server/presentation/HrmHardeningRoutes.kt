@@ -319,21 +319,3 @@ fun Route.hrmHardeningRoutes(
         }
     }
 }
-
-private fun ApplicationCall.requirePrincipal(): AuthPrincipal =
-    principal<NerpJwtPrincipal>()?.principal
-        ?: throw ForbiddenException(message = "Konteks autentikasi tidak ditemukan.")
-
-private fun ApplicationCall.requirePermission(permission: Permission): AuthPrincipal {
-    val p = requirePrincipal()
-    if (!p.hasPermission(permission.code)) {
-        throw ForbiddenException(message = "Izin '${permission.code}' diperlukan untuk tindakan ini.")
-    }
-    return p
-}
-
-private fun ApplicationCall.toRequestContext(principal: AuthPrincipal): RequestContext = RequestContext(
-    principal = principal,
-    ipAddress = request.origin.remoteAddress,
-    requestId = callId ?: "unknown",
-)

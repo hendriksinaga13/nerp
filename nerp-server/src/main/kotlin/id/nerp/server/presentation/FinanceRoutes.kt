@@ -41,18 +41,18 @@ fun Route.financeRoutes(
         // Accounting Periods & Period Closing
         // =====================================================================
         get("/periods") {
-            call.requireFinancePerm(Permission.FINANCE_JOURNAL_VIEW)
+            call.requirePermission(Permission.FINANCE_JOURNAL_VIEW)
             call.respond(ApiResponse.ok(accountingService.listPeriods(), ResponseMeta(requestId = call.callId)))
         }
         post("/periods") {
-            val p = call.requireFinancePerm(Permission.FINANCE_PERIOD_CLOSE)
-            val created = accountingService.createPeriod(call.receive<CreateAccountingPeriodRequest>(), call.finCtx(p))
+            val p = call.requirePermission(Permission.FINANCE_PERIOD_CLOSE)
+            val created = accountingService.createPeriod(call.receive<CreateAccountingPeriodRequest>(), call.toRequestContext(p))
             call.respond(HttpStatusCode.Created, ApiResponse.ok(created, ResponseMeta(requestId = call.callId)))
         }
         post("/periods/{code}/close") {
-            val p = call.requireFinancePerm(Permission.FINANCE_PERIOD_CLOSE)
+            val p = call.requirePermission(Permission.FINANCE_PERIOD_CLOSE)
             val code = call.parameters["code"] ?: ""
-            val closed = accountingService.closePeriod(code, call.receive<CloseAccountingPeriodRequest>(), call.finCtx(p))
+            val closed = accountingService.closePeriod(code, call.receive<CloseAccountingPeriodRequest>(), call.toRequestContext(p))
             call.respond(ApiResponse.ok(closed, ResponseMeta(requestId = call.callId)))
         }
 
@@ -60,13 +60,13 @@ fun Route.financeRoutes(
         // Auto-Journal Account Mappings
         // =====================================================================
         get("/account-mappings") {
-            call.requireFinancePerm(Permission.FINANCE_JOURNAL_VIEW)
+            call.requirePermission(Permission.FINANCE_JOURNAL_VIEW)
             call.respond(ApiResponse.ok(accountingService.listAccountMappings(), ResponseMeta(requestId = call.callId)))
         }
         put("/account-mappings/{key}") {
-            val p = call.requireFinancePerm(Permission.MASTER_COA_MANAGE)
+            val p = call.requirePermission(Permission.MASTER_COA_MANAGE)
             val key = call.parameters["key"] ?: ""
-            val updated = accountingService.updateAccountMapping(key, call.receive<UpdateAccountMappingRequest>(), call.finCtx(p))
+            val updated = accountingService.updateAccountMapping(key, call.receive<UpdateAccountMappingRequest>(), call.toRequestContext(p))
             call.respond(ApiResponse.ok(updated, ResponseMeta(requestId = call.callId)))
         }
 
@@ -74,7 +74,7 @@ fun Route.financeRoutes(
         // General Journal & Reversal
         // =====================================================================
         get("/journals") {
-            val p = call.requireFinancePerm(Permission.FINANCE_JOURNAL_VIEW)
+            val p = call.requirePermission(Permission.FINANCE_JOURNAL_VIEW)
             val data = accountingService.listJournals(
                 principal = p,
                 branchId = call.request.queryParameters["branchId"],
@@ -85,18 +85,18 @@ fun Route.financeRoutes(
             call.respond(ApiResponse.ok(data, ResponseMeta(requestId = call.callId)))
         }
         get("/journals/{id}") {
-            val p = call.requireFinancePerm(Permission.FINANCE_JOURNAL_VIEW)
+            val p = call.requirePermission(Permission.FINANCE_JOURNAL_VIEW)
             val data = accountingService.getJournalById(p, call.parameters["id"] ?: "")
             call.respond(ApiResponse.ok(data, ResponseMeta(requestId = call.callId)))
         }
         post("/journals") {
-            val p = call.requireFinancePerm(Permission.FINANCE_JOURNAL_POST)
-            val created = accountingService.createManualJournal(call.receive<CreateJournalEntryRequest>(), call.finCtx(p))
+            val p = call.requirePermission(Permission.FINANCE_JOURNAL_POST)
+            val created = accountingService.createManualJournal(call.receive<CreateJournalEntryRequest>(), call.toRequestContext(p))
             call.respond(HttpStatusCode.Created, ApiResponse.ok(created, ResponseMeta(requestId = call.callId)))
         }
         post("/journals/{id}/reverse") {
-            val p = call.requireFinancePerm(Permission.FINANCE_JOURNAL_POST)
-            val rev = accountingService.reverseJournal(call.parameters["id"] ?: "", call.receive<ReverseJournalRequest>(), call.finCtx(p))
+            val p = call.requirePermission(Permission.FINANCE_JOURNAL_POST)
+            val rev = accountingService.reverseJournal(call.parameters["id"] ?: "", call.receive<ReverseJournalRequest>(), call.toRequestContext(p))
             call.respond(HttpStatusCode.Created, ApiResponse.ok(rev, ResponseMeta(requestId = call.callId)))
         }
 
@@ -104,17 +104,17 @@ fun Route.financeRoutes(
         // Cash & Bank Management + Reconciliation
         // =====================================================================
         get("/cash-accounts") {
-            val p = call.requireFinancePerm(Permission.FINANCE_JOURNAL_VIEW)
+            val p = call.requirePermission(Permission.FINANCE_JOURNAL_VIEW)
             val data = treasuryReportService.listCashBankAccounts(p, call.request.queryParameters["branchId"])
             call.respond(ApiResponse.ok(data, ResponseMeta(requestId = call.callId)))
         }
         post("/cash-accounts") {
-            val p = call.requireFinancePerm(Permission.FINANCE_JOURNAL_POST)
-            val created = treasuryReportService.createCashBankAccount(call.receive<CreateCashBankAccountRequest>(), call.finCtx(p))
+            val p = call.requirePermission(Permission.FINANCE_JOURNAL_POST)
+            val created = treasuryReportService.createCashBankAccount(call.receive<CreateCashBankAccountRequest>(), call.toRequestContext(p))
             call.respond(HttpStatusCode.Created, ApiResponse.ok(created, ResponseMeta(requestId = call.callId)))
         }
         get("/cash-accounts/{id}/unreconciled-lines") {
-            val p = call.requireFinancePerm(Permission.FINANCE_JOURNAL_VIEW)
+            val p = call.requirePermission(Permission.FINANCE_JOURNAL_VIEW)
             val lines = treasuryReportService.listUnreconciledBankLines(
                 principal = p,
                 cashBankAccountId = call.parameters["id"] ?: "",
@@ -123,24 +123,24 @@ fun Route.financeRoutes(
             call.respond(ApiResponse.ok(lines, ResponseMeta(requestId = call.callId)))
         }
         get("/cash-transactions") {
-            val p = call.requireFinancePerm(Permission.FINANCE_JOURNAL_VIEW)
+            val p = call.requirePermission(Permission.FINANCE_JOURNAL_VIEW)
             val data = treasuryReportService.listCashBankTransactions(p, call.request.queryParameters["branchId"])
             call.respond(ApiResponse.ok(data, ResponseMeta(requestId = call.callId)))
         }
         post("/cash-transactions") {
-            val p = call.requireFinancePerm(Permission.FINANCE_JOURNAL_POST)
+            val p = call.requirePermission(Permission.FINANCE_JOURNAL_POST)
             val idemKey = call.request.header("Idempotency-Key")
-            val created = treasuryReportService.createCashBankTransaction(call.receive<CreateCashBankTxRequest>(), idemKey, call.finCtx(p))
+            val created = treasuryReportService.createCashBankTransaction(call.receive<CreateCashBankTxRequest>(), idemKey, call.toRequestContext(p))
             call.respond(HttpStatusCode.Created, ApiResponse.ok(created, ResponseMeta(requestId = call.callId)))
         }
         get("/reconciliations") {
-            val p = call.requireFinancePerm(Permission.FINANCE_JOURNAL_VIEW)
+            val p = call.requirePermission(Permission.FINANCE_JOURNAL_VIEW)
             val data = treasuryReportService.listReconciliations(p, call.request.queryParameters["branchId"])
             call.respond(ApiResponse.ok(data, ResponseMeta(requestId = call.callId)))
         }
         post("/reconciliations") {
-            val p = call.requireFinancePerm(Permission.FINANCE_JOURNAL_POST)
-            val created = treasuryReportService.createBankReconciliation(call.receive<CreateBankReconciliationRequest>(), call.finCtx(p))
+            val p = call.requirePermission(Permission.FINANCE_JOURNAL_POST)
+            val created = treasuryReportService.createBankReconciliation(call.receive<CreateBankReconciliationRequest>(), call.toRequestContext(p))
             call.respond(HttpStatusCode.Created, ApiResponse.ok(created, ResponseMeta(requestId = call.callId)))
         }
 
@@ -148,7 +148,7 @@ fun Route.financeRoutes(
         // Tax Management (PPN Masukan / Keluaran)
         // =====================================================================
         get("/tax/invoices") {
-            val p = call.requireFinancePerm(Permission.FINANCE_JOURNAL_VIEW)
+            val p = call.requirePermission(Permission.FINANCE_JOURNAL_VIEW)
             val data = treasuryReportService.listTaxInvoices(
                 principal = p,
                 branchId = call.request.queryParameters["branchId"],
@@ -159,12 +159,12 @@ fun Route.financeRoutes(
             call.respond(ApiResponse.ok(data, ResponseMeta(requestId = call.callId)))
         }
         post("/tax/invoices") {
-            val p = call.requireFinancePerm(Permission.FINANCE_JOURNAL_POST)
-            val created = treasuryReportService.createManualTaxInvoice(call.receive<CreateTaxInvoiceRequest>(), call.finCtx(p))
+            val p = call.requirePermission(Permission.FINANCE_JOURNAL_POST)
+            val created = treasuryReportService.createManualTaxInvoice(call.receive<CreateTaxInvoiceRequest>(), call.toRequestContext(p))
             call.respond(HttpStatusCode.Created, ApiResponse.ok(created, ResponseMeta(requestId = call.callId)))
         }
         get("/tax/summary") {
-            val p = call.requireFinancePerm(Permission.FINANCE_JOURNAL_VIEW)
+            val p = call.requirePermission(Permission.FINANCE_JOURNAL_VIEW)
             val today = LocalDate.now()
             val from = call.request.queryParameters["dateFrom"] ?: today.withDayOfMonth(1).toString()
             val to = call.request.queryParameters["dateTo"] ?: today.toString()
@@ -176,7 +176,7 @@ fun Route.financeRoutes(
         // Financial Statements (GL, Trial Balance, Balance Sheet, P&L, Cash Flow)
         // =====================================================================
         get("/reports/general-ledger") {
-            val p = call.requireFinancePerm(Permission.FINANCE_JOURNAL_VIEW)
+            val p = call.requirePermission(Permission.FINANCE_JOURNAL_VIEW)
             val today = LocalDate.now()
             val coaId = call.request.queryParameters["coaId"] ?: ""
             val from = call.request.queryParameters["dateFrom"] ?: today.withDayOfYear(1).toString()
@@ -185,7 +185,7 @@ fun Route.financeRoutes(
             call.respond(ApiResponse.ok(report, ResponseMeta(requestId = call.callId)))
         }
         get("/reports/trial-balance") {
-            val p = call.requireFinancePerm(Permission.FINANCE_JOURNAL_VIEW)
+            val p = call.requirePermission(Permission.FINANCE_JOURNAL_VIEW)
             val today = LocalDate.now()
             val from = call.request.queryParameters["dateFrom"] ?: today.withDayOfYear(1).toString()
             val to = call.request.queryParameters["dateTo"] ?: today.toString()
@@ -193,13 +193,13 @@ fun Route.financeRoutes(
             call.respond(ApiResponse.ok(report, ResponseMeta(requestId = call.callId)))
         }
         get("/reports/balance-sheet") {
-            val p = call.requireFinancePerm(Permission.FINANCE_JOURNAL_VIEW)
+            val p = call.requirePermission(Permission.FINANCE_JOURNAL_VIEW)
             val asOf = call.request.queryParameters["asOfDate"] ?: LocalDate.now().toString()
             val report = treasuryReportService.getBalanceSheet(p, call.request.queryParameters["branchId"], asOf)
             call.respond(ApiResponse.ok(report, ResponseMeta(requestId = call.callId)))
         }
         get("/reports/profit-loss") {
-            val p = call.requireFinancePerm(Permission.FINANCE_JOURNAL_VIEW)
+            val p = call.requirePermission(Permission.FINANCE_JOURNAL_VIEW)
             val today = LocalDate.now()
             val from = call.request.queryParameters["dateFrom"] ?: today.withDayOfYear(1).toString()
             val to = call.request.queryParameters["dateTo"] ?: today.toString()
@@ -207,7 +207,7 @@ fun Route.financeRoutes(
             call.respond(ApiResponse.ok(report, ResponseMeta(requestId = call.callId)))
         }
         get("/reports/cash-flow") {
-            val p = call.requireFinancePerm(Permission.FINANCE_JOURNAL_VIEW)
+            val p = call.requirePermission(Permission.FINANCE_JOURNAL_VIEW)
             val today = LocalDate.now()
             val from = call.request.queryParameters["dateFrom"] ?: today.withDayOfYear(1).toString()
             val to = call.request.queryParameters["dateTo"] ?: today.toString()
@@ -216,18 +216,3 @@ fun Route.financeRoutes(
         }
     }
 }
-
-private fun ApplicationCall.requireFinancePerm(permission: Permission): AuthPrincipal {
-    val p = principal<NerpJwtPrincipal>()?.principal
-        ?: throw ForbiddenException(message = "Konteks autentikasi tidak ditemukan.")
-    if (!p.hasPermission(permission.code)) {
-        throw ForbiddenException(message = "Izin '${permission.code}' diperlukan untuk tindakan ini.")
-    }
-    return p
-}
-
-private fun ApplicationCall.finCtx(principal: AuthPrincipal): RequestContext = RequestContext(
-    principal = principal,
-    ipAddress = request.origin.remoteAddress,
-    requestId = callId ?: "unknown",
-)

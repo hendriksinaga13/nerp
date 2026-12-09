@@ -383,12 +383,11 @@ class JooqAuthTokenRepository(
             .execute()
     }
 
-    override fun revokeFamily(familyId: UUID, revokedAt: OffsetDateTime) {
+    override fun revokeFamily(familyId: UUID, revokedAt: OffsetDateTime): Int =
         tx.dsl().update(RefreshTokens.TABLE)
             .set(RefreshTokens.REVOKED_AT, revokedAt)
             .where(RefreshTokens.FAMILY_ID.eq(familyId).and(RefreshTokens.REVOKED_AT.isNull))
             .execute()
-    }
 
     override fun recordLoginHistory(
         userId: UUID?,

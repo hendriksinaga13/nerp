@@ -42,7 +42,7 @@ fun Route.analyticsRoutes(
     // =========================================================================
     route("/dashboard") {
         get("/executive") {
-            val p = call.requireAnalyticsPerm(Permission.DASHBOARD_EXECUTIVE_VIEW)
+            val p = call.requirePermission(Permission.DASHBOARD_EXECUTIVE_VIEW)
             val today = LocalDate.now()
             val from = call.request.queryParameters["dateFrom"] ?: today.withDayOfMonth(1).toString()
             val to = call.request.queryParameters["dateTo"] ?: today.toString()
@@ -65,7 +65,7 @@ fun Route.analyticsRoutes(
         }
 
         get("/alerts") {
-            val p = call.requireAnalyticsPerm(Permission.DASHBOARD_EXECUTIVE_VIEW)
+            val p = call.requirePermission(Permission.DASHBOARD_EXECUTIVE_VIEW)
             val asOf = call.request.queryParameters["asOfDate"]?.let { LocalDate.parse(it) } ?: LocalDate.now()
             val alerts = dashboardKpiService.evaluateIntelligentAlerts(
                 principal = p,
@@ -82,7 +82,7 @@ fun Route.analyticsRoutes(
     // =========================================================================
     route("/kpi") {
         get("/sales") {
-            val p = call.requireAnalyticsPerm(Permission.KPI_SALES_VIEW)
+            val p = call.requirePermission(Permission.KPI_SALES_VIEW)
             val today = LocalDate.now()
             val from = call.request.queryParameters["dateFrom"] ?: today.withDayOfMonth(1).toString()
             val to = call.request.queryParameters["dateTo"] ?: today.toString()
@@ -98,21 +98,21 @@ fun Route.analyticsRoutes(
         }
 
         get("/targets") {
-            val p = call.requireAnalyticsPerm(Permission.KPI_SALES_VIEW)
+            val p = call.requirePermission(Permission.KPI_SALES_VIEW)
             val yr = call.request.queryParameters["fiscalYear"]?.toIntOrNull()
             val mo = call.request.queryParameters["periodMonth"]?.toIntOrNull()
             call.respond(ApiResponse.ok(dashboardKpiService.listSalesTargets(p, yr, mo), ResponseMeta(requestId = call.callId)))
         }
 
         post("/targets") {
-            val p = call.requireAnalyticsPerm(Permission.SALES_ORDER_APPROVE)
-            val saved = dashboardKpiService.upsertSalesTarget(call.receive<CreateSalesTargetRequest>(), call.biCtx(p))
+            val p = call.requirePermission(Permission.SALES_ORDER_APPROVE)
+            val saved = dashboardKpiService.upsertSalesTarget(call.receive<CreateSalesTargetRequest>(), call.toRequestContext(p))
             call.respond(HttpStatusCode.Created, ApiResponse.ok(saved, ResponseMeta(requestId = call.callId)))
         }
 
         post("/visits") {
-            val p = call.requireAnalyticsPerm(Permission.SALES_ORDER_CREATE)
-            val saved = dashboardKpiService.createSalesVisitLog(call.receive<CreateSalesVisitLogRequest>(), call.biCtx(p))
+            val p = call.requirePermission(Permission.SALES_ORDER_CREATE)
+            val saved = dashboardKpiService.createSalesVisitLog(call.receive<CreateSalesVisitLogRequest>(), call.toRequestContext(p))
             call.respond(HttpStatusCode.Created, ApiResponse.ok(saved, ResponseMeta(requestId = call.callId)))
         }
     }
@@ -122,26 +122,26 @@ fun Route.analyticsRoutes(
     // =========================================================================
     route("/reports") {
         get("/schedules") {
-            val p = call.requireAnalyticsPerm(Permission.REPORT_VIEW)
+            val p = call.requirePermission(Permission.REPORT_VIEW)
             call.respond(ApiResponse.ok(reportingBiService.listScheduledReports(p), ResponseMeta(requestId = call.callId)))
         }
         post("/schedules") {
-            val p = call.requireAnalyticsPerm(Permission.REPORT_EXPORT)
-            val created = reportingBiService.createScheduledReport(call.receive<CreateScheduledReportRequest>(), call.biCtx(p))
+            val p = call.requirePermission(Permission.REPORT_EXPORT)
+            val created = reportingBiService.createScheduledReport(call.receive<CreateScheduledReportRequest>(), call.toRequestContext(p))
             call.respond(HttpStatusCode.Created, ApiResponse.ok(created, ResponseMeta(requestId = call.callId)))
         }
         post("/schedules/{id}/run") {
-            val p = call.requireAnalyticsPerm(Permission.REPORT_EXPORT)
-            val log = reportingBiService.triggerScheduledReportNow(call.parameters["id"] ?: "", call.biCtx(p))
+            val p = call.requirePermission(Permission.REPORT_EXPORT)
+            val log = reportingBiService.triggerScheduledReportNow(call.parameters["id"] ?: "", call.toRequestContext(p))
             call.respond(ApiResponse.ok(log, ResponseMeta(requestId = call.callId)))
         }
         get("/executions") {
-            call.requireAnalyticsPerm(Permission.REPORT_VIEW)
+            call.requirePermission(Permission.REPORT_VIEW)
             call.respond(ApiResponse.ok(reportingBiService.listExecutionLogs(), ResponseMeta(requestId = call.callId)))
         }
 
         get("/{reportType}") {
-            val p = call.requireAnalyticsPerm(Permission.REPORT_VIEW)
+            val p = call.requirePermission(Permission.REPORT_VIEW)
             val type = parseReportType(call.parameters["reportType"])
             val today = LocalDate.now()
             val from = call.request.queryParameters["dateFrom"] ?: today.withDayOfMonth(1).toString()
@@ -161,7 +161,7 @@ fun Route.analyticsRoutes(
         }
 
         get("/{reportType}/export") {
-            val p = call.requireAnalyticsPerm(Permission.REPORT_EXPORT)
+            val p = call.requirePermission(Permission.REPORT_EXPORT)
             val type = parseReportType(call.parameters["reportType"])
             val format = call.request.queryParameters["format"]?.let { raw ->
                 runCatching { ReportExportFormat.valueOf(raw.trim().uppercase()) }
@@ -182,7 +182,7 @@ fun Route.analyticsRoutes(
                 search = call.request.queryParameters["q"],
                 sortBy = call.request.queryParameters["sortBy"],
                 sortDir = call.request.queryParameters["sortDir"] ?: "desc",
-                ctx = call.biCtx(p),
+                ctx = call.toRequestContext(p),
             )
             val contentType = when (format) {
                 ReportExportFormat.EXCEL -> ContentType.parse("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
@@ -200,18 +200,3 @@ fun Route.analyticsRoutes(
 private fun parseReportType(raw: String?): ReportType =
     runCatching { ReportType.valueOf((raw ?: "").trim().uppercase()) }
         .getOrElse { throw ValidationException("Tipe laporan '${raw ?: ""}' tidak dikenali.") }
-
-private fun ApplicationCall.requireAnalyticsPerm(permission: Permission): AuthPrincipal {
-    val p = principal<NerpJwtPrincipal>()?.principal
-        ?: throw ForbiddenException(message = "Konteks autentikasi tidak ditemukan.")
-    if (!p.hasPermission(permission.code)) {
-        throw ForbiddenException(message = "Izin '${permission.code}' diperlukan untuk tindakan ini.")
-    }
-    return p
-}
-
-private fun ApplicationCall.biCtx(principal: AuthPrincipal): RequestContext = RequestContext(
-    principal = principal,
-    ipAddress = request.origin.remoteAddress,
-    requestId = callId ?: "unknown",
-)

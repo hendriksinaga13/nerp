@@ -55,7 +55,7 @@ class BackupRestoreService(
     private val systemRepo: SystemRepository,
     private val auditRepo: AuditLogRepository,
 ) {
-    private val json = Json { encodeDefaults = true; ignoreUnknownKeys = true }
+    private val json get() = NerpServiceSupport.json
     private val secureRandom = SecureRandom()
     private val codeFmt = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
 
@@ -670,8 +670,7 @@ class BackupRestoreService(
 
     private fun gunzip(compressed: ByteArray): ByteArray = GZIPInputStream(ByteArrayInputStream(compressed)).use { it.readBytes() }
 
-    private fun sha256Hex(bytes: ByteArray): String =
-        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+    private fun sha256Hex(bytes: ByteArray): String = NerpServiceSupport.sha256Hex(bytes)
 
     private fun markBackupFailed(id: UUID) {
         runCatching {
@@ -703,26 +702,8 @@ class BackupRestoreService(
         )
     }
 
-    private fun parseUuid(v: String): UUID =
-        runCatching { UUID.fromString(v.trim()) }.getOrElse { throw ValidationException("backupId tidak valid.") }
+    private fun parseUuid(v: String): UUID = NerpServiceSupport.parseUuid(v, "backupId")
 
-    private fun appendAudit(ctx: RequestContext, module: String, action: String, docId: String, after: String) {
-        val p = ctx.principal
-        auditRepo.append(
-            AuditLogRecord(
-                id = UUID.randomUUID(),
-                occurredAt = OffsetDateTime.now(ZoneOffset.UTC),
-                userId = p?.userId,
-                username = p?.username,
-                ipAddress = ctx.ipAddress,
-                sessionId = p?.sessionId,
-                module = module,
-                action = action,
-                documentId = docId,
-                beforeValue = null,
-                afterValue = after,
-                result = "SUCCESS",
-            ),
-        )
-    }
+    private fun appendAudit(ctx: RequestContext, module: String, action: String, docId: String, after: String) =
+        auditRepo.appendForContext(ctx, module, action, docId, after = after)
 }

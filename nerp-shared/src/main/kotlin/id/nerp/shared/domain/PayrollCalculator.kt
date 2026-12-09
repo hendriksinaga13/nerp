@@ -28,11 +28,9 @@ data class PayrollLineCalculation(
 )
 
 object PayrollCalculator {
-    private const val MONEY_SCALE = 4
     private val STANDARD_MONTHLY_HOURS = BigDecimal("173")
     private val STANDARD_WORK_DAYS = BigDecimal("22")
     private val OVERTIME_MULTIPLIER = BigDecimal("1.5")
-    private val HUNDRED = BigDecimal("100")
 
     fun calculate(input: PayrollLineInput): PayrollLineCalculation {
         require(!input.baseSalary.isNegative) { "Gaji pokok tidak boleh negatif." }
@@ -44,15 +42,15 @@ object PayrollCalculator {
             "Tarif PPh 21 harus di antara 0% sampai 50%."
         }
 
-        val hourlyRate = input.baseSalary.normalized.divide(STANDARD_MONTHLY_HOURS, 6, RoundingMode.HALF_UP)
+        val hourlyRate = input.baseSalary.normalized.divide(STANDARD_MONTHLY_HOURS, 6, Money.ROUNDING_MODE)
         val overtimeRaw = hourlyRate.multiply(input.overtimeHours).multiply(OVERTIME_MULTIPLIER)
-        val overtimePay = Money.of(overtimeRaw.setScale(MONEY_SCALE, RoundingMode.HALF_UP))
+        val overtimePay = Money.of(overtimeRaw.setScale(Money.INTERNAL_SCALE, Money.ROUNDING_MODE))
 
         val grossPay = input.baseSalary + input.allowances + overtimePay
 
-        val dailyRate = input.baseSalary.normalized.divide(STANDARD_WORK_DAYS, 6, RoundingMode.HALF_UP)
+        val dailyRate = input.baseSalary.normalized.divide(STANDARD_WORK_DAYS, 6, Money.ROUNDING_MODE)
         val absentDeductionRaw = dailyRate.multiply(BigDecimal(input.absentDays))
-        val absentDeduction = Money.of(absentDeductionRaw.setScale(MONEY_SCALE, RoundingMode.HALF_UP))
+        val absentDeduction = Money.of(absentDeductionRaw.setScale(Money.INTERNAL_SCALE, Money.ROUNDING_MODE))
         val totalDeductions = absentDeduction + input.additionalDeductions
 
         val earnedAfterDeduction = grossPay - totalDeductions
@@ -60,7 +58,7 @@ object PayrollCalculator {
 
         val taxRaw = taxableIncome.normalized
             .multiply(input.taxRatePercent)
-            .divide(HUNDRED, MONEY_SCALE, RoundingMode.HALF_UP)
+            .divide(Money.ONE_HUNDRED, Money.INTERNAL_SCALE, Money.ROUNDING_MODE)
         val taxWithholding = Money.of(taxRaw)
 
         val rawNet = taxableIncome - taxWithholding

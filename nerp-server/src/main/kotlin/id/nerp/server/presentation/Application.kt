@@ -159,8 +159,8 @@ fun Application.nerpModule(
                 single { ReportingBiService(get(), get(), get(), get()) }
                 single { HrmService(get(), get(), get(), get(), get(), get()) }
                 single { BackupRestoreService(get(), get(), get(), get(), get()) }
-                single { OfflineSyncService(get(), get(), get(), get(), get(), get(), get()) }
-                single { HardeningAdminService(get(), get(), get(), get(), get()) }
+                single { OfflineSyncService(get(), get(), get(), get(), get(), get()) }
+                single { HardeningAdminService(get(), get(), get(), get(), get(), get()) }
             },
         )
     }

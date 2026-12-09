@@ -82,7 +82,7 @@ data class Money(
         const val DEFAULT_CURRENCY: String = "IDR"
         const val INTERNAL_SCALE: Int = 4
         val ROUNDING_MODE: RoundingMode = RoundingMode.HALF_UP
-        private val ONE_HUNDRED = BigDecimal("100")
+        val ONE_HUNDRED: BigDecimal = BigDecimal("100")
 
         val ZERO: Money = of(BigDecimal.ZERO)
 

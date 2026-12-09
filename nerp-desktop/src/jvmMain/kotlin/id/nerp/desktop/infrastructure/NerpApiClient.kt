@@ -876,22 +876,15 @@ class NerpApiClient(
         call: suspend (String) -> Pair<HttpStatusCode, ApiResponse<T>>,
     ): ApiResponse<T> {
         val token = accessToken ?: throw ApiClientException("AUTH_REQUIRED", "Sesi tidak aktif.", 401)
-        val (status, body) = call(token)
+        var (status, body) = call(token)
         if (status == HttpStatusCode.Unauthorized && refreshToken != null) {
             rotateRefreshToken()
             val refreshed = accessToken ?: throw ApiClientException("AUTH_REQUIRED", "Sesi berakhir.", 401)
-            val (retryStatus, retryBody) = call(refreshed)
-            if (!retryBody.success) {
-                val err = retryBody.error
-                throw ApiClientException(err?.code ?: "API_ERROR", err?.message ?: "Permintaan gagal.", retryStatus.value)
-            }
-            return retryBody
+            val retried = call(refreshed)
+            status = retried.first
+            body = retried.second
         }
-        if (!body.success) {
-            val err = body.error
-            throw ApiClientException(err?.code ?: "API_ERROR", err?.message ?: "Permintaan gagal.", status.value)
-        }
-        return body
+        return assertSuccess(body, status.value)
     }
 
     private suspend fun rotateRefreshToken() {
@@ -906,12 +899,23 @@ class NerpApiClient(
         refreshToken = rotated.refreshToken
     }
 
+    private fun <T> assertSuccess(envelope: ApiResponse<T>, statusCode: Int = 200): ApiResponse<T> {
+        if (!envelope.success) {
+            val err = envelope.error
+            throw ApiClientException(
+                code = err?.code ?: "API_ERROR",
+                message = err?.message ?: "Permintaan gagal.",
+                statusCode = statusCode,
+            )
+        }
+        return envelope
+    }
+
     private fun <T> unwrap(envelope: ApiResponse<T>, statusCode: Int = 200): T {
-        if (envelope.success && envelope.data != null) return envelope.data!!
-        val err = envelope.error
-        throw ApiClientException(
-            code = err?.code ?: "API_ERROR",
-            message = err?.message ?: "Gagal memproses respons server.",
+        val ok = assertSuccess(envelope, statusCode)
+        return ok.data ?: throw ApiClientException(
+            code = "API_ERROR",
+            message = "Gagal memproses respons server.",
             statusCode = statusCode,
         )
     }

@@ -296,7 +296,10 @@ data class WorkspaceState(
     val activeLicense: ActiveLicenseSummaryDto? = null,
     val localHardwareFingerprint: String = HardwareFingerprintProvider.currentFingerprint(),
     val licenseStatusMessage: String? = null,
-)
+) {
+    /** Mengembalikan cabang terpilih di TopBar, atau cabang pertama yang dimiliki user bila mode Semua Cabang aktif. */
+    fun effectiveBranchId(): String = activeBranchId ?: user.branches.firstOrNull()?.id.orEmpty()
+}
 
 class RootComponent(
     componentContext: ComponentContext,
@@ -1256,7 +1259,7 @@ class RootComponent(
 
     fun createEmployee(empNo: String, fullName: String, positionId: String, baseSalary: String, allowance: String) {
         val state = _workspaceState.value ?: return
-        val branchId = state.activeBranchId ?: state.user.branches.firstOrNull()?.id ?: return
+        val branchId = state.effectiveBranchId().ifEmpty { return }
         scope.launch {
             _workspaceState.update { it?.copy(blockingOverlayMessage = "Menyimpan data karyawan...", errorMessage = null) }
             runCatching {
@@ -1295,7 +1298,7 @@ class RootComponent(
 
     fun createCurrentMonthPayroll() {
         val state = _workspaceState.value ?: return
-        val branchId = state.activeBranchId ?: state.user.branches.firstOrNull()?.id ?: return
+        val branchId = state.effectiveBranchId().ifEmpty { return }
         val today = LocalDate.now()
         scope.launch {
             _workspaceState.update { it?.copy(blockingOverlayMessage = "Menghitung draft payroll cabang...", errorMessage = null) }

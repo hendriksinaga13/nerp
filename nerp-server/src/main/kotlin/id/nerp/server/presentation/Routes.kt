@@ -138,31 +138,14 @@ fun Application.configureNerpRoutes() {
 
                 route("/admin") {
                     get("/branches") {
-                        val principal = call.requirePrincipal()
-                        principal.requirePermission(Permission.ADMIN_BRANCH_VIEW)
-                        val page = call.request.queryParameters["page"]?.toIntOrNull() ?: 1
-                        val size = call.request.queryParameters["size"]?.toIntOrNull() ?: 50
+                        val principal = call.requirePermission(Permission.ADMIN_BRANCH_VIEW)
                         val sort = call.request.queryParameters["sort"] ?: "code:asc"
-                        val q = call.request.queryParameters["q"]
-                        val res = adminService.listBranches(principal, q, page, size, sort)
-                        call.respond(
-                            ApiResponse.ok(
-                                res.items,
-                                ResponseMeta(
-                                    page = res.page,
-                                    pageSize = res.pageSize,
-                                    totalItems = res.totalItems,
-                                    totalPages = res.totalPages,
-                                    sort = res.sort,
-                                    requestId = call.callId,
-                                ),
-                            ),
-                        )
+                        val res = adminService.listBranches(principal, call.queryParam(), call.pageParam(), call.sizeParam(), sort)
+                        call.respondPaged(res)
                     }
 
                     post("/branches") {
-                        val principal = call.requirePrincipal()
-                        principal.requirePermission(Permission.ADMIN_BRANCH_CREATE)
+                        val principal = call.requirePermission(Permission.ADMIN_BRANCH_CREATE)
                         val req = call.receive<CreateBranchRequest>()
                         val created = adminService.createBranch(req, call.toRequestContext(principal))
                         call.respond(
@@ -172,31 +155,14 @@ fun Application.configureNerpRoutes() {
                     }
 
                     get("/users") {
-                        val principal = call.requirePrincipal()
-                        principal.requirePermission(Permission.ADMIN_USER_VIEW)
-                        val page = call.request.queryParameters["page"]?.toIntOrNull() ?: 1
-                        val size = call.request.queryParameters["size"]?.toIntOrNull() ?: 50
+                        val principal = call.requirePermission(Permission.ADMIN_USER_VIEW)
                         val sort = call.request.queryParameters["sort"] ?: "username:asc"
-                        val q = call.request.queryParameters["q"]
-                        val res = adminService.listUsers(principal, q, page, size, sort)
-                        call.respond(
-                            ApiResponse.ok(
-                                res.items,
-                                ResponseMeta(
-                                    page = res.page,
-                                    pageSize = res.pageSize,
-                                    totalItems = res.totalItems,
-                                    totalPages = res.totalPages,
-                                    sort = res.sort,
-                                    requestId = call.callId,
-                                ),
-                            ),
-                        )
+                        val res = adminService.listUsers(principal, call.queryParam(), call.pageParam(), call.sizeParam(), sort)
+                        call.respondPaged(res)
                     }
 
                     post("/users") {
-                        val principal = call.requirePrincipal()
-                        principal.requirePermission(Permission.ADMIN_USER_CREATE)
+                        val principal = call.requirePermission(Permission.ADMIN_USER_CREATE)
                         val req = call.receive<CreateUserRequest>()
                         val created = adminService.createUser(req, call.toRequestContext(principal))
                         call.respond(
@@ -206,53 +172,21 @@ fun Application.configureNerpRoutes() {
                     }
 
                     get("/roles") {
-                        val principal = call.requirePrincipal()
-                        principal.requirePermission(Permission.ADMIN_ROLE_VIEW)
+                        call.requirePermission(Permission.ADMIN_ROLE_VIEW)
                         val roles = adminService.listRoles()
                         call.respond(ApiResponse.ok(roles, ResponseMeta(requestId = call.callId)))
                     }
 
                     get("/audit-logs") {
-                        val principal = call.requirePrincipal()
-                        principal.requirePermission(Permission.ADMIN_AUDIT_VIEW)
-                        val page = call.request.queryParameters["page"]?.toIntOrNull() ?: 1
-                        val size = call.request.queryParameters["size"]?.toIntOrNull() ?: 50
+                        call.requirePermission(Permission.ADMIN_AUDIT_VIEW)
                         val module = call.request.queryParameters["module"]
                         val action = call.request.queryParameters["action"]
                         val documentId = call.request.queryParameters["documentId"]
-                        val res = adminService.listAuditLogs(module, action, documentId, page, size)
-                        call.respond(
-                            ApiResponse.ok(
-                                res.items,
-                                ResponseMeta(
-                                    page = res.page,
-                                    pageSize = res.pageSize,
-                                    totalItems = res.totalItems,
-                                    totalPages = res.totalPages,
-                                    sort = res.sort,
-                                    requestId = call.callId,
-                                ),
-                            ),
-                        )
+                        val res = adminService.listAuditLogs(module, action, documentId, call.pageParam(), call.sizeParam())
+                        call.respondPaged(res)
                     }
                 }
             }
         }
     }
 }
-
-private fun ApplicationCall.requirePrincipal(): AuthPrincipal =
-    principal<NerpJwtPrincipal>()?.principal
-        ?: throw ForbiddenException(message = "Konteks autentikasi tidak ditemukan.")
-
-private fun AuthPrincipal.requirePermission(permission: Permission) {
-    if (!hasPermission(permission.code)) {
-        throw ForbiddenException(message = "Izin '${permission.code}' diperlukan untuk tindakan ini.")
-    }
-}
-
-private fun ApplicationCall.toRequestContext(principal: AuthPrincipal?): RequestContext = RequestContext(
-    principal = principal,
-    ipAddress = request.origin.remoteAddress,
-    requestId = callId ?: "unknown",
-)

@@ -58,8 +58,8 @@ class AccountingService(
     private val sequenceRepo: DocumentSequenceRepository,
     private val auditRepo: AuditLogRepository,
 ) {
-    private val json = Json { encodeDefaults = true }
-    private val ymFmt = DateTimeFormatter.ofPattern("yyyyMM")
+    private val json get() = NerpServiceSupport.json
+    private val ymFmt get() = NerpServiceSupport.yearMonthFmt
 
     // =========================================================================
     // Accounting Period Management & Closing Lock
@@ -1203,23 +1203,5 @@ class AccountingService(
         docId: String,
         after: String,
         before: String? = null,
-    ) {
-        val p = ctx.principal
-        auditRepo.append(
-            AuditLogRecord(
-                id = UUID.randomUUID(),
-                occurredAt = OffsetDateTime.now(ZoneOffset.UTC),
-                userId = p?.userId,
-                username = p?.username,
-                ipAddress = ctx.ipAddress,
-                sessionId = p?.sessionId,
-                module = module,
-                action = action,
-                documentId = docId,
-                beforeValue = before,
-                afterValue = after,
-                result = "SUCCESS",
-            ),
-        )
-    }
+    ) = auditRepo.appendForContext(ctx, module, action, docId, after = after, before = before)
 }

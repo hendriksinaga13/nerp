@@ -49,14 +49,13 @@ import java.util.UUID
  */
 class OfflineSyncService(
     private val tx: JooqTransactionManager,
-    private val catalogRepo: MasterCatalogRepository,
     private val partnerRepo: MasterPartnerOrgRepository,
     private val catalogService: MasterCatalogService,
     private val salesService: SalesService,
     private val dashboardKpiService: DashboardKpiService,
     private val auditRepo: AuditLogRepository,
 ) {
-    private val json = Json { encodeDefaults = true; ignoreUnknownKeys = true }
+    private val json get() = NerpServiceSupport.json
 
     @Serializable
     private data class ServerConflictSnapshot(
@@ -533,26 +532,8 @@ class OfflineSyncService(
         createdAt = r.get("created_at", OffsetDateTime::class.java).toString(),
     )
 
-    private fun parseUuid(v: String, field: String): UUID =
-        runCatching { UUID.fromString(v.trim()) }.getOrElse { throw ValidationException("$field tidak valid.") }
+    private fun parseUuid(v: String, field: String): UUID = NerpServiceSupport.parseUuid(v, field)
 
-    private fun appendAudit(ctx: RequestContext, module: String, action: String, docId: String, after: String) {
-        val p = ctx.principal
-        auditRepo.append(
-            AuditLogRecord(
-                id = UUID.randomUUID(),
-                occurredAt = OffsetDateTime.now(ZoneOffset.UTC),
-                userId = p?.userId,
-                username = p?.username,
-                ipAddress = ctx.ipAddress,
-                sessionId = p?.sessionId,
-                module = module,
-                action = action,
-                documentId = docId,
-                beforeValue = null,
-                afterValue = after,
-                result = "SUCCESS",
-            ),
-        )
-    }
+    private fun appendAudit(ctx: RequestContext, module: String, action: String, docId: String, after: String) =
+        auditRepo.appendForContext(ctx, module, action, docId, after = after)
 }

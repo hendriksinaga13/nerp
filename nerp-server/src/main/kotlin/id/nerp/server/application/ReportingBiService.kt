@@ -68,7 +68,7 @@ class ReportingBiService(
     private val treasuryReportService: FinanceTreasuryReportService,
     private val auditRepo: AuditLogRepository,
 ) {
-    private val json = Json { encodeDefaults = true }
+    private val json get() = NerpServiceSupport.json
     @Volatile
     private var scheduler: Scheduler? = null
 
@@ -1007,39 +1007,8 @@ class ReportingBiService(
         columnExpr: String,
         where: StringBuilder,
         args: MutableList<Any>,
-    ) {
-        if (!requestedBranchId.isNullOrBlank()) {
-            val bid = parseUuid(requestedBranchId, "branchId")
-            if (!principal.canAccessBranch(bid)) throw BranchAccessDeniedException()
-            where.append("AND $columnExpr = ? ")
-            args.add(bid)
-        } else if (!principal.isSuperAdmin) {
-            if (principal.branchIds.isEmpty()) {
-                where.append("AND 1=0 ")
-            } else {
-                where.append("AND $columnExpr IN (${principal.branchIds.joinToString(",") { "?" }}) ")
-                args.addAll(principal.branchIds)
-            }
-        }
-    }
+    ) = NerpServiceSupport.applyBranchFilter(principal, requestedBranchId, columnExpr, where, args)
 
-    private fun appendAudit(ctx: RequestContext, module: String, action: String, docId: String, after: String) {
-        val p = ctx.principal
-        auditRepo.append(
-            AuditLogRecord(
-                id = UUID.randomUUID(),
-                occurredAt = OffsetDateTime.now(ZoneOffset.UTC),
-                userId = p?.userId,
-                username = p?.username,
-                ipAddress = ctx.ipAddress,
-                sessionId = p?.sessionId,
-                module = module,
-                action = action,
-                documentId = docId,
-                beforeValue = null,
-                afterValue = after,
-                result = "SUCCESS",
-            ),
-        )
-    }
+    private fun appendAudit(ctx: RequestContext, module: String, action: String, docId: String, after: String) =
+        auditRepo.appendForContext(ctx, module, action, docId, after = after)
 }

@@ -3,10 +3,9 @@ package id.nerp.server.application
 import id.nerp.license.HardwareFingerprintProvider
 import id.nerp.license.LicenseCrypto
 import id.nerp.license.LicenseVerificationResult
-import id.nerp.server.domain.AuditLogRecord
 import id.nerp.server.domain.AuditLogRepository
 import id.nerp.server.domain.AuthPrincipal
-import id.nerp.server.domain.BranchAccessDeniedException
+import id.nerp.server.domain.AuthTokenRepository
 import id.nerp.server.domain.DomainException
 import id.nerp.server.domain.NotFoundException
 import id.nerp.server.domain.RequestContext
@@ -25,7 +24,6 @@ import id.nerp.shared.dto.SystemConfigDto
 import id.nerp.shared.dto.UpdateSystemConfigRequest
 import kotlinx.datetime.Instant
 import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
@@ -43,10 +41,11 @@ class HardeningAdminService(
     private val config: ServerConfig,
     private val tx: JooqTransactionManager,
     private val systemRepo: SystemRepository,
+    private val tokenRepo: AuthTokenRepository,
     private val dashboardKpiService: DashboardKpiService,
     private val auditRepo: AuditLogRepository,
 ) {
-    private val json = Json { encodeDefaults = true }
+    private val json get() = NerpServiceSupport.json
 
     // =========================================================================
     // 1. System Configuration Management
@@ -150,13 +149,9 @@ class HardeningAdminService(
     }
 
     fun revokeSessionFamily(familyIdStr: String, ctx: RequestContext): Int {
-        val familyId = runCatching { UUID.fromString(familyIdStr.trim()) }
-            .getOrElse { throw ValidationException("familyId tidak valid.") }
+        val familyId = NerpServiceSupport.parseUuid(familyIdStr, "familyId")
         return tx.inTransaction {
-            val affected = tx.dsl().execute(
-                "UPDATE refresh_tokens SET revoked_at = NOW() WHERE family_id = ? AND revoked_at IS NULL",
-                familyId,
-            )
+            val affected = tokenRepo.revokeFamily(familyId, OffsetDateTime.now(ZoneOffset.UTC))
             if (affected == 0) throw NotFoundException("Sesi aktif dengan familyId tersebut tidak ditemukan.")
             appendAudit(ctx, "AUTH_SESSION", "REVOKE", familyId.toString(), """{"revokedTokens":$affected}""")
             affected
@@ -209,30 +204,14 @@ class HardeningAdminService(
             )
         }
 
-        val requestedBranch = branchIdStr?.takeIf { it.isNotBlank() }?.let { raw ->
-            val bid = runCatching { UUID.fromString(raw) }.getOrElse { throw ValidationException("Format branchId tidak valid.") }
-            if (!principal.canAccessBranch(bid)) throw BranchAccessDeniedException("Tidak berhak mengakses cabang $raw.")
-            bid
-        }
-
-        // 2. Unresolved Offline Sync Conflicts (branch-scoped)
-        val syncSql = StringBuilder(
-            """
-            SELECT id, device_id, entity_type, conflict_reason, created_at
-            FROM offline_sync_events
-            WHERE status = 'CONFLICT_REVIEW'
-            """.trimIndent(),
-        )
+        // 2. Unresolved Offline Sync Conflicts (branch-scoped via shared NerpServiceSupport)
+        val syncWhere = StringBuilder("WHERE status = 'CONFLICT_REVIEW' ")
         val syncParams = mutableListOf<Any>()
-        if (requestedBranch != null) {
-            syncSql.append(" AND branch_id = ?")
-            syncParams += requestedBranch
-        } else if (!principal.isSuperAdmin && principal.branchIds.isNotEmpty()) {
-            syncSql.append(" AND branch_id IN (${principal.branchIds.joinToString(",") { "?" }})")
-            syncParams.addAll(principal.branchIds)
-        }
-        syncSql.append(" ORDER BY created_at DESC LIMIT 25")
-        val syncConflicts = tx.dsl().fetch(syncSql.toString(), *syncParams.toTypedArray())
+        NerpServiceSupport.applyBranchFilter(principal, branchIdStr, "branch_id", syncWhere, syncParams)
+        val syncConflicts = tx.dsl().fetch(
+            "SELECT id, device_id, entity_type, conflict_reason, created_at FROM offline_sync_events $syncWhere ORDER BY created_at DESC LIMIT 25",
+            *syncParams.toTypedArray(),
+        )
         syncConflicts.forEach { r ->
             val id = r.get("id", UUID::class.java).toString()
             items += NotificationItemDto(
@@ -247,25 +226,14 @@ class HardeningAdminService(
             )
         }
 
-        // 3. Pending HRM Leave Approvals (branch-scoped)
-        val leaveSql = StringBuilder(
-            """
-            SELECT l.id, e.full_name, l.leave_type, l.start_date, l.end_date, l.created_at
-            FROM leave_requests l
-            JOIN employees e ON e.id = l.employee_id
-            WHERE l.status = 'PENDING'
-            """.trimIndent(),
-        )
+        // 3. Pending HRM Leave Approvals (branch-scoped via shared NerpServiceSupport)
+        val leaveWhere = StringBuilder("WHERE l.status = 'PENDING' ")
         val leaveParams = mutableListOf<Any>()
-        if (requestedBranch != null) {
-            leaveSql.append(" AND e.branch_id = ?")
-            leaveParams += requestedBranch
-        } else if (!principal.isSuperAdmin && principal.branchIds.isNotEmpty()) {
-            leaveSql.append(" AND e.branch_id IN (${principal.branchIds.joinToString(",") { "?" }})")
-            leaveParams.addAll(principal.branchIds)
-        }
-        leaveSql.append(" ORDER BY l.created_at DESC LIMIT 20")
-        val pendingLeaves = tx.dsl().fetch(leaveSql.toString(), *leaveParams.toTypedArray())
+        NerpServiceSupport.applyBranchFilter(principal, branchIdStr, "e.branch_id", leaveWhere, leaveParams)
+        val pendingLeaves = tx.dsl().fetch(
+            "SELECT l.id, e.full_name, l.leave_type, l.start_date, l.end_date, l.created_at FROM leave_requests l JOIN employees e ON e.id = l.employee_id $leaveWhere ORDER BY l.created_at DESC LIMIT 20",
+            *leaveParams.toTypedArray(),
+        )
         pendingLeaves.forEach { r ->
             val id = r.get("id", UUID::class.java).toString()
             items += NotificationItemDto(
@@ -426,46 +394,33 @@ class HardeningAdminService(
         }
     }
 
-    fun enforceBranchQuota() {
-        val summary = getActiveLicenseSummary()
-        val strictMode = systemRepo.getConfig("require_active_license")?.equals("true", ignoreCase = true) == true
-        if (summary.status == "UNLICENSED") {
-            if (strictMode) {
-                throw DomainException(ErrorCode.LICENSE_INVALID, 403, "Lisensi NERP Enterprise wajib diaktifkan sebelum menambah cabang.")
-            }
-            return
-        }
-        if (summary.status != "ACTIVE") {
-            throw DomainException(ErrorCode.LICENSE_INVALID, 403, "Operasi ditolak karena status lisensi ${summary.status}: ${summary.message}")
-        }
-        val maxBranches = summary.maxBranches ?: return
-        if (summary.currentBranches >= maxBranches) {
-            throw DomainException(
-                ErrorCode.LICENSE_INVALID,
-                403,
-                "Kuota cabang lisensi tercapai (${summary.currentBranches}/$maxBranches). Hubungi developer untuk upgrade lisensi.",
-            )
-        }
-    }
+    fun enforceBranchQuota() = enforceQuota("cabang", { it.currentBranches }, { it.maxBranches })
 
-    fun enforceUserQuota() {
+    fun enforceUserQuota() = enforceQuota("pengguna", { it.currentUsers }, { it.maxUsers })
+
+    private fun enforceQuota(
+        resourceLabel: String,
+        currentSelector: (ActiveLicenseSummaryDto) -> Int,
+        maxSelector: (ActiveLicenseSummaryDto) -> Int?,
+    ) {
         val summary = getActiveLicenseSummary()
         val strictMode = systemRepo.getConfig("require_active_license")?.equals("true", ignoreCase = true) == true
         if (summary.status == "UNLICENSED") {
             if (strictMode) {
-                throw DomainException(ErrorCode.LICENSE_INVALID, 403, "Lisensi NERP Enterprise wajib diaktifkan sebelum menambah pengguna.")
+                throw DomainException(ErrorCode.LICENSE_INVALID, 403, "Lisensi NERP Enterprise wajib diaktifkan sebelum menambah $resourceLabel.")
             }
             return
         }
         if (summary.status != "ACTIVE") {
             throw DomainException(ErrorCode.LICENSE_INVALID, 403, "Operasi ditolak karena status lisensi ${summary.status}: ${summary.message}")
         }
-        val maxUsers = summary.maxUsers ?: return
-        if (summary.currentUsers >= maxUsers) {
+        val maxAllowed = maxSelector(summary) ?: return
+        val current = currentSelector(summary)
+        if (current >= maxAllowed) {
             throw DomainException(
                 ErrorCode.LICENSE_INVALID,
                 403,
-                "Kuota pengguna lisensi tercapai (${summary.currentUsers}/$maxUsers). Hubungi developer untuk upgrade lisensi.",
+                "Kuota $resourceLabel lisensi tercapai ($current/$maxAllowed). Hubungi developer untuk upgrade lisensi.",
             )
         }
     }
@@ -477,23 +432,5 @@ class HardeningAdminService(
         docId: String,
         after: String,
         before: String? = null,
-    ) {
-        val p = ctx.principal
-        auditRepo.append(
-            AuditLogRecord(
-                id = UUID.randomUUID(),
-                occurredAt = OffsetDateTime.now(ZoneOffset.UTC),
-                userId = p?.userId,
-                username = p?.username,
-                ipAddress = ctx.ipAddress,
-                sessionId = p?.sessionId,
-                module = module,
-                action = action,
-                documentId = docId,
-                beforeValue = before,
-                afterValue = after,
-                result = "SUCCESS",
-            ),
-        )
-    }
+    ) = auditRepo.appendForContext(ctx, module, action, docId, after = after, before = before)
 }

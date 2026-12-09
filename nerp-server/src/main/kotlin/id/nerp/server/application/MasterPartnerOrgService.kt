@@ -59,7 +59,7 @@ class MasterPartnerOrgService(
     private val branchRepo: BranchRepository,
     private val auditRepo: AuditLogRepository,
 ) {
-    private val json = Json { encodeDefaults = true }
+    private val json get() = NerpServiceSupport.json
 
     // --- Customer Groups ---
     fun listCustomerGroups(): List<CustomerGroupDto> = repo.findCustomerGroups().map(::toCustomerGroupDto)
@@ -444,25 +444,7 @@ class MasterPartnerOrgService(
         docId: String,
         before: String?,
         after: String?,
-    ) {
-        val p = ctx.principal
-        auditRepo.append(
-            AuditLogRecord(
-                id = UUID.randomUUID(),
-                occurredAt = OffsetDateTime.now(ZoneOffset.UTC),
-                userId = p?.userId,
-                username = p?.username,
-                ipAddress = ctx.ipAddress,
-                sessionId = p?.sessionId,
-                module = module,
-                action = action,
-                documentId = docId,
-                beforeValue = before,
-                afterValue = after,
-                result = "SUCCESS",
-            ),
-        )
-    }
+    ) = auditRepo.appendForContext(ctx, module, action, docId, after = after, before = before)
 
     private fun toCustomerGroupDto(e: CustomerGroupEntity) = CustomerGroupDto(
         e.id.toString(), e.code, e.name, e.defaultDiscountPercent.toPlainString(), e.isActive, e.version,

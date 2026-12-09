@@ -19,8 +19,6 @@ import java.util.UUID
 class IdempotencyService(
     private val tx: JooqTransactionManager,
 ) {
-    private val json = Json { encodeDefaults = true; ignoreUnknownKeys = true }
-
     fun <T> execute(
         idempotencyKey: String?,
         userId: UUID?,
@@ -34,7 +32,7 @@ class IdempotencyService(
             return action()
         }
         val key = idempotencyKey.trim()
-        val requestHash = sha256(canonicalPayload)
+        val requestHash = NerpServiceSupport.sha256Hex(canonicalPayload)
 
         return tx.inTransaction {
             val existing = tx.dsl().fetchOne(
@@ -50,11 +48,11 @@ class IdempotencyService(
                     )
                 }
                 val storedBody = existing.get("response_body", JSONB::class.java).data()
-                return@inTransaction json.decodeFromString(serializer, storedBody)
+                return@inTransaction NerpServiceSupport.json.decodeFromString(serializer, storedBody)
             }
 
             val result = action()
-            val bodyJson = json.encodeToString(serializer, result)
+            val bodyJson = NerpServiceSupport.json.encodeToString(serializer, result)
             tx.dsl().execute(
                 """
                 INSERT INTO idempotency_keys (idempotency_key, user_id, endpoint, request_hash, response_status, response_body, created_at, expires_at)
@@ -69,10 +67,5 @@ class IdempotencyService(
             )
             result
         }
-    }
-
-    private fun sha256(text: String): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
-        return digest.joinToString("") { "%02x".format(it) }
     }
 }

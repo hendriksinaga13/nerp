@@ -38,7 +38,7 @@ class AdminService(
     private val passwordHasher: PasswordHasher,
     private val hardeningAdminService: HardeningAdminService? = null,
 ) {
-    private val json = Json { encodeDefaults = true }
+    private val json get() = NerpServiceSupport.json
 
     fun listBranches(
         principal: AuthPrincipal,
