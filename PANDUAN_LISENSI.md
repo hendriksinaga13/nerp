@@ -9,15 +9,18 @@ Bayangkan sistem lisensi NERP seperti **Gembok & Kunci**:
 
 ## Cara Pakai Hanya 3 Langkah (Tanpa Hafal Perintah)
 
-### Langkah 1 — Jalankan Aplikasi Penerbit Lisensi (Klik 2x)
+### Langkah 1 — Buka Aplikasi Penerbit Lisensi (Pilih Salah Satu)
+
+#### Opsi A — Paling Simpel (1 File HTML, Tanpa Install JDK/Gradle, 100% Offline)
+- Cukup klik 2x file **[`tools/nerp-license-generator.html`](tools/nerp-license-generator.html)** — langsung terbuka di browser (Chrome / Edge / Firefox / Safari), bisa disimpan di desktop atau flashdisk!
+- Saat pertama dibuka, kunci Ed25519 otomatis dibuat dan disimpan di browser. Jangan lupa klik **"Backup Private Key"** untuk mengunduh cadangan `vendor_private.key` (dan Anda juga bisa mengimpor `vendor-keys/vendor_private.key` kapan saja di tab **3. Kunci & Riwayat**).
+
+#### Opsi B — Aplikasi Desktop / Terminal via Repo (`vendor-keys/`)
 - **Di Windows**: klik 2x file **`terbitkan-lisensi.bat`**
 - **Di Linux / macOS**: jalankan **`./terbitkan-lisensi.sh`**
+- Program otomatis menginisialisasi folder `vendor-keys/` berisi `vendor_private.key` (rahasia) dan `client-server.env` (`NERP_LICENSE_PUBLIC_KEY=...`).
 
-Saat pertama kali dibuka, program **otomatis menginisialisasi** folder `vendor-keys/` di laptop Anda berisi:
-- `vendor-keys/vendor_private.key` → **RAHASIA**, simpan & backup pribadi di tempat aman (Google Drive pribadi / password manager).
-- `vendor-keys/client-server.env` → berisi 1 baris `NERP_LICENSE_PUBLIC_KEY=...` siap tempel untuk server klien.
-
-> Jika dijalankan di terminal tanpa layar grafis (SSH), program otomatis berpindah ke **Mode Tanya-Jawab Bahasa Indonesia** — Anda cukup mengetik nama PT & pilih paket 1–5!
+> Kedua opsi (HTML Offline & Desktop/CLI) menggunakan kriptografi **Ed25519 PKCS#8 / X.509** yang **100% identik** — kunci dan tokennya saling kompatibel sepenuhnya dengan `nerp-server`!
 
 ---
 

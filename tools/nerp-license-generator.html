@@ -1,0 +1,1248 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="light">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="NERP Enterprise Standalone License Generator — Penerbit & Verifikator Lisensi Ed25519 100% Offline, tanpa instalasi." />
+  <title>NERP License Generator — Penerbit Lisensi Enterprise (Offline)</title>
+  <style>
+    :root {
+      --bg: #f5f7fa;
+      --surface: #ffffff;
+      --surface-subtle: #f8fafc;
+      --border: #e2e8f0;
+      --border-strong: #cbd5e1;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --text-subtle: #64748b;
+      --brand: #0a1f44;
+      --brand-hover: #132d5e;
+      --brand-text: #ffffff;
+      --accent: #d97706;
+      --accent-soft: #fef3c7;
+      --accent-text: #92400e;
+      --success: #047857;
+      --success-bg: #ecfdf5;
+      --success-border: #a7f3d0;
+      --warning: #b45309;
+      --warning-bg: #fffbeb;
+      --warning-border: #fde68a;
+      --error: #be123c;
+      --error-bg: #fff1f2;
+      --error-border: #fecdd3;
+      --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+      --shadow-md: 0 8px 24px -10px rgba(10, 31, 68, 0.14);
+      --radius: 12px;
+      --radius-sm: 8px;
+      --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+    }
+
+    [data-theme="dark"] {
+      --bg: #0b1220;
+      --surface: #111b2e;
+      --surface-subtle: #0e1726;
+      --border: #1e2d47;
+      --border-strong: #314569;
+      --text: #f1f5f9;
+      --text-muted: #94a3b8;
+      --text-subtle: #64748b;
+      --brand: #f59e0b;
+      --brand-hover: #d97706;
+      --brand-text: #0b1220;
+      --accent: #f59e0b;
+      --accent-soft: rgba(245, 158, 11, 0.14);
+      --accent-text: #fcd34d;
+      --success: #34d399;
+      --success-bg: rgba(16, 185, 129, 0.12);
+      --success-border: rgba(52, 211, 153, 0.28);
+      --warning: #fbbf24;
+      --warning-bg: rgba(245, 158, 11, 0.12);
+      --warning-border: rgba(251, 191, 36, 0.28);
+      --error: #fb7185;
+      --error-bg: rgba(244, 63, 94, 0.12);
+      --error-border: rgba(251, 113, 133, 0.28);
+      --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+      --shadow-md: 0 12px 28px -12px rgba(0, 0, 0, 0.55);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .app-shell {
+      max-width: 1080px;
+      margin: 0 auto;
+      padding: 24px 20px 56px;
+    }
+
+    /* Header */
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 18px;
+    }
+    .brand-group { display: flex; align-items: center; gap: 12px; min-width: 0; }
+    .brand-mark {
+      width: 40px; height: 40px; border-radius: 10px;
+      background: #0a1f44; color: #ffffff;
+      display: grid; place-items: center;
+      font-weight: 800; font-size: 18px; letter-spacing: -0.02em;
+      flex-shrink: 0;
+      box-shadow: inset 0 -2px 0 #f58a1f;
+    }
+    .brand-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .brand-title-row h1 {
+      margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -0.02em;
+    }
+    .status-chip {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 2px 10px; border-radius: 999px;
+      font-size: 12px; font-weight: 600;
+      color: var(--success); background: var(--success-bg);
+      border: 1px solid var(--success-border);
+    }
+    .brand-sub { margin: 2px 0 0; font-size: 12.5px; color: var(--text-muted); }
+    .topbar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+    /* Tabs */
+    .tabs {
+      display: flex;
+      gap: 6px;
+      overflow-x: auto;
+      padding-bottom: 12px;
+      margin-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+    }
+    .tab-btn {
+      appearance: none;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-muted);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 8px 14px;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    }
+    .tab-btn:hover { background: var(--surface); border-color: var(--border); color: var(--text); }
+    .tab-btn.active {
+      background: var(--brand);
+      color: var(--brand-text);
+      border-color: var(--brand);
+    }
+
+    /* Buttons */
+    .btn {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 8px 14px;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: background 0.15s ease, border-color 0.15s ease, transform 0.08s ease;
+      text-decoration: none;
+    }
+    .btn:hover { border-color: var(--border-strong); background: var(--surface-subtle); }
+    .btn:active { transform: translateY(1px); }
+    .btn-primary {
+      background: var(--brand);
+      color: var(--brand-text);
+      border-color: var(--brand);
+    }
+    .btn-primary:hover { background: var(--brand-hover); border-color: var(--brand-hover); }
+    .btn-lg { width: 100%; padding: 11px 16px; font-size: 14px; }
+    .btn-danger { color: var(--error); border-color: var(--error-border); background: var(--error-bg); }
+    .btn-danger:hover { border-color: var(--error); }
+    .btn-sm { padding: 5px 10px; font-size: 12px; }
+    .btn-link {
+      appearance: none; border: none; background: transparent; padding: 0;
+      color: var(--accent); font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .btn-link:hover { text-decoration: underline; }
+
+    /* Cards & Layout */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px 20px;
+      box-shadow: var(--shadow-sm);
+    }
+    .stack { display: flex; flex-direction: column; gap: 16px; }
+    .grid-main {
+      display: grid;
+      grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+      gap: 16px;
+      align-items: start;
+    }
+    @media (max-width: 860px) {
+      .grid-main { grid-template-columns: 1fr; }
+    }
+    .section-title { margin: 0; font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
+    .section-desc { margin: 3px 0 0; font-size: 12.5px; color: var(--text-muted); }
+
+    /* Step 1 Banner */
+    .env-bar-header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 10px; margin-bottom: 10px;
+    }
+    .step-kicker {
+      font-size: 11.5px; font-weight: 700; text-transform: uppercase;
+      letter-spacing: 0.05em; color: var(--accent);
+    }
+    .code-box {
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 10px 12px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--text);
+      overflow-x: auto;
+      white-space: nowrap;
+      user-select: all;
+    }
+    .code-wrap { white-space: pre-wrap; word-break: break-all; }
+
+    /* Forms */
+    .field { display: flex; flex-direction: column; gap: 6px; }
+    .field label { font-size: 12.5px; font-weight: 600; color: var(--text); }
+    .field label.muted { color: var(--text-muted); font-weight: 500; }
+    .input, .textarea {
+      width: 100%;
+      background: var(--surface-subtle);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 9px 12px;
+      font-family: inherit;
+      font-size: 13.5px;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+    .input:focus, .textarea:focus {
+      outline: none;
+      border-color: var(--brand);
+      box-shadow: 0 0 0 3px rgba(10, 31, 68, 0.1);
+    }
+    [data-theme="dark"] .input:focus, [data-theme="dark"] .textarea:focus {
+      box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.2);
+    }
+    .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+    .textarea { resize: vertical; line-height: 1.45; font-size: 12px; }
+
+    .preset-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+    }
+    @media (max-width: 520px) { .preset-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    .preset-btn {
+      appearance: none;
+      text-align: left;
+      padding: 10px 11px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      color: var(--text);
+      cursor: pointer;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+    .preset-btn:hover { border-color: var(--brand); }
+    .preset-btn.selected {
+      background: var(--brand);
+      color: var(--brand-text);
+      border-color: var(--brand);
+    }
+    .preset-name { font-size: 12.5px; font-weight: 700; }
+    .preset-sub { font-size: 11.5px; opacity: 0.78; margin-top: 2px; }
+
+    .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+    @media (max-width: 560px) { .grid-2 { grid-template-columns: 1fr; } }
+
+    .expiry-bar {
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 8px; padding: 9px 12px;
+      border-radius: var(--radius-sm);
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      font-size: 12.5px;
+      color: var(--text-muted);
+    }
+    .expiry-bar strong { color: var(--text); }
+
+    details.advanced {
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-sm);
+      padding: 10px 12px;
+    }
+    details.advanced summary {
+      cursor: pointer; font-size: 12.5px; font-weight: 600; color: var(--text-muted);
+      user-select: none;
+    }
+    .advanced-body {
+      margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border);
+      display: flex; flex-direction: column; gap: 10px;
+    }
+
+    /* Result Summary */
+    .empty-state {
+      border: 1px dashed var(--border-strong);
+      border-radius: var(--radius-sm);
+      padding: 28px 18px;
+      text-align: center;
+      color: var(--text-muted);
+      font-size: 12.5px;
+    }
+    .empty-state strong { display: block; color: var(--text); font-size: 13.5px; margin-bottom: 6px; }
+    .meta-grid {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px;
+      padding: 12px; border-radius: var(--radius-sm);
+      background: var(--surface-subtle); border: 1px solid var(--border);
+    }
+    .meta-item dt { font-size: 11.5px; color: var(--text-muted); margin: 0; }
+    .meta-item dd { font-size: 13px; font-weight: 700; margin: 2px 0 0; overflow-wrap: anywhere; }
+    .meta-span-2 { grid-column: span 2; }
+    .action-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .action-span-2 { grid-column: span 2; }
+
+    /* Verify Verdict */
+    .verdict {
+      border-radius: var(--radius-sm);
+      padding: 14px 16px;
+      border: 1px solid var(--border);
+    }
+    .verdict.valid { background: var(--success-bg); border-color: var(--success-border); }
+    .verdict.expired { background: var(--warning-bg); border-color: var(--warning-border); }
+    .verdict.invalid { background: var(--error-bg); border-color: var(--error-border); }
+    .verdict-title { font-size: 14px; font-weight: 700; margin-bottom: 6px; }
+    .verdict.valid .verdict-title { color: var(--success); }
+    .verdict.expired .verdict-title { color: var(--warning); }
+    .verdict.invalid .verdict-title { color: var(--error); }
+
+    /* Table */
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+    th {
+      text-align: left; font-weight: 600; color: var(--text-muted);
+      padding: 8px 10px 8px 0; border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }
+    td { padding: 10px 10px 10px 0; border-bottom: 1px solid var(--border); vertical-align: middle; }
+    tr:last-child td { border-bottom: none; }
+    .text-right { text-align: right; }
+
+    .hidden { display: none !important; }
+    .row-between { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    .row-wrap { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .helper-note { font-size: 12px; color: var(--text-muted); margin: 0; }
+
+    .toast {
+      position: fixed; right: 20px; bottom: 20px; z-index: 999;
+      background: var(--brand); color: var(--brand-text);
+      padding: 10px 16px; border-radius: 10px;
+      font-size: 12.5px; font-weight: 600;
+      box-shadow: var(--shadow-md);
+      max-width: 360px;
+    }
+  </style>
+</head>
+<body>
+  <main class="app-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand-group">
+        <div class="brand-mark" aria-hidden="true">N</div>
+        <div>
+          <div class="brand-title-row">
+            <h1>NERP License Generator</h1>
+            <span class="status-chip">Ed25519 Offline • Siap Pakai</span>
+          </div>
+          <p class="brand-sub">Aplikasi mandiri tanpa install &amp; tanpa internet — kompatibel 100% dengan <code class="mono">nerp-server</code> (JDK 21).</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button id="btnQuickBackup" type="button" class="btn">Backup Private Key</button>
+        <button id="btnThemeToggle" type="button" class="btn" aria-label="Ganti tema tampilan">Tema Gelap</button>
+      </div>
+    </header>
+
+    <!-- Tabs -->
+    <nav class="tabs" role="tablist">
+      <button type="button" role="tab" class="tab-btn active" data-tab="generate">1. Buat Lisensi</button>
+      <button type="button" role="tab" class="tab-btn" data-tab="verify">2. Cek Token</button>
+      <button type="button" role="tab" class="tab-btn" data-tab="vault">3. Kunci &amp; Riwayat (<span id="historyCount">0</span>)</button>
+    </nav>
+
+    <!-- TAB 1: BUAT LISENSI -->
+    <section id="panel-generate" class="tab-panel stack">
+      <!-- Step 1: Public Key Banner -->
+      <div class="card">
+        <div class="env-bar-header">
+          <div>
+            <div class="step-kicker">Langkah 1 — Cukup 1x per Server Klien</div>
+            <p class="section-desc">Tempel baris ini ke file <code class="mono">.env</code> di server klien (<code class="mono">nerp-server</code>).</p>
+          </div>
+          <div class="row-wrap">
+            <button id="btnCopyEnv" type="button" class="btn btn-primary">Salin .env</button>
+            <button id="btnDownloadEnv" type="button" class="btn">Unduh client-server.env</button>
+          </div>
+        </div>
+        <div id="envPreview" class="code-box">NERP_LICENSE_PUBLIC_KEY=...</div>
+      </div>
+
+      <!-- Step 2 & 3 Grid -->
+      <div class="grid-main">
+        <!-- Form -->
+        <form id="issueForm" class="card stack">
+          <div>
+            <h2 class="section-title">Langkah 2 — Isi Data Klien</h2>
+            <p class="section-desc">Ketik nama perusahaan dan pilih paket kuota cabang/user.</p>
+          </div>
+
+          <div class="field">
+            <label for="companyName">Nama Perusahaan Klien</label>
+            <input id="companyName" class="input" type="text" required placeholder="Contoh: PT Maju Distribusi Nusantara" value="PT Distribusi Nusantara" />
+          </div>
+
+          <div class="field">
+            <label>Pilih Paket Cepat</label>
+            <div id="presetGrid" class="preset-grid"></div>
+          </div>
+
+          <div class="grid-3">
+            <div class="field">
+              <label for="maxBranches" class="muted">Max Cabang</label>
+              <input id="maxBranches" class="input mono" type="number" min="1" max="9999" value="10" required />
+            </div>
+            <div class="field">
+              <label for="maxUsers" class="muted">Max User</label>
+              <input id="maxUsers" class="input mono" type="number" min="1" max="99999" value="50" required />
+            </div>
+            <div class="field">
+              <label for="validDays" class="muted">Durasi (Hari)</label>
+              <input id="validDays" class="input mono" type="number" min="1" max="3650" value="365" required />
+            </div>
+          </div>
+
+          <div class="expiry-bar">
+            <span>Estimasi Berlaku Sampai</span>
+            <strong id="expiryPreview" class="mono">—</strong>
+          </div>
+
+          <details class="advanced">
+            <summary>Opsi Lanjutan (ID Lisensi Kustom &amp; Kunci Perangkat) — Opsional</summary>
+            <div class="advanced-body">
+              <div class="field">
+                <label for="customLicenseId" class="muted">License ID Kustom (kosongkan untuk otomatis)</label>
+                <input id="customLicenseId" class="input mono" type="text" placeholder="Otomatis: LIC-YYYYMMDD-XXXXXX" />
+              </div>
+              <div class="field">
+                <label for="hardwareFingerprint" class="muted">Hardware Fingerprint SHA-256 (kosongkan untuk bebas perangkat)</label>
+                <input id="hardwareFingerprint" class="input mono" type="text" placeholder="Opsional — 64 karakter hex dari server klien" />
+              </div>
+            </div>
+          </details>
+
+          <button type="submit" id="btnGenerate" class="btn btn-primary btn-lg">Terbitkan Token Lisensi</button>
+        </form>
+
+        <!-- Result -->
+        <div class="card stack">
+          <div class="row-between">
+            <h2 class="section-title">Langkah 3 — Token Siap Kirim</h2>
+            <span id="issuedBadge" class="status-chip hidden">TERBIT</span>
+          </div>
+
+          <div id="resultEmpty" class="empty-state">
+            <strong>Belum ada token diterbitkan</strong>
+            Isi nama perusahaan lalu klik <b>Terbitkan Token Lisensi</b>. Hasil token Ed25519 siap salin &amp; kirim ke klien akan langsung tampil di sini.
+          </div>
+
+          <div id="resultFilled" class="stack hidden">
+            <dl class="meta-grid" style="margin:0;">
+              <div class="meta-item">
+                <dt>License ID</dt>
+                <dd id="resId" class="mono">—</dd>
+              </div>
+              <div class="meta-item">
+                <dt>Berlaku s/d</dt>
+                <dd id="resExp" class="mono">—</dd>
+              </div>
+              <div class="meta-item meta-span-2">
+                <dt>Perusahaan</dt>
+                <dd id="resCompany">—</dd>
+              </div>
+              <div class="meta-item">
+                <dt>Kuota Cabang</dt>
+                <dd id="resBranches" class="mono">—</dd>
+              </div>
+              <div class="meta-item">
+                <dt>Kuota Pengguna</dt>
+                <dd id="resUsers" class="mono">—</dd>
+              </div>
+            </dl>
+
+            <div class="field">
+              <label for="tokenOutput" class="muted">Token Lisensi (Ed25519 Signed)</label>
+              <textarea id="tokenOutput" class="textarea mono" rows="4" readonly></textarea>
+            </div>
+
+            <div class="action-grid">
+              <button id="btnCopyToken" type="button" class="btn btn-primary">Salin Token</button>
+              <button id="btnDownloadLic" type="button" class="btn">Unduh File .lic</button>
+              <button id="btnCopyClientMsg" type="button" class="btn action-span-2">Salin Pesan Siap Kirim (WhatsApp / Email)</button>
+            </div>
+
+            <p class="helper-note">
+              <strong>Aktivasi di sisi klien:</strong> NERP Desktop → <em>Administrasi Sistem → Konfigurasi &amp; Sesi → Lisensi Enterprise</em> → tempel token → klik <strong>Aktivasi Lisensi</strong>.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: CEK TOKEN -->
+    <section id="panel-verify" class="tab-panel stack hidden">
+      <div class="card stack">
+        <div>
+          <h2 class="section-title">Cek &amp; Verifikasi Keaslian Token</h2>
+          <p class="section-desc">Validasi tanda tangan kriptografi Ed25519, tanggal kedaluwarsa, dan rincian kuota token secara offline.</p>
+        </div>
+
+        <div class="field">
+          <label for="verifyTokenInput">Tempel Token Lisensi</label>
+          <textarea id="verifyTokenInput" class="textarea mono" rows="4" placeholder="eyJsaWNlbnNlSWQiOi..."></textarea>
+        </div>
+
+        <div class="field">
+          <div class="row-between">
+            <label for="verifyPubInput">Public Key Server (X.509 Base64)</label>
+            <button id="btnUseCurrentPub" type="button" class="btn-link">Pakai Public Key aktif</button>
+          </div>
+          <input id="verifyPubInput" class="input mono" type="text" />
+        </div>
+
+        <div>
+          <button id="btnRunVerify" type="button" class="btn btn-primary">Verifikasi Token Sekarang</button>
+        </div>
+
+        <div id="verifyResultBox" class="hidden"></div>
+      </div>
+    </section>
+
+    <!-- TAB 3: KUNCI & RIWAYAT -->
+    <section id="panel-vault" class="tab-panel stack hidden">
+      <div class="card stack">
+        <div>
+          <h2 class="section-title">Kunci Master Developer (Ed25519)</h2>
+          <p class="section-desc">Tersimpan lokal di browser ini. Unduh cadangan <code class="mono">vendor_private.key</code> agar selalu aman saat pindah perangkat.</p>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <label class="muted">Public Key (Untuk Server Klien)</label>
+            <div id="vaultPubKey" class="code-box code-wrap">—</div>
+          </div>
+          <div class="field">
+            <div class="row-between">
+              <label class="muted">Private Key (RAHASIA — Jangan Dibagikan)</label>
+              <button id="btnTogglePriv" type="button" class="btn-link">Tampilkan</button>
+            </div>
+            <div id="vaultPrivKey" class="code-box code-wrap">••••••••••••••••••••••••••••••••••••••••••••</div>
+          </div>
+        </div>
+
+        <div class="row-wrap">
+          <button id="btnDownloadPriv" type="button" class="btn btn-primary">Unduh vendor_private.key</button>
+          <button id="btnDownloadPub" type="button" class="btn">Unduh vendor_public.key</button>
+          <label class="btn" style="cursor:pointer;">
+            Impor File vendor_private.key
+            <input id="fileImportPriv" type="file" accept=".key,.txt" class="hidden" />
+          </label>
+          <button id="btnTogglePasteImport" type="button" class="btn">Tempel Private Key</button>
+          <button id="btnRotateKey" type="button" class="btn btn-danger">Buat Kunci Baru</button>
+        </div>
+
+        <div id="pasteImportBox" class="stack hidden" style="padding-top:12px; border-top:1px solid var(--border);">
+          <label for="pastePrivInput" style="font-size:12.5px; font-weight:600;">Tempel isi <code class="mono">vendor_private.key</code> (PKCS#8 Base64 dari folder <code class="mono">vendor-keys/</code>):</label>
+          <div class="row-wrap">
+            <input id="pastePrivInput" class="input mono" style="flex:1; min-width:220px;" type="password" placeholder="MC4CAQAwBQYDK2VwBCIEI..." />
+            <button id="btnApplyPasteImport" type="button" class="btn btn-primary">Pakai Kunci Ini</button>
+          </div>
+          <p class="helper-note">Public Key akan diturunkan otomatis dari Private Key sehingga 100% sinkron dengan server klien Anda.</p>
+        </div>
+      </div>
+
+      <div class="card stack">
+        <div class="row-between">
+          <div>
+            <h2 class="section-title">Riwayat Lisensi Terbit</h2>
+            <p class="section-desc">Semua lisensi yang Anda terbitkan tercatat otomatis secara lokal.</p>
+          </div>
+          <div class="row-wrap">
+            <input id="historySearch" class="input" style="width:200px; padding:6px 10px; font-size:12.5px;" type="search" placeholder="Cari PT atau ID..." />
+            <button id="btnExportCsv" type="button" class="btn">Export CSV</button>
+          </div>
+        </div>
+        <div id="historyContainer" class="table-wrap"></div>
+      </div>
+    </section>
+
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  </main>
+
+  <script>
+  (() => {
+    // =========================================================================
+    // Pure ES2020 RFC 8032 Ed25519 + FIPS 180-4 SHA-512 + JDK 21 DER Interop
+    // Zero external dependencies — works 100% offline in any modern browser.
+    // Verified 100% bit-for-bit compatible with id.nerp.license.LicenseCrypto.
+    // =========================================================================
+    const NerpEd25519 = (() => {
+      const MASK64 = 0xffffffffffffffffn;
+      const K512 = [
+        0x428a2f98d728ae22n,0x7137449123ef65cdn,0xb5c0fbcfec4d3b2fn,0xe9b5dba58189dbbcn,
+        0x3956c25bf348b538n,0x59f111f1b605d019n,0x923f82a4af194f9bn,0xab1c5ed5da6d8118n,
+        0xd807aa98a3030242n,0x12835b0145706fben,0x243185be4ee4b28cn,0x550c7dc3d5ffb4e2n,
+        0x72be5d74f27b896fn,0x80deb1fe3b1696b1n,0x9bdc06a725c71235n,0xc19bf174cf692694n,
+        0xe49b69c19ef14ad2n,0xefbe4786384f25e3n,0x0fc19dc68b8cd5b5n,0x240ca1cc77ac9c65n,
+        0x2de92c6f592b0275n,0x4a7484aa6ea6e483n,0x5cb0a9dcbd41fbd4n,0x76f988da831153b5n,
+        0x983e5152ee66dfabn,0xa831c66d2db43210n,0xb00327c898fb213fn,0xbf597fc7beef0ee4n,
+        0xc6e00bf33da88fc2n,0xd5a79147930aa725n,0x06ca6351e003826fn,0x142929670a0e6e70n,
+        0x27b70a8546d22ffcn,0x2e1b21385c26c926n,0x4d2c6dfc5ac42aedn,0x53380d139d95b3dfn,
+        0x650a73548baf63den,0x766a0abb3c77b2a8n,0x81c2c92e47edaee6n,0x92722c851482353bn,
+        0xa2bfe8a14cf10364n,0xa81a664bbc423001n,0xc24b8b70d0f89791n,0xc76c51a30654be30n,
+        0xd192e819d6ef5218n,0xd69906245565a910n,0xf40e35855771202an,0x106aa07032bbd1b8n,
+        0x19a4c116b8d2d0c8n,0x1e376c085141ab53n,0x2748774cdf8eeb99n,0x34b0bcb5e19b48a8n,
+        0x391c0cb3c5c95a63n,0x4ed8aa4ae3418acbn,0x5b9cca4f7763e373n,0x682e6ff3d6b2b8a3n,
+        0x748f82ee5defb2fcn,0x78a5636f43172f60n,0x84c87814a1f0ab72n,0x8cc702081a6439ecn,
+        0x90befffa23631e28n,0xa4506cebde82bde9n,0xbef9a3f7b2c67915n,0xc67178f2e372532bn,
+        0xca273eceea26619cn,0xd186b8c721c0c207n,0xeada7dd6cde0eb1en,0xf57d4f7fee6ed178n,
+        0x06f067aa72176fban,0x0a637dc5a2c898a6n,0x113f9804bef90daen,0x1b710b35131c471bn,
+        0x28db77f523047d84n,0x32caab7b40c72493n,0x3c9ebe0a15c9bebcn,0x431d67c49c100d4cn,
+        0x4cc5d4becb3e42b6n,0x597f299cfc657e2an,0x5fcb6fab3ad6faecn,0x6c44198c4a475817n,
+      ];
+      const H0 = [
+        0x6a09e667f3bcc908n,0xbb67ae8584caa73bn,0x3c6ef372fe94f82bn,0xa54ff53a5f1d36f1n,
+        0x510e527fade682d1n,0x9b05688c2b3e6c1fn,0x1f83d9abfb41bd6bn,0x5be0cd19137e2179n,
+      ];
+      const rotr = (x, n) => ((x >> n) | (x << (64n - n))) & MASK64;
+
+      function sha512(msg) {
+        const len = msg.length;
+        const bitLen = BigInt(len) * 8n;
+        const padLen = ((112 - ((len + 1) % 128)) + 128) % 128;
+        const total = len + 1 + padLen + 16;
+        const buf = new Uint8Array(total);
+        buf.set(msg, 0);
+        buf[len] = 0x80;
+        const dv = new DataView(buf.buffer);
+        dv.setBigUint64(total - 16, bitLen >> 64n, false);
+        dv.setBigUint64(total - 8, bitLen & MASK64, false);
+        const H = H0.slice();
+        const W = new Array(80);
+        for (let off = 0; off < total; off += 128) {
+          for (let i = 0; i < 16; i++) W[i] = dv.getBigUint64(off + i * 8, false);
+          for (let i = 16; i < 80; i++) {
+            const s0 = rotr(W[i-15], 1n) ^ rotr(W[i-15], 8n) ^ (W[i-15] >> 7n);
+            const s1 = rotr(W[i-2], 19n) ^ rotr(W[i-2], 61n) ^ (W[i-2] >> 6n);
+            W[i] = (W[i-16] + s0 + W[i-7] + s1) & MASK64;
+          }
+          let [a,b,c,d,e,f,g,h] = H;
+          for (let i = 0; i < 80; i++) {
+            const S1 = rotr(e, 14n) ^ rotr(e, 18n) ^ rotr(e, 41n);
+            const ch = (e & f) ^ ((~e & MASK64) & g);
+            const t1 = (h + S1 + ch + K512[i] + W[i]) & MASK64;
+            const S0 = rotr(a, 28n) ^ rotr(a, 34n) ^ rotr(a, 39n);
+            const maj = (a & b) ^ (a & c) ^ (b & c);
+            const t2 = (S0 + maj) & MASK64;
+            h = g; g = f; f = e; e = (d + t1) & MASK64;
+            d = c; c = b; b = a; a = (t1 + t2) & MASK64;
+          }
+          H[0]=(H[0]+a)&MASK64; H[1]=(H[1]+b)&MASK64; H[2]=(H[2]+c)&MASK64; H[3]=(H[3]+d)&MASK64;
+          H[4]=(H[4]+e)&MASK64; H[5]=(H[5]+f)&MASK64; H[6]=(H[6]+g)&MASK64; H[7]=(H[7]+h)&MASK64;
+        }
+        const out = new Uint8Array(64);
+        const odv = new DataView(out.buffer);
+        for (let i = 0; i < 8; i++) odv.setBigUint64(i * 8, H[i], false);
+        return out;
+      }
+
+      const P = (1n << 255n) - 19n;
+      const L = (1n << 252n) + 27742317777372353535851937790883648493n;
+      const mod = (a, m = P) => ((a % m) + m) % m;
+      function powMod(base, exp, m = P) {
+        let res = 1n, b = mod(base, m), e = exp;
+        while (e > 0n) { if (e & 1n) res = (res * b) % m; b = (b * b) % m; e >>= 1n; }
+        return res;
+      }
+      const inv = (a) => powMod(a, P - 2n, P);
+      const D = mod(-121665n * inv(121666n));
+      const I = powMod(2n, (P - 1n) / 4n, P);
+      const By = mod(4n * inv(5n));
+      function recoverX(y, sign) {
+        if (y >= P) return null;
+        const y2 = mod(y * y), u = mod(y2 - 1n), v = mod(D * y2 + 1n);
+        const v3 = mod(v * v * v), v7 = mod(v3 * v3 * v);
+        let x = mod(u * v3 * powMod(u * v7, (P - 5n) / 8n));
+        const vx2 = mod(v * x * x);
+        if (vx2 !== u) { if (vx2 === mod(-u)) x = mod(x * I); else return null; }
+        if (x === 0n && sign === 1n) return null;
+        if ((x & 1n) !== sign) x = mod(-x);
+        return x;
+      }
+      const Bx = recoverX(By, 0n);
+      const B = [Bx, By, 1n, mod(Bx * By)];
+      const ZERO = [0n, 1n, 1n, 0n];
+
+      function pointAdd(p1, p2) {
+        const [X1,Y1,Z1,T1] = p1, [X2,Y2,Z2,T2] = p2;
+        const A = mod((Y1 - X1) * (Y2 - X2)), Bp = mod((Y1 + X1) * (Y2 + X2));
+        const C = mod(T1 * 2n * D * T2), Dp = mod(Z1 * 2n * Z2);
+        const E = mod(Bp - A), F = mod(Dp - C), G = mod(Dp + C), H = mod(Bp + A);
+        return [mod(E * F), mod(G * H), mod(F * G), mod(E * H)];
+      }
+      function scalarMul(pt, k) {
+        let Q = ZERO, R = pt, n = k;
+        while (n > 0n) { if (n & 1n) Q = pointAdd(Q, R); R = pointAdd(R, R); n >>= 1n; }
+        return Q;
+      }
+      function leToBigInt(bytes) {
+        let n = 0n;
+        for (let i = bytes.length - 1; i >= 0; i--) n = (n << 8n) | BigInt(bytes[i]);
+        return n;
+      }
+      function bigIntToLe32(n) {
+        const out = new Uint8Array(32); let v = n;
+        for (let i = 0; i < 32; i++) { out[i] = Number(v & 0xffn); v >>= 8n; }
+        return out;
+      }
+      function encodePoint(pt) {
+        const zi = inv(pt[2]), x = mod(pt[0] * zi), y = mod(pt[1] * zi);
+        const out = bigIntToLe32(y);
+        if (x & 1n) out[31] |= 0x80;
+        return out;
+      }
+      function decodePoint(bytes) {
+        if (bytes.length !== 32) return null;
+        const copy = new Uint8Array(bytes);
+        const sign = BigInt((copy[31] >> 7) & 1);
+        copy[31] &= 0x7f;
+        const y = leToBigInt(copy), x = recoverX(y, sign);
+        return x === null ? null : [x, y, 1n, mod(x * y)];
+      }
+      function concat(...arrays) {
+        const out = new Uint8Array(arrays.reduce((s, a) => s + a.length, 0));
+        let off = 0; for (const a of arrays) { out.set(a, off); off += a.length; }
+        return out;
+      }
+      function clampScalar(h32) {
+        const c = new Uint8Array(h32); c[0] &= 248; c[31] &= 127; c[31] |= 64;
+        return leToBigInt(c);
+      }
+      function publicKeyFromSeed(seed32) {
+        const h = sha512(seed32);
+        return encodePoint(scalarMul(B, clampScalar(h.subarray(0, 32))));
+      }
+      function signRaw(msgBytes, seed32) {
+        const h = sha512(seed32), a = clampScalar(h.subarray(0, 32)), prefix = h.subarray(32, 64);
+        const A = encodePoint(scalarMul(B, a));
+        const r = leToBigInt(sha512(concat(prefix, msgBytes))) % L;
+        const R = encodePoint(scalarMul(B, r));
+        const k = leToBigInt(sha512(concat(R, A, msgBytes))) % L;
+        const S = mod(r + k * a, L);
+        return concat(R, bigIntToLe32(S));
+      }
+      function verifyRaw(msgBytes, sig64, pub32) {
+        if (sig64.length !== 64 || pub32.length !== 32) return false;
+        const A = decodePoint(pub32), R = decodePoint(sig64.subarray(0, 32));
+        if (!A || !R) return false;
+        const S = leToBigInt(sig64.subarray(32, 64));
+        if (S >= L) return false;
+        const k = leToBigInt(sha512(concat(sig64.subarray(0, 32), pub32, msgBytes))) % L;
+        const lhs = encodePoint(scalarMul(B, S));
+        const rhs = encodePoint(pointAdd(R, scalarMul(A, k)));
+        for (let i = 0; i < 32; i++) if (lhs[i] !== rhs[i]) return false;
+        return true;
+      }
+
+      const PKCS8_PREFIX = new Uint8Array([0x30,0x2e,0x02,0x01,0x00,0x30,0x05,0x06,0x03,0x2b,0x65,0x70,0x04,0x22,0x04,0x20]);
+      const SPKI_PREFIX  = new Uint8Array([0x30,0x2a,0x30,0x05,0x06,0x03,0x2b,0x65,0x70,0x03,0x21,0x00]);
+      const toB64 = (b) => { let s = ""; for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return btoa(s); };
+      const fromB64 = (s) => { const bin = atob(s.trim().replace(/\s+/g, "")); const o = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) o[i] = bin.charCodeAt(i); return o; };
+      const toB64Url = (b) => toB64(b).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+      const fromB64Url = (s) => { let t = s.trim().replace(/-/g, "+").replace(/_/g, "/"); while (t.length % 4) t += "="; return fromB64(t); };
+      const startsWith = (a, p) => a.length >= p.length && p.every((v, i) => a[i] === v);
+
+      function decodePrivateSeed(privB64) {
+        const der = fromB64(privB64);
+        if (der.length === 48 && startsWith(der, PKCS8_PREFIX)) return der.subarray(16, 48);
+        if (der.length === 32) return der;
+        throw new Error("Format Private Key Ed25519 (PKCS#8 Base64) tidak valid.");
+      }
+      function decodePublicRaw(pubB64) {
+        const clean = pubB64.trim().replace(/^NERP_LICENSE_PUBLIC_KEY\s*=\s*/i, "");
+        const der = fromB64(clean);
+        if (der.length === 44 && startsWith(der, SPKI_PREFIX)) return der.subarray(12, 44);
+        if (der.length === 32) return der;
+        throw new Error("Format Public Key Ed25519 (X.509 Base64) tidak valid.");
+      }
+
+      return {
+        generateKeyPair() {
+          const seed = new Uint8Array(32);
+          crypto.getRandomValues(seed);
+          return {
+            privateKeyBase64: toB64(concat(PKCS8_PREFIX, seed)),
+            publicKeyBase64: toB64(concat(SPKI_PREFIX, publicKeyFromSeed(seed))),
+          };
+        },
+        derivePublicKey(privB64) {
+          const seed = decodePrivateSeed(privB64);
+          return toB64(concat(SPKI_PREFIX, publicKeyFromSeed(seed)));
+        },
+        normalizePrivateKey(privB64) {
+          const seed = decodePrivateSeed(privB64);
+          return toB64(concat(PKCS8_PREFIX, seed));
+        },
+        signPayload(payload, privB64) {
+          const canonical = {
+            licenseId: String(payload.licenseId),
+            companyName: String(payload.companyName),
+            maxBranches: Number(payload.maxBranches),
+            maxUsers: Number(payload.maxUsers),
+            issuedAtEpochSec: Number(payload.issuedAtEpochSec),
+            expiresAtEpochSec: Number(payload.expiresAtEpochSec),
+            hardwareFingerprint: payload.hardwareFingerprint ? String(payload.hardwareFingerprint) : null,
+          };
+          const jsonBytes = new TextEncoder().encode(JSON.stringify(canonical));
+          const sig = signRaw(jsonBytes, decodePrivateSeed(privB64));
+          return `${toB64Url(jsonBytes)}.${toB64Url(sig)}`;
+        },
+        verifyToken(token, pubB64) {
+          const parts = token.trim().split(".");
+          if (parts.length !== 2) return { valid: false, reason: "Format token tidak valid (harus payload.signature)." };
+          let payloadBytes, sigBytes, pubRaw;
+          try { payloadBytes = fromB64Url(parts[0]); sigBytes = fromB64Url(parts[1]); }
+          catch { return { valid: false, reason: "Encoding Base64URL pada token rusak." }; }
+          try { pubRaw = decodePublicRaw(pubB64); }
+          catch (e) { return { valid: false, reason: e.message }; }
+          if (!verifyRaw(payloadBytes, sigBytes, pubRaw)) {
+            return { valid: false, reason: "Tanda tangan Ed25519 TIDAK COCOK — token dimodifikasi atau Public Key berbeda." };
+          }
+          let payload;
+          try { payload = JSON.parse(new TextDecoder().decode(payloadBytes)); }
+          catch { return { valid: false, reason: "Data JSON lisensi tidak dapat dibaca." }; }
+          const now = Math.floor(Date.now() / 1000);
+          if (now > payload.expiresAtEpochSec) {
+            return { valid: false, expired: true, payload, reason: "Tanda tangan asli, tetapi masa berlaku lisensi telah kedaluwarsa." };
+          }
+          return { valid: true, payload };
+        }
+      };
+    })();
+
+    const STORAGE_KEY_VAULT = "nerp_license_studio_vault_v1";
+    const STORAGE_KEY_HIST  = "nerp_license_studio_history_v1";
+    const STORAGE_KEY_THEME = "nerp_license_studio_theme_v1";
+
+    const PRESETS = [
+      { id: "trial",      name: "Trial",      sub: "1 Cab • 5 User • 30h",      branches: 1,   users: 5,    days: 30 },
+      { id: "starter",    name: "Starter",    sub: "2 Cab • 15 User • 1 Thn",   branches: 2,   users: 15,   days: 365 },
+      { id: "business",   name: "Business",   sub: "10 Cab • 50 User • 1 Thn",  branches: 10,  users: 50,   days: 365 },
+      { id: "enterprise", name: "Enterprise", sub: "50 Cab • 250 User • 1 Thn", branches: 50,  users: 250,  days: 365 },
+      { id: "unlimited",  name: "Unlimited",  sub: "999 Cab • 9999 User • 3 Thn", branches: 999, users: 9999, days: 1095 },
+    ];
+
+    const $ = (id) => document.getElementById(id);
+    const sGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+    const sSet = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+
+    function loadOrInitVault() {
+      const saved = sGet(STORAGE_KEY_VAULT);
+      if (saved) {
+        try {
+          const p = JSON.parse(saved);
+          if (p.privateKeyBase64 && p.publicKeyBase64) return p;
+        } catch {}
+      }
+      const v = { ...NerpEd25519.generateKeyPair(), createdAt: new Date().toISOString() };
+      sSet(STORAGE_KEY_VAULT, JSON.stringify(v));
+      return v;
+    }
+
+    let vault = loadOrInitVault();
+    let history = (() => { try { return JSON.parse(sGet(STORAGE_KEY_HIST) || "[]") || []; } catch { return []; } })();
+    let activePreset = "business";
+    let lastIssued = null;
+    let privVisible = false;
+
+    // Theme
+    function applyTheme(t) {
+      document.documentElement.setAttribute("data-theme", t);
+      $("btnThemeToggle").textContent = t === "dark" ? "Tema Terang" : "Tema Gelap";
+      sSet(STORAGE_KEY_THEME, t);
+    }
+    applyTheme(sGet(STORAGE_KEY_THEME) || "light");
+    $("btnThemeToggle").addEventListener("click", () => {
+      const cur = document.documentElement.getAttribute("data-theme");
+      applyTheme(cur === "dark" ? "light" : "dark");
+    });
+
+    let toastTimer;
+    function showToast(msg) {
+      const el = $("toast");
+      el.textContent = msg;
+      el.classList.remove("hidden");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.add("hidden"), 2800);
+    }
+
+    function copyText(text, label) {
+      const fallback = () => {
+        const ta = document.createElement("textarea");
+        ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+        document.body.appendChild(ta); ta.select();
+        try { document.execCommand("copy"); showToast(label); }
+        catch { showToast("Silakan salin teks secara manual."); }
+        document.body.removeChild(ta);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => showToast(label)).catch(fallback);
+      } else fallback();
+    }
+
+    function downloadFile(filename, content, mime = "text/plain;charset=utf-8") {
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url; a.download = filename;
+      document.body.appendChild(a); a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 500);
+    }
+
+    function formatDateId(epochSec) {
+      return new Date(epochSec * 1000).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" });
+    }
+    function makeSlug(name) {
+      return name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 32) || "klien";
+    }
+    function buildLicFileContent(rec) {
+      return [
+        "# NERP Enterprise License File",
+        `# Perusahaan    : ${rec.companyName}`,
+        `# License ID    : ${rec.licenseId}`,
+        `# Kuota         : ${rec.maxBranches} cabang, ${rec.maxUsers} pengguna`,
+        `# Berlaku s/d   : ${new Date(rec.expiresAtEpochSec * 1000).toISOString()}`,
+        `# Hardware Lock : ${rec.hardwareFingerprint || "Bebas perangkat"}`,
+        "# Cara pakai    : Salin baris token di bawah ini lalu tempel di menu Administrasi Sistem -> Konfigurasi & Sesi -> Aktivasi Lisensi",
+        "",
+        rec.token,
+        "",
+      ].join("\n");
+    }
+    function generateLicenseId() {
+      const d = new Date();
+      const tag = `${d.getUTCFullYear()}${String(d.getUTCMonth()+1).padStart(2,"0")}${String(d.getUTCDate()).padStart(2,"0")}`;
+      const rnd = new Uint8Array(3);
+      crypto.getRandomValues(rnd);
+      return `LIC-${tag}-${Array.from(rnd).map(b => b.toString(16).padStart(2,"0")).join("").toUpperCase()}`;
+    }
+
+    function syncKeyUI() {
+      $("envPreview").textContent = `NERP_LICENSE_PUBLIC_KEY=${vault.publicKeyBase64}`;
+      $("vaultPubKey").textContent = vault.publicKeyBase64;
+      $("vaultPrivKey").textContent = privVisible ? vault.privateKeyBase64 : "•".repeat(48);
+      $("btnTogglePriv").textContent = privVisible ? "Sembunyikan" : "Tampilkan";
+      if (!$("verifyPubInput").value.trim()) $("verifyPubInput").value = vault.publicKeyBase64;
+    }
+
+    function renderPresets() {
+      const grid = $("presetGrid");
+      grid.innerHTML = "";
+      for (const p of PRESETS) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "preset-btn" + (p.id === activePreset ? " selected" : "");
+        btn.innerHTML = `<div class="preset-name">${p.name}</div><div class="preset-sub">${p.sub}</div>`;
+        btn.addEventListener("click", () => {
+          activePreset = p.id;
+          $("maxBranches").value = p.branches;
+          $("maxUsers").value = p.users;
+          $("validDays").value = p.days;
+          updateExpiryPreview();
+          renderPresets();
+        });
+        grid.appendChild(btn);
+      }
+    }
+
+    function updateExpiryPreview() {
+      const days = Math.max(1, parseInt($("validDays").value, 10) || 365);
+      const expEpoch = Math.floor(Date.now() / 1000) + days * 86400;
+      $("expiryPreview").textContent = `${formatDateId(expEpoch)} (${days} hari)`;
+    }
+
+    function renderResult(rec) {
+      lastIssued = rec;
+      $("resultEmpty").classList.add("hidden");
+      $("resultFilled").classList.remove("hidden");
+      $("issuedBadge").classList.remove("hidden");
+      $("resId").textContent = rec.licenseId;
+      $("resCompany").textContent = rec.companyName;
+      $("resBranches").textContent = `${rec.maxBranches} Cabang`;
+      $("resUsers").textContent = `${rec.maxUsers} Pengguna`;
+      $("resExp").textContent = formatDateId(rec.expiresAtEpochSec);
+      $("tokenOutput").value = rec.token;
+    }
+
+    function renderHistory() {
+      $("historyCount").textContent = String(history.length);
+      const q = ($("historySearch").value || "").trim().toLowerCase();
+      const filtered = q
+        ? history.filter(h => h.companyName.toLowerCase().includes(q) || h.licenseId.toLowerCase().includes(q))
+        : history;
+
+      const wrap = $("historyContainer");
+      if (filtered.length === 0) {
+        wrap.innerHTML = `<div class="empty-state" style="padding:20px;">Belum ada riwayat lisensi${q ? " yang cocok dengan pencarian" : ""}.</div>`;
+        return;
+      }
+
+      const table = document.createElement("table");
+      table.innerHTML = `<thead><tr><th>Perusahaan</th><th>License ID</th><th>Kuota</th><th>Berlaku s/d</th><th class="text-right">Aksi</th></tr></thead><tbody></tbody>`;
+      const tbody = table.querySelector("tbody");
+      for (const item of filtered) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `<td style="font-weight:600;"></td><td class="mono" style="color:var(--text-muted);"></td><td class="mono"></td><td class="mono" style="color:var(--text-muted);"></td><td class="text-right" style="white-space:nowrap;"></td>`;
+        tr.children[0].textContent = item.companyName;
+        tr.children[1].textContent = item.licenseId;
+        tr.children[2].textContent = `${item.maxBranches} cab / ${item.maxUsers} usr`;
+        tr.children[3].textContent = formatDateId(item.expiresAtEpochSec);
+
+        const copyBtn = document.createElement("button");
+        copyBtn.type = "button"; copyBtn.className = "btn btn-sm"; copyBtn.textContent = "Salin";
+        copyBtn.style.marginRight = "6px";
+        copyBtn.addEventListener("click", () => copyText(item.token, `Token ${item.licenseId} disalin!`));
+
+        const dlBtn = document.createElement("button");
+        dlBtn.type = "button"; dlBtn.className = "btn btn-sm"; dlBtn.textContent = ".lic";
+        dlBtn.addEventListener("click", () => downloadFile(`${makeSlug(item.companyName)}_${item.licenseId}.lic`, buildLicFileContent(item)));
+
+        tr.children[4].append(copyBtn, dlBtn);
+        tbody.appendChild(tr);
+      }
+      wrap.innerHTML = "";
+      wrap.appendChild(table);
+    }
+
+    function switchTab(name) {
+      document.querySelectorAll(".tab-panel").forEach(p => p.classList.add("hidden"));
+      $(`panel-${name}`).classList.remove("hidden");
+      document.querySelectorAll(".tab-btn").forEach(b => {
+        const active = b.dataset.tab === name;
+        b.classList.toggle("active", active);
+        b.setAttribute("aria-selected", String(active));
+      });
+    }
+
+    document.querySelectorAll(".tab-btn").forEach(b => b.addEventListener("click", () => switchTab(b.dataset.tab)));
+    ["maxBranches", "maxUsers", "validDays"].forEach(id => $(id).addEventListener("input", () => { activePreset = null; renderPresets(); updateExpiryPreview(); }));
+
+    $("btnCopyEnv").addEventListener("click", () => copyText(`NERP_LICENSE_PUBLIC_KEY=${vault.publicKeyBase64}`, "Baris .env Public Key disalin!"));
+    $("btnDownloadEnv").addEventListener("click", () => {
+      downloadFile("client-server.env", `# Tempel baris ini ke file .env nerp-server klien Anda:\nNERP_LICENSE_PUBLIC_KEY=${vault.publicKeyBase64}\n`);
+      showToast("File client-server.env diunduh.");
+    });
+    $("btnQuickBackup").addEventListener("click", () => {
+      downloadFile("vendor_private.key", vault.privateKeyBase64 + "\n");
+      showToast("Cadangan vendor_private.key diunduh — simpan di tempat aman!");
+    });
+
+    $("issueForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const companyName = $("companyName").value.trim();
+      const maxBranches = parseInt($("maxBranches").value, 10);
+      const maxUsers = parseInt($("maxUsers").value, 10);
+      const validDays = parseInt($("validDays").value, 10);
+      if (!companyName || !(maxBranches > 0) || !(maxUsers > 0) || !(validDays > 0)) {
+        showToast("Pastikan Nama Perusahaan, Cabang, User, dan Durasi terisi valid.");
+        return;
+      }
+      const nowSec = Math.floor(Date.now() / 1000);
+      const expiresAtEpochSec = nowSec + validDays * 86400;
+      const licenseId = $("customLicenseId").value.trim() || generateLicenseId();
+      const hardwareFingerprint = $("hardwareFingerprint").value.trim() || null;
+
+      try {
+        const payload = { licenseId, companyName, maxBranches, maxUsers, issuedAtEpochSec: nowSec, expiresAtEpochSec, hardwareFingerprint };
+        const token = NerpEd25519.signPayload(payload, vault.privateKeyBase64);
+        const rec = { ...payload, token };
+        history.unshift(rec);
+        sSet(STORAGE_KEY_HIST, JSON.stringify(history));
+        renderResult(rec);
+        renderHistory();
+        showToast(`Lisensi ${licenseId} berhasil diterbitkan!`);
+      } catch (err) {
+        showToast("Gagal menandatangani: " + err.message);
+      }
+    });
+
+    $("btnCopyToken").addEventListener("click", () => { if (lastIssued) copyText(lastIssued.token, "Token lisensi disalin!"); });
+    $("btnDownloadLic").addEventListener("click", () => {
+      if (!lastIssued) return;
+      downloadFile(`${makeSlug(lastIssued.companyName)}_${lastIssued.licenseId}.lic`, buildLicFileContent(lastIssued));
+      showToast("File .lic berhasil diunduh.");
+    });
+    $("btnCopyClientMsg").addEventListener("click", () => {
+      if (!lastIssued) return;
+      const msg = [
+        `Halo Tim ${lastIssued.companyName},`,
+        "",
+        "Berikut adalah Token Lisensi NERP Enterprise Anda:",
+        `• License ID : ${lastIssued.licenseId}`,
+        `• Kuota      : ${lastIssued.maxBranches} Cabang / ${lastIssued.maxUsers} Pengguna`,
+        `• Berlaku s/d: ${formatDateId(lastIssued.expiresAtEpochSec)}`,
+        "",
+        "Token Lisensi:",
+        lastIssued.token,
+        "",
+        "Cara Aktivasi:",
+        "1. Buka aplikasi NERP Desktop sebagai Admin.",
+        "2. Masuk ke Administrasi Sistem → Konfigurasi & Sesi → Lisensi Enterprise & Aktivasi.",
+        "3. Tempel Token Lisensi di atas lalu klik 'Aktivasi Lisensi'.",
+      ].join("\n");
+      copyText(msg, "Pesan siap kirim (WhatsApp / Email) disalin!");
+    });
+
+    // Verify
+    $("btnUseCurrentPub").addEventListener("click", () => { $("verifyPubInput").value = vault.publicKeyBase64; showToast("Public Key aktif dimasukkan."); });
+    $("btnRunVerify").addEventListener("click", () => {
+      const tok = $("verifyTokenInput").value.trim();
+      const pub = $("verifyPubInput").value.trim() || vault.publicKeyBase64;
+      const box = $("verifyResultBox");
+      if (!tok) { showToast("Tempel token lisensi terlebih dahulu."); return; }
+
+      const res = NerpEd25519.verifyToken(tok, pub);
+      box.classList.remove("hidden");
+      if (res.valid) {
+        const p = res.payload;
+        const sisaHari = Math.max(0, Math.ceil((p.expiresAtEpochSec - Math.floor(Date.now() / 1000)) / 86400));
+        box.className = "verdict valid";
+        box.innerHTML = `
+          <div class="verdict-title">VALID — Tanda Tangan Ed25519 Asli &amp; Aktif</div>
+          <dl class="meta-grid" style="margin:8px 0 0; background:transparent; border:none; padding:0;">
+            <div class="meta-item"><dt>Perusahaan</dt><dd></dd></div>
+            <div class="meta-item"><dt>License ID</dt><dd class="mono"></dd></div>
+            <div class="meta-item"><dt>Kuota Cabang</dt><dd class="mono">${p.maxBranches} Cabang</dd></div>
+            <div class="meta-item"><dt>Kuota Pengguna</dt><dd class="mono">${p.maxUsers} Pengguna</dd></div>
+            <div class="meta-item"><dt>Berlaku s/d</dt><dd class="mono">${formatDateId(p.expiresAtEpochSec)}</dd></div>
+            <div class="meta-item"><dt>Sisa Masa Aktif</dt><dd class="mono" style="color:var(--success);">${sisaHari} hari</dd></div>
+          </dl>`;
+        box.querySelectorAll("dd")[0].textContent = p.companyName;
+        box.querySelectorAll("dd")[1].textContent = p.licenseId;
+      } else {
+        box.className = res.expired ? "verdict expired" : "verdict invalid";
+        box.innerHTML = `<div class="verdict-title">${res.expired ? "KEDALUWARSA — Tanda Tangan Asli, Masa Berlaku Habis" : "TIDAK VALID — Verifikasi Gagal"}</div><p class="helper-note" style="color:var(--text);"></p>`;
+        box.querySelector("p").textContent = res.reason;
+      }
+    });
+
+    // Vault
+    $("btnTogglePriv").addEventListener("click", () => { privVisible = !privVisible; syncKeyUI(); });
+    $("btnDownloadPriv").addEventListener("click", () => { downloadFile("vendor_private.key", vault.privateKeyBase64 + "\n"); showToast("vendor_private.key diunduh (simpan pribadi!)."); });
+    $("btnDownloadPub").addEventListener("click", () => { downloadFile("vendor_public.key", vault.publicKeyBase64 + "\n"); showToast("vendor_public.key diunduh."); });
+    $("btnTogglePasteImport").addEventListener("click", () => $("pasteImportBox").classList.toggle("hidden"));
+
+    function importPrivateKeyString(raw) {
+      const normPriv = NerpEd25519.normalizePrivateKey(raw);
+      const derivedPub = NerpEd25519.derivePublicKey(normPriv);
+      vault = { privateKeyBase64: normPriv, publicKeyBase64: derivedPub, importedAt: new Date().toISOString() };
+      sSet(STORAGE_KEY_VAULT, JSON.stringify(vault));
+      $("verifyPubInput").value = derivedPub;
+      syncKeyUI();
+      showToast("Private Key diimpor & Public Key otomatis disinkronkan!");
+    }
+
+    $("fileImportPriv").addEventListener("change", (e) => {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      const r = new FileReader();
+      r.onload = () => {
+        try { importPrivateKeyString(String(r.result || "")); }
+        catch (err) { showToast("Impor gagal: " + err.message); }
+      };
+      r.readAsText(f);
+      e.target.value = "";
+    });
+    $("btnApplyPasteImport").addEventListener("click", () => {
+      try {
+        importPrivateKeyString($("pastePrivInput").value);
+        $("pastePrivInput").value = "";
+        $("pasteImportBox").classList.add("hidden");
+      } catch (err) {
+        showToast("Impor gagal: " + err.message);
+      }
+    });
+    $("btnRotateKey").addEventListener("click", () => {
+      if (!confirm("PERHATIAN: Membuat kunci baru akan mengganti kunci aktif saat ini. Pastikan cadangan vendor_private.key lama sudah disimpan. Lanjutkan?")) return;
+      vault = { ...NerpEd25519.generateKeyPair(), createdAt: new Date().toISOString() };
+      sSet(STORAGE_KEY_VAULT, JSON.stringify(vault));
+      $("verifyPubInput").value = vault.publicKeyBase64;
+      syncKeyUI();
+      showToast("Pasangan kunci Ed25519 baru berhasil dibuat!");
+    });
+
+    $("historySearch").addEventListener("input", renderHistory);
+    $("btnExportCsv").addEventListener("click", () => {
+      if (history.length === 0) { showToast("Belum ada riwayat untuk diexport."); return; }
+      const header = "issued_at_utc,license_id,company_name,max_branches,max_users,expires_at_utc,hardware_lock";
+      const rows = history.map(h => [
+        new Date(h.issuedAtEpochSec * 1000).toISOString(),
+        h.licenseId,
+        `"${String(h.companyName).replace(/"/g, '""')}"`,
+        h.maxBranches,
+        h.maxUsers,
+        new Date(h.expiresAtEpochSec * 1000).toISOString(),
+        h.hardwareFingerprint || "",
+      ].join(","));
+      downloadFile("issued_licenses.csv", [header, ...rows].join("\n") + "\n", "text/csv;charset=utf-8");
+      showToast("issued_licenses.csv berhasil diunduh.");
+    });
+
+    syncKeyUI();
+    renderPresets();
+    updateExpiryPreview();
+    renderHistory();
+  })();
+  </script>
+</body>
+</html>
