@@ -195,3 +195,35 @@ fun CodeNameCreateDialog(
         dismissButton = { NerpButton("Batal", onClick = onDismiss, kind = ButtonKind.Secondary) },
     )
 }
+
+/** Pemilih opsi horizontal yang dapat di-scroll untuk dropdown/enum/referensi di dalam dialog modal. */
+@Composable
+fun <T> NerpOptionRow(
+    label: String,
+    options: List<T>,
+    selected: T?,
+    labelOf: (T) -> String,
+    onSelect: (T) -> Unit,
+    emptyText: String = "Belum ada data tersedia.",
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(NerpSpace.xs)) {
+        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (options.isEmpty()) {
+            Text(emptyText, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(NerpSpace.xs),
+            ) {
+                options.forEach { opt ->
+                    NerpButton(
+                        text = labelOf(opt),
+                        onClick = { onSelect(opt) },
+                        kind = if (opt == selected) ButtonKind.Primary else ButtonKind.Secondary,
+                        size = ButtonSize.Small,
+                    )
+                }
+            }
+        }
+    }
+}

@@ -14,47 +14,97 @@ import id.nerp.shared.domain.Money
 import id.nerp.shared.domain.Permission
 import id.nerp.shared.dto.AccountType
 import id.nerp.shared.dto.AccountingPeriodDto
+import id.nerp.shared.dto.ActivateLicenseRequest
+import id.nerp.shared.dto.ActiveLicenseSummaryDto
+import id.nerp.shared.dto.ActiveSessionDto
 import id.nerp.shared.dto.AgingReportDto
 import id.nerp.shared.dto.ApLedgerDto
 import id.nerp.shared.dto.ArLedgerDto
+import id.nerp.shared.dto.AttendanceDto
+import id.nerp.shared.dto.AttendanceStatus
 import id.nerp.shared.dto.AuditLogDto
+import id.nerp.shared.dto.BackupRecordDto
 import id.nerp.shared.dto.BalanceSheetReportDto
+import id.nerp.shared.dto.BankReconciliationDto
 import id.nerp.shared.dto.BranchDto
 import id.nerp.shared.dto.BrandDto
 import id.nerp.shared.dto.CashBankAccountDto
+import id.nerp.shared.dto.CashBankAccountType
 import id.nerp.shared.dto.CashBankTransactionDto
+import id.nerp.shared.dto.CashBankTxType
+import id.nerp.shared.dto.CashFlowCategory
 import id.nerp.shared.dto.CashFlowStatementDto
 import id.nerp.shared.dto.CategoryDto
 import id.nerp.shared.dto.ChartOfAccountDto
 import id.nerp.shared.dto.CloseAccountingPeriodRequest
 import id.nerp.shared.dto.CompatibilityResponse
+import id.nerp.shared.dto.ConflictResolutionAction
+import id.nerp.shared.dto.CreateAccountingPeriodRequest
+import id.nerp.shared.dto.CreateBankReconciliationRequest
 import id.nerp.shared.dto.CreateBranchRequest
 import id.nerp.shared.dto.CreateBrandRequest
+import id.nerp.shared.dto.CreateCashBankAccountRequest
+import id.nerp.shared.dto.CreateCashBankTxRequest
 import id.nerp.shared.dto.CreateCategoryRequest
 import id.nerp.shared.dto.CreateChartOfAccountRequest
 import id.nerp.shared.dto.CreateCustomerRequest
+import id.nerp.shared.dto.CreateDepartmentRequest
+import id.nerp.shared.dto.CreateDistributionRouteRequest
+import id.nerp.shared.dto.CreateDivisionRequest
+import id.nerp.shared.dto.CreateEmployeeRequest
 import id.nerp.shared.dto.CreateJournalEntryRequest
+import id.nerp.shared.dto.CreateLeaveRequest
+import id.nerp.shared.dto.CreatePaymentMethodRequest
+import id.nerp.shared.dto.CreatePayrollRunRequest
+import id.nerp.shared.dto.CreatePerformanceReviewRequest
+import id.nerp.shared.dto.CreatePositionRequest
+import id.nerp.shared.dto.CreateProductPriceRequest
 import id.nerp.shared.dto.CreateProductRequest
+import id.nerp.shared.dto.CreatePromoGroupRequest
+import id.nerp.shared.dto.CreateSalesTargetRequest
+import id.nerp.shared.dto.CreateSalesVisitLogRequest
+import id.nerp.shared.dto.CreateSalesmanRequest
+import id.nerp.shared.dto.CreateScheduledReportRequest
 import id.nerp.shared.dto.CreateSupplierRequest
+import id.nerp.shared.dto.CreateTaxInvoiceRequest
+import id.nerp.shared.dto.CreateUserRequest
 import id.nerp.shared.dto.CreateWarehouseRequest
 import id.nerp.shared.dto.CustomerDto
 import id.nerp.shared.dto.CustomerGroupDto
 import id.nerp.shared.dto.DashboardGranularity
+import id.nerp.shared.dto.DepartmentDto
 import id.nerp.shared.dto.DistributionRouteDto
 import id.nerp.shared.dto.DivisionDto
+import id.nerp.shared.dto.EmployeeDto
+import id.nerp.shared.dto.EmploymentStatus
 import id.nerp.shared.dto.ExecutiveDashboardDto
+import id.nerp.shared.dto.GeneralLedgerReportDto
 import id.nerp.shared.dto.HealthResponse
 import id.nerp.shared.dto.InventoryValuationSummaryDto
 import id.nerp.shared.dto.JournalEntryDto
 import id.nerp.shared.dto.JournalLineRequest
+import id.nerp.shared.dto.LeaveRequestDto
+import id.nerp.shared.dto.LeaveType
+import id.nerp.shared.dto.LoginHistoryDto
 import id.nerp.shared.dto.LoginRequest
 import id.nerp.shared.dto.NormalBalance
+import id.nerp.shared.dto.NotificationItemDto
+import id.nerp.shared.dto.OfflineSyncEventDto
+import id.nerp.shared.dto.OrgBranchNodeDto
 import id.nerp.shared.dto.PaymentMethodDto
+import id.nerp.shared.dto.PaymentMethodType
+import id.nerp.shared.dto.PayrollRunDto
+import id.nerp.shared.dto.PerformanceReviewDto
+import id.nerp.shared.dto.PositionDto
+import id.nerp.shared.dto.PriceType
 import id.nerp.shared.dto.ProductDto
+import id.nerp.shared.dto.ProductPriceDto
 import id.nerp.shared.dto.ProductUomDto
 import id.nerp.shared.dto.ProfitAndLossReportDto
 import id.nerp.shared.dto.PromoGroupDto
+import id.nerp.shared.dto.PromoType
 import id.nerp.shared.dto.PurchaseOrderDto
+import id.nerp.shared.dto.RecordAttendanceRequest
 import id.nerp.shared.dto.ReportExportFormat
 import id.nerp.shared.dto.ReportType
 import id.nerp.shared.dto.ReverseJournalRequest
@@ -65,29 +115,16 @@ import id.nerp.shared.dto.SalesmanDto
 import id.nerp.shared.dto.ScheduledReportDto
 import id.nerp.shared.dto.StockBatchDto
 import id.nerp.shared.dto.SupplierDto
+import id.nerp.shared.dto.SystemConfigDto
 import id.nerp.shared.dto.TabularReportDto
 import id.nerp.shared.dto.TaxInvoiceDto
+import id.nerp.shared.dto.TaxInvoiceType
 import id.nerp.shared.dto.TaxSummaryReportDto
-import id.nerp.shared.dto.ActivateLicenseRequest
-import id.nerp.shared.dto.ActiveLicenseSummaryDto
-import id.nerp.shared.dto.ActiveSessionDto
-import id.nerp.shared.dto.AttendanceDto
-import id.nerp.shared.dto.BackupRecordDto
-import id.nerp.shared.dto.ConflictResolutionAction
-import id.nerp.shared.dto.CreateEmployeeRequest
-import id.nerp.shared.dto.CreatePayrollRunRequest
-import id.nerp.shared.dto.EmployeeDto
-import id.nerp.shared.dto.LeaveRequestDto
-import id.nerp.shared.dto.LoginHistoryDto
-import id.nerp.shared.dto.NotificationItemDto
-import id.nerp.shared.dto.OfflineSyncEventDto
-import id.nerp.shared.dto.OrgBranchNodeDto
-import id.nerp.shared.dto.PayrollRunDto
-import id.nerp.shared.dto.PerformanceReviewDto
-import id.nerp.shared.dto.PositionDto
-import id.nerp.shared.dto.SystemConfigDto
 import id.nerp.shared.dto.TrialBalanceReportDto
+import id.nerp.shared.dto.UnreconciledBankLineDto
 import id.nerp.shared.dto.UomDto
+import id.nerp.shared.dto.UpdateEmployeeRequest
+import id.nerp.shared.dto.UpdateProductRequest
 import id.nerp.shared.dto.UserDto
 import id.nerp.shared.dto.UserProfileDto
 import id.nerp.shared.dto.WarehouseDto
@@ -131,17 +168,18 @@ enum class MasterTab(val label: String, val icon: NerpIcon, val requiredPermissi
     Customers("Pelanggan", NerpIcon.Pelanggan, Permission.MASTER_CUSTOMER_VIEW),
     Suppliers("Supplier", NerpIcon.Supplier, Permission.MASTER_SUPPLIER_VIEW),
     Warehouses("Gudang", NerpIcon.Gudang, Permission.ADMIN_BRANCH_VIEW),
-    OrgAndRoutes("Salesman & Rute", NerpIcon.Rute, Permission.MASTER_CUSTOMER_VIEW),
+    OrgAndRoutes("Organisasi, Salesman & Rute", NerpIcon.Rute, Permission.MASTER_CUSTOMER_VIEW),
     PromoAndPayment("Promo & Bayar", NerpIcon.Promo, Permission.MASTER_PRODUCT_VIEW),
     ChartOfAccounts("Chart of Accounts", NerpIcon.Coa, Permission.MASTER_COA_VIEW),
 }
 
 enum class FinanceTab(val label: String, val icon: NerpIcon) {
     Journals("Jurnal & Reversal", NerpIcon.Coa),
+    GeneralLedger("Buku Besar (GL)", NerpIcon.Audit),
     CashBank("Kas & Bank", NerpIcon.Kas),
     Reports("Laporan Keuangan", NerpIcon.Laporan),
-    Tax("Pajak PPN", NerpIcon.Audit),
-    Periods("Periode & Closing", NerpIcon.Pengaturan),
+    Tax("Pajak PPN", NerpIcon.Pengaturan),
+    Periods("Periode & Closing", NerpIcon.Simpan),
 }
 
 enum class SidebarModule(
@@ -296,6 +334,23 @@ data class WorkspaceState(
     val activeLicense: ActiveLicenseSummaryDto? = null,
     val localHardwareFingerprint: String = HardwareFingerprintProvider.currentFingerprint(),
     val licenseStatusMessage: String? = null,
+    // Wave 3 Extended UI State (Admin, Master, Finance, HRM, KPI/BI)
+    val showCreateUserDialog: Boolean = false,
+    val departments: List<DepartmentDto> = emptyList(),
+    val editingProduct: ProductDto? = null,
+    val pricingProduct: ProductDto? = null,
+    val selectedProductPrices: List<ProductPriceDto> = emptyList(),
+    val selectedJournalDetail: JournalEntryDto? = null,
+    val generalLedgerReport: GeneralLedgerReportDto? = null,
+    val selectedGlCoaId: String? = null,
+    val reconciliations: List<BankReconciliationDto> = emptyList(),
+    val unreconciledBankLines: List<UnreconciledBankLineDto> = emptyList(),
+    val activeFinanceModal: String? = null,
+    val activeHrmModal: String? = null,
+    val editingEmployee: EmployeeDto? = null,
+    val activeKpiModal: String? = null,
+    val showCreateScheduleDialog: Boolean = false,
+    val scheduleStatusMessage: String? = null,
 ) {
     /** Mengembalikan cabang terpilih di TopBar, atau cabang pertama yang dimiliki user bila mode Semua Cabang aktif. */
     fun effectiveBranchId(): String = activeBranchId ?: user.branches.firstOrNull()?.id.orEmpty()
@@ -554,7 +609,11 @@ class RootComponent(
             _workspaceState.update { it?.copy(loadingData = true, errorMessage = null) }
             runCatching {
                 val kpi = apiClient.getSalesKpiDashboard(branchId = state.activeBranchId)
-                _workspaceState.update { it?.copy(online = true, loadingData = false, salesKpiDashboard = kpi) }
+                val salesmen = runCatching { apiClient.listSalesmen().data.orEmpty() }.getOrDefault(state.salesmen)
+                val customers = runCatching { apiClient.listCustomers(size = 200).data.orEmpty() }.getOrDefault(state.customers)
+                _workspaceState.update {
+                    it?.copy(online = true, loadingData = false, salesKpiDashboard = kpi, salesmen = salesmen, customers = customers)
+                }
             }.onFailure { err ->
                 _workspaceState.update { it?.copy(online = !isNetworkOffline(err), loadingData = false, errorMessage = err.message ?: "Gagal memuat Sales KPI.") }
             }
@@ -615,16 +674,48 @@ class RootComponent(
         scope.launch {
             _workspaceState.update { it?.copy(loadingData = true, errorMessage = null) }
             runCatching {
+                val coas = if (state.chartOfAccounts.isEmpty()) {
+                    runCatching { apiClient.listChartOfAccounts() }.getOrDefault(emptyList())
+                } else {
+                    state.chartOfAccounts
+                }
                 when (state.activeFinanceTab) {
                     FinanceTab.Journals -> {
                         val journals = apiClient.listJournals()
-                        _workspaceState.update { it?.copy(online = true, loadingData = false, journals = journals) }
+                        _workspaceState.update { it?.copy(online = true, loadingData = false, journals = journals, chartOfAccounts = coas) }
+                    }
+                    FinanceTab.GeneralLedger -> {
+                        val postableCoas = coas.filter { it.isPostable }
+                        val targetCoaId = state.selectedGlCoaId?.takeIf { id -> postableCoas.any { it.id == id } }
+                            ?: postableCoas.firstOrNull()?.id
+                        val gl = if (targetCoaId != null) {
+                            apiClient.getGeneralLedger(coaId = targetCoaId, branchId = state.activeBranchId)
+                        } else {
+                            null
+                        }
+                        _workspaceState.update {
+                            it?.copy(
+                                online = true,
+                                loadingData = false,
+                                chartOfAccounts = coas,
+                                selectedGlCoaId = targetCoaId,
+                                generalLedgerReport = gl,
+                            )
+                        }
                     }
                     FinanceTab.CashBank -> {
                         val accounts = apiClient.listCashBankAccounts()
                         val txs = apiClient.listCashBankTransactions()
+                        val recons = runCatching { apiClient.listReconciliations() }.getOrDefault(emptyList())
                         _workspaceState.update {
-                            it?.copy(online = true, loadingData = false, cashBankAccounts = accounts, cashBankTransactions = txs)
+                            it?.copy(
+                                online = true,
+                                loadingData = false,
+                                chartOfAccounts = coas,
+                                cashBankAccounts = accounts,
+                                cashBankTransactions = txs,
+                                reconciliations = recons,
+                            )
                         }
                     }
                     FinanceTab.Reports -> {
@@ -853,6 +944,7 @@ class RootComponent(
         mult2: String,
         uom3Id: String,
         mult3: String,
+        minStockQty: String = "0",
     ) {
         scope.launch {
             _workspaceState.update { it?.copy(blockingOverlayMessage = "Menyimpan produk & 3 satuan...", errorMessage = null) }
@@ -865,6 +957,7 @@ class RootComponent(
                         brandId = brandId,
                         defaultBuyPrice = Money.of(buyPrice),
                         defaultSellPrice = Money.of(sellPrice),
+                        minStockQty = minStockQty.trim().ifBlank { "0" },
                         uoms = listOf(
                             ProductUomDto(uomId = uom1Id, level = 1, baseMultiplier = "1", isBase = true),
                             ProductUomDto(uomId = uom2Id, level = 2, baseMultiplier = mult2, isBase = false),
@@ -880,7 +973,16 @@ class RootComponent(
         }
     }
 
-    fun createCustomer(code: String, name: String, groupId: String, branchId: String, creditLimit: String, creditDays: Int) {
+    fun createCustomer(
+        code: String,
+        name: String,
+        groupId: String,
+        branchId: String,
+        creditLimit: String,
+        creditDays: Int,
+        city: String = "",
+        phone: String = "",
+    ) {
         scope.launch {
             _workspaceState.update { it?.copy(blockingOverlayMessage = "Menyimpan pelanggan...", errorMessage = null) }
             runCatching {
@@ -890,6 +992,8 @@ class RootComponent(
                         name = name,
                         customerGroupId = groupId,
                         branchId = branchId,
+                        city = city.ifBlank { null },
+                        phone = phone.ifBlank { null },
                         creditLimit = Money.of(creditLimit.ifBlank { "0" }),
                         creditDays = creditDays,
                     ),
@@ -1025,10 +1129,20 @@ class RootComponent(
                     MasterTab.OrgAndRoutes -> {
                         val canBranch = state.user.isSuperAdmin || Permission.ADMIN_BRANCH_VIEW.code in state.user.permissions
                         val divs = if (canBranch) runCatching { apiClient.listDivisions() }.getOrDefault(emptyList()) else emptyList()
+                        val depts = if (canBranch) runCatching { apiClient.listDepartments() }.getOrDefault(emptyList()) else emptyList()
                         val sales = apiClient.listSalesmen().data.orEmpty()
                         val routes = apiClient.listRoutes()
+                        val custs = runCatching { apiClient.listCustomers(size = 200).data.orEmpty() }.getOrDefault(state.customers)
                         _workspaceState.update {
-                            it?.copy(online = true, loadingData = false, divisions = divs, salesmen = sales, routes = routes)
+                            it?.copy(
+                                online = true,
+                                loadingData = false,
+                                divisions = divs,
+                                departments = depts,
+                                salesmen = sales,
+                                routes = routes,
+                                customers = custs,
+                            )
                         }
                     }
 
@@ -1036,8 +1150,15 @@ class RootComponent(
                         val promos = apiClient.listPromoGroups()
                         val canCoa = state.user.isSuperAdmin || Permission.MASTER_COA_VIEW.code in state.user.permissions
                         val methods = if (canCoa) runCatching { apiClient.listPaymentMethods() }.getOrDefault(emptyList()) else emptyList()
+                        val coas = if (canCoa) runCatching { apiClient.listChartOfAccounts() }.getOrDefault(state.chartOfAccounts) else state.chartOfAccounts
                         _workspaceState.update {
-                            it?.copy(online = true, loadingData = false, promoGroups = promos, paymentMethods = methods)
+                            it?.copy(
+                                online = true,
+                                loadingData = false,
+                                promoGroups = promos,
+                                paymentMethods = methods,
+                                chartOfAccounts = coas,
+                            )
                         }
                     }
 
@@ -1108,6 +1229,8 @@ class RootComponent(
                     AdminTab.Users -> {
                         val resp = apiClient.listUsers(page = page, query = state.globalSearchQuery)
                         val items = resp.data.orEmpty()
+                        val roles = if (state.roles.isEmpty()) runCatching { apiClient.listRoles() }.getOrDefault(emptyList()) else state.roles
+                        val branches = if (state.branches.isEmpty()) runCatching { apiClient.listBranches(size = 200).data.orEmpty() }.getOrDefault(emptyList()) else state.branches
                         _workspaceState.update {
                             it?.copy(
                                 online = true,
@@ -1116,6 +1239,8 @@ class RootComponent(
                                 usersPage = resp.meta?.page ?: page,
                                 usersTotal = resp.meta?.totalItems ?: items.size.toLong(),
                                 usersTotalPages = resp.meta?.totalPages ?: 1,
+                                roles = roles,
+                                branches = branches,
                             )
                         }
                     }
@@ -1216,7 +1341,7 @@ class RootComponent(
     }
 
     fun setCreateEmployeeDialog(visible: Boolean) {
-        _workspaceState.update { it?.copy(showCreateEmployeeDialog = visible) }
+        _workspaceState.update { it?.copy(showCreateEmployeeDialog = visible, errorMessage = null) }
     }
 
     fun refreshHrmTab() {
@@ -1238,13 +1363,19 @@ class RootComponent(
                         _workspaceState.update { it?.copy(online = true, loadingData = false, hrmPositions = positions) }
                     }
                     HrmTab.AttendanceLeave -> {
+                        val emps = if (state.hrmEmployees.isEmpty()) apiClient.listEmployees(state.activeBranchId) else state.hrmEmployees
                         val att = apiClient.listAttendances(state.activeBranchId)
                         val leaves = apiClient.listLeaveRequests(state.activeBranchId)
-                        _workspaceState.update { it?.copy(online = true, loadingData = false, hrmAttendances = att, hrmLeaves = leaves) }
+                        _workspaceState.update {
+                            it?.copy(online = true, loadingData = false, hrmEmployees = emps, hrmAttendances = att, hrmLeaves = leaves)
+                        }
                     }
                     HrmTab.Reviews -> {
+                        val emps = if (state.hrmEmployees.isEmpty()) apiClient.listEmployees(state.activeBranchId) else state.hrmEmployees
                         val reviews = apiClient.listPerformanceReviews(state.activeBranchId)
-                        _workspaceState.update { it?.copy(online = true, loadingData = false, hrmReviews = reviews) }
+                        _workspaceState.update {
+                            it?.copy(online = true, loadingData = false, hrmEmployees = emps, hrmReviews = reviews)
+                        }
                     }
                     HrmTab.Payroll -> {
                         val runs = apiClient.listPayrollRuns(state.activeBranchId)
@@ -1429,6 +1560,756 @@ class RootComponent(
             }.onFailure { err ->
                 _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Aktivasi lisensi gagal.") }
             }
+        }
+    }
+
+    // =========================================================================
+    // Wave 3 Actions: Complete Admin, Master Data, Finance, HRM, & KPI/BI UI
+    // =========================================================================
+
+    fun setCreateUserDialog(visible: Boolean) {
+        _workspaceState.update { it?.copy(showCreateUserDialog = visible, errorMessage = null) }
+    }
+
+    fun createUser(
+        username: String,
+        fullName: String,
+        email: String,
+        password: String,
+        roleCodes: List<String>,
+        branchIds: List<String>,
+        defaultBranchId: String?,
+    ) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Membuat akun pengguna baru...", errorMessage = null) }
+            runCatching {
+                apiClient.createUser(
+                    CreateUserRequest(
+                        username = username.trim(),
+                        fullName = fullName.trim(),
+                        email = email.trim(),
+                        password = password,
+                        roleCodes = roleCodes,
+                        branchIds = branchIds,
+                        defaultBranchId = defaultBranchId?.takeIf { it in branchIds },
+                    ),
+                )
+            }.onSuccess {
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, showCreateUserDialog = false) }
+                refreshActiveAdminTab()
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal membuat pengguna.") }
+            }
+        }
+    }
+
+    fun updateSystemConfig(key: String, value: String, onSuccess: () -> Unit = {}) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Memperbarui konfigurasi '$key'...", errorMessage = null) }
+            runCatching { apiClient.updateSystemConfig(key, value.trim()) }
+                .onSuccess {
+                    onSuccess()
+                    _workspaceState.update { it?.copy(blockingOverlayMessage = null) }
+                    refreshActiveAdminTab()
+                }.onFailure { err ->
+                    _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal memperbarui konfigurasi.") }
+                }
+        }
+    }
+
+    fun revokeActiveLicense(licenseId: String) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Mencabut lisensi '$licenseId'...", errorMessage = null) }
+            runCatching { apiClient.revokeLicense(licenseId) }
+                .onSuccess {
+                    _workspaceState.update {
+                        it?.copy(blockingOverlayMessage = null, licenseStatusMessage = "Lisensi $licenseId telah dicabut.")
+                    }
+                    refreshActiveAdminTab()
+                }.onFailure { err ->
+                    _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal mencabut lisensi.") }
+                }
+        }
+    }
+
+    fun executeFullRestoreBackup(backupId: String) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Menjalankan pemulihan penuh ACID dari backup...", errorMessage = null) }
+            runCatching { apiClient.restoreBackup(backupId, dryRunOnly = false) }
+                .onSuccess { res ->
+                    _workspaceState.update { it?.copy(blockingOverlayMessage = null, backupStatusMessage = res.message) }
+                    refreshActiveAdminTab()
+                }.onFailure { err ->
+                    _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal memulihkan backup.") }
+                }
+        }
+    }
+
+    fun purgeExpiredBackups() {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Membersihkan backup kedaluwarsa...", errorMessage = null) }
+            runCatching { apiClient.purgeExpiredBackups() }
+                .onSuccess { res ->
+                    val count = res["purgedCount"] ?: 0
+                    _workspaceState.update {
+                        it?.copy(blockingOverlayMessage = null, backupStatusMessage = "$count file backup kedaluwarsa berhasil dibersihkan.")
+                    }
+                    refreshActiveAdminTab()
+                }.onFailure { err ->
+                    _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal membersihkan backup.") }
+                }
+        }
+    }
+
+    // --- Wave 3 Master Data Actions ---
+    fun openEditProduct(product: ProductDto?) {
+        _workspaceState.update { it?.copy(editingProduct = product, errorMessage = null) }
+    }
+
+    fun updateProduct(
+        product: ProductDto,
+        name: String,
+        categoryId: String,
+        brandId: String,
+        buyPrice: String,
+        sellPrice: String,
+        minStockQty: String,
+        isActive: Boolean,
+    ) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Menyimpan perubahan produk ${product.sku}...", errorMessage = null) }
+            runCatching {
+                apiClient.updateProduct(
+                    product.id,
+                    UpdateProductRequest(
+                        name = name.trim(),
+                        description = product.description,
+                        categoryId = categoryId,
+                        brandId = brandId,
+                        defaultBuyPrice = Money.of(buyPrice.trim()),
+                        defaultSellPrice = Money.of(sellPrice.trim()),
+                        taxRatePercent = product.taxRatePercent,
+                        minStockQty = minStockQty.trim().ifBlank { "0" },
+                        maxStockQty = product.maxStockQty,
+                        reorderPointQty = product.reorderPointQty,
+                        isActive = isActive,
+                        uoms = product.uoms,
+                        version = product.version,
+                    ),
+                )
+            }.onSuccess {
+                _workspaceState.update { it?.copy(editingProduct = null, blockingOverlayMessage = null) }
+                refreshActiveMasterTab()
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal mengubah produk.") }
+            }
+        }
+    }
+
+    fun openProductPrices(product: ProductDto?) {
+        _workspaceState.update { it?.copy(pricingProduct = product, selectedProductPrices = emptyList(), errorMessage = null) }
+        if (product == null) return
+        scope.launch {
+            runCatching {
+                val prices = apiClient.listProductPrices(product.id)
+                val groups = if (_workspaceState.value?.customerGroups.isNullOrEmpty()) {
+                    runCatching { apiClient.listCustomerGroups() }.getOrDefault(emptyList())
+                } else {
+                    _workspaceState.value?.customerGroups.orEmpty()
+                }
+                _workspaceState.update { it?.copy(selectedProductPrices = prices, customerGroups = groups) }
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(errorMessage = err.message ?: "Gagal memuat harga bertingkat.") }
+            }
+        }
+    }
+
+    fun createProductPrice(
+        productId: String,
+        uomId: String,
+        priceType: PriceType,
+        customerGroupId: String?,
+        minQty: String,
+        unitPrice: String,
+        effectiveFrom: String,
+    ) {
+        val state = _workspaceState.value ?: return
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Menyimpan aturan harga bertingkat...", errorMessage = null) }
+            runCatching {
+                apiClient.createProductPrice(
+                    CreateProductPriceRequest(
+                        productId = productId,
+                        uomId = uomId,
+                        priceType = priceType,
+                        branchId = state.activeBranchId,
+                        customerGroupId = customerGroupId?.takeIf { it.isNotBlank() },
+                        minQty = minQty.trim().ifBlank { "1" },
+                        unitPrice = Money.of(unitPrice.trim()),
+                        effectiveFrom = effectiveFrom.trim().ifBlank { LocalDate.now().toString() },
+                    ),
+                )
+                val prices = apiClient.listProductPrices(productId)
+                _workspaceState.update { it?.copy(selectedProductPrices = prices, blockingOverlayMessage = null) }
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal menyimpan harga.") }
+            }
+        }
+    }
+
+    fun createDivision(code: String, name: String) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Menyimpan divisi...", errorMessage = null) }
+            runCatching { apiClient.createDivision(CreateDivisionRequest(code.trim(), name.trim())) }
+                .onSuccess {
+                    _workspaceState.update { it?.copy(activeMasterModal = null, blockingOverlayMessage = null) }
+                    refreshActiveMasterTab()
+                }.onFailure { err ->
+                    _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal menyimpan divisi.") }
+                }
+        }
+    }
+
+    fun createDepartment(branchId: String, divisionId: String?, code: String, name: String) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Menyimpan departemen...", errorMessage = null) }
+            runCatching {
+                apiClient.createDepartment(
+                    CreateDepartmentRequest(
+                        branchId = branchId,
+                        divisionId = divisionId?.takeIf { it.isNotBlank() },
+                        code = code.trim(),
+                        name = name.trim(),
+                    ),
+                )
+            }.onSuccess {
+                _workspaceState.update { it?.copy(activeMasterModal = null, blockingOverlayMessage = null) }
+                refreshActiveMasterTab()
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal menyimpan departemen.") }
+            }
+        }
+    }
+
+    fun createSalesman(code: String, name: String, branchId: String, divisionId: String?, phone: String, salesType: String) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Menyimpan salesman...", errorMessage = null) }
+            runCatching {
+                apiClient.createSalesman(
+                    CreateSalesmanRequest(
+                        code = code.trim(),
+                        name = name.trim(),
+                        branchId = branchId,
+                        divisionId = divisionId?.takeIf { it.isNotBlank() },
+                        phone = phone.trim().ifBlank { null },
+                        salesType = salesType,
+                    ),
+                )
+            }.onSuccess {
+                _workspaceState.update { it?.copy(activeMasterModal = null, blockingOverlayMessage = null) }
+                refreshActiveMasterTab()
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal menyimpan salesman.") }
+            }
+        }
+    }
+
+    fun createDistributionRoute(code: String, name: String, branchId: String, salesmanId: String?, visitDay: String, customerIds: List<String>) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Menyimpan rute distribusi...", errorMessage = null) }
+            runCatching {
+                apiClient.createRoute(
+                    CreateDistributionRouteRequest(
+                        code = code.trim(),
+                        name = name.trim(),
+                        branchId = branchId,
+                        salesmanId = salesmanId?.takeIf { it.isNotBlank() },
+                        visitDay = visitDay,
+                        customerIds = customerIds,
+                    ),
+                )
+            }.onSuccess {
+                _workspaceState.update { it?.copy(activeMasterModal = null, blockingOverlayMessage = null) }
+                refreshActiveMasterTab()
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal menyimpan rute.") }
+            }
+        }
+    }
+
+    fun createPromoGroup(code: String, name: String, promoType: PromoType, discountValue: String, effectiveFrom: String, effectiveTo: String) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Menyimpan kelompok promo...", errorMessage = null) }
+            runCatching {
+                apiClient.createPromoGroup(
+                    CreatePromoGroupRequest(
+                        code = code.trim(),
+                        name = name.trim(),
+                        promoType = promoType,
+                        discountValue = discountValue.trim(),
+                        effectiveFrom = effectiveFrom.trim().ifBlank { LocalDate.now().toString() },
+                        effectiveTo = effectiveTo.trim().ifBlank { null },
+                    ),
+                )
+            }.onSuccess {
+                _workspaceState.update { it?.copy(activeMasterModal = null, blockingOverlayMessage = null) }
+                refreshActiveMasterTab()
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal menyimpan promo.") }
+            }
+        }
+    }
+
+    fun createPaymentMethod(code: String, name: String, methodType: PaymentMethodType, coaId: String?, requiresClearing: Boolean) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Menyimpan metode pembayaran...", errorMessage = null) }
+            runCatching {
+                apiClient.createPaymentMethod(
+                    CreatePaymentMethodRequest(
+                        code = code.trim(),
+                        name = name.trim(),
+                        methodType = methodType,
+                        coaId = coaId?.takeIf { it.isNotBlank() },
+                        requiresClearing = requiresClearing,
+                    ),
+                )
+            }.onSuccess {
+                _workspaceState.update { it?.copy(activeMasterModal = null, blockingOverlayMessage = null) }
+                refreshActiveMasterTab()
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal menyimpan metode bayar.") }
+            }
+        }
+    }
+
+    // --- Wave 3 Finance Actions ---
+    fun setActiveFinanceModal(modal: String?) {
+        _workspaceState.update { it?.copy(activeFinanceModal = modal, errorMessage = null) }
+    }
+
+    fun openJournalDetail(journalId: String?) {
+        if (journalId == null) {
+            _workspaceState.update { it?.copy(selectedJournalDetail = null) }
+            return
+        }
+        scope.launch {
+            _workspaceState.update { it?.copy(loadingData = true, errorMessage = null) }
+            runCatching { apiClient.getJournalById(journalId) }
+                .onSuccess { detail ->
+                    _workspaceState.update { it?.copy(loadingData = false, selectedJournalDetail = detail) }
+                }.onFailure { err ->
+                    _workspaceState.update { it?.copy(loadingData = false, errorMessage = err.message ?: "Gagal memuat detail jurnal.") }
+                }
+        }
+    }
+
+    fun selectGeneralLedgerCoa(coaId: String) {
+        _workspaceState.update { it?.copy(selectedGlCoaId = coaId) }
+        refreshFinanceTab()
+    }
+
+    fun createCashBankAccount(
+        code: String,
+        name: String,
+        accountType: CashBankAccountType,
+        coaId: String,
+        bankName: String,
+        accountNumber: String,
+        openingBalance: String,
+    ) {
+        val state = _workspaceState.value ?: return
+        val branchId = state.effectiveBranchId().ifEmpty { return }
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Membuat akun kas/bank...", errorMessage = null) }
+            runCatching {
+                apiClient.createCashBankAccount(
+                    CreateCashBankAccountRequest(
+                        branchId = branchId,
+                        code = code.trim().uppercase(),
+                        name = name.trim(),
+                        accountType = accountType,
+                        bankName = bankName.trim().ifBlank { null },
+                        accountNumber = accountNumber.trim().ifBlank { null },
+                        coaId = coaId,
+                        openingBalance = Money.of(openingBalance.trim().ifBlank { "0" }),
+                        openingDate = LocalDate.now().toString(),
+                    ),
+                )
+            }.onSuccess {
+                _workspaceState.update { it?.copy(activeFinanceModal = null, blockingOverlayMessage = null) }
+                refreshFinanceTab()
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal membuat akun kas/bank.") }
+            }
+        }
+    }
+
+    fun createCashBankTransaction(
+        txType: CashBankTxType,
+        cashBankAccountId: String,
+        counterAccountId: String?,
+        counterCoaId: String?,
+        txDate: String,
+        amount: String,
+        cashFlowCategory: CashFlowCategory,
+        referenceNo: String,
+        description: String,
+    ) {
+        val state = _workspaceState.value ?: return
+        val branchId = state.effectiveBranchId().ifEmpty { return }
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Memposting transaksi kas/bank...", errorMessage = null) }
+            runCatching {
+                apiClient.createCashBankTransaction(
+                    CreateCashBankTxRequest(
+                        branchId = branchId,
+                        txType = txType,
+                        cashBankAccountId = cashBankAccountId,
+                        counterAccountId = counterAccountId?.takeIf { it.isNotBlank() },
+                        counterCoaId = counterCoaId?.takeIf { it.isNotBlank() },
+                        txDate = txDate.trim().ifBlank { LocalDate.now().toString() },
+                        amount = Money.of(amount.trim()),
+                        cashFlowCategory = cashFlowCategory,
+                        referenceNo = referenceNo.trim().ifBlank { null },
+                        description = description.trim(),
+                    ),
+                    idempotencyKey = "cb-${UUID.randomUUID()}",
+                )
+            }.onSuccess {
+                _workspaceState.update { it?.copy(activeFinanceModal = null, blockingOverlayMessage = null) }
+                refreshFinanceTab()
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal memposting transaksi kas/bank.") }
+            }
+        }
+    }
+
+    fun loadUnreconciledBankLines(cashBankAccountId: String) {
+        scope.launch {
+            runCatching { apiClient.listUnreconciledBankLines(cashBankAccountId, LocalDate.now().toString()) }
+                .onSuccess { lines -> _workspaceState.update { it?.copy(unreconciledBankLines = lines) } }
+                .onFailure { err -> _workspaceState.update { it?.copy(errorMessage = err.message ?: "Gagal memuat baris bank.") } }
+        }
+    }
+
+    fun createBankReconciliation(
+        cashBankAccountId: String,
+        statementDate: String,
+        statementBalance: String,
+        matchedLineIds: List<String>,
+        notes: String,
+    ) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Menyimpan rekonsiliasi bank...", errorMessage = null) }
+            runCatching {
+                apiClient.createBankReconciliation(
+                    CreateBankReconciliationRequest(
+                        cashBankAccountId = cashBankAccountId,
+                        statementDate = statementDate.trim().ifBlank { LocalDate.now().toString() },
+                        statementBalance = Money.of(statementBalance.trim()),
+                        matchedJournalLineIds = matchedLineIds,
+                        finalize = true,
+                        notes = notes.trim().ifBlank { null },
+                    ),
+                )
+            }.onSuccess {
+                _workspaceState.update { it?.copy(activeFinanceModal = null, blockingOverlayMessage = null) }
+                refreshFinanceTab()
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal menyimpan rekonsiliasi bank.") }
+            }
+        }
+    }
+
+    fun createAccountingPeriod(fiscalYear: Int, periodMonth: Int, notes: String) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Membuat periode akuntansi...", errorMessage = null) }
+            runCatching {
+                apiClient.createAccountingPeriod(
+                    CreateAccountingPeriodRequest(
+                        fiscalYear = fiscalYear,
+                        periodMonth = periodMonth,
+                        notes = notes.trim().ifBlank { null },
+                    ),
+                )
+            }.onSuccess {
+                _workspaceState.update { it?.copy(activeFinanceModal = null, blockingOverlayMessage = null) }
+                refreshFinanceTab()
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal membuat periode akuntansi.") }
+            }
+        }
+    }
+
+    fun createManualTaxInvoice(
+        taxType: TaxInvoiceType,
+        taxInvoiceNo: String,
+        partnerName: String,
+        partnerNpwp: String,
+        taxDate: String,
+        dppAmount: String,
+        ppnRatePercent: String,
+    ) {
+        val state = _workspaceState.value ?: return
+        val branchId = state.effectiveBranchId().ifEmpty { return }
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Mencatat faktur pajak manual...", errorMessage = null) }
+            runCatching {
+                apiClient.createManualTaxInvoice(
+                    CreateTaxInvoiceRequest(
+                        branchId = branchId,
+                        taxType = taxType,
+                        taxInvoiceNo = taxInvoiceNo.trim(),
+                        partnerName = partnerName.trim(),
+                        partnerNpwp = partnerNpwp.trim().ifBlank { null },
+                        taxDate = taxDate.trim().ifBlank { LocalDate.now().toString() },
+                        dppAmount = Money.of(dppAmount.trim()),
+                        ppnRatePercent = ppnRatePercent.trim().ifBlank { "11" },
+                    ),
+                )
+            }.onSuccess {
+                _workspaceState.update { it?.copy(activeFinanceModal = null, blockingOverlayMessage = null) }
+                refreshFinanceTab()
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal mencatat faktur pajak.") }
+            }
+        }
+    }
+
+    // --- Wave 3 HRM Actions ---
+    fun setActiveHrmModal(modal: String?) {
+        _workspaceState.update { it?.copy(activeHrmModal = modal, errorMessage = null) }
+    }
+
+    fun openEditEmployee(emp: EmployeeDto?) {
+        _workspaceState.update { it?.copy(editingEmployee = emp, errorMessage = null) }
+    }
+
+    fun createPosition(code: String, name: String, levelGrade: Int, salaryMin: String, salaryMax: String) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Menyimpan jabatan baru...", errorMessage = null) }
+            runCatching {
+                apiClient.createPosition(
+                    CreatePositionRequest(
+                        code = code.trim().uppercase(),
+                        name = name.trim(),
+                        levelGrade = levelGrade,
+                        baseSalaryMin = Money.of(salaryMin.trim().ifBlank { "0" }),
+                        baseSalaryMax = Money.of(salaryMax.trim().ifBlank { "0" }),
+                    ),
+                )
+            }.onSuccess {
+                _workspaceState.update { it?.copy(activeHrmModal = null, blockingOverlayMessage = null) }
+                refreshHrmTab()
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal membuat jabatan.") }
+            }
+        }
+    }
+
+    fun updateEmployee(
+        emp: EmployeeDto,
+        fullName: String,
+        positionId: String,
+        status: EmploymentStatus,
+        baseSalary: String,
+        allowance: String,
+        changeNotes: String,
+    ) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Menyimpan perubahan karyawan...", errorMessage = null) }
+            runCatching {
+                apiClient.updateEmployee(
+                    emp.id,
+                    UpdateEmployeeRequest(
+                        version = emp.version,
+                        fullName = fullName.trim(),
+                        positionId = positionId,
+                        employmentStatus = status,
+                        baseSalary = Money.of(baseSalary.trim()),
+                        defaultAllowance = Money.of(allowance.trim().ifBlank { "0" }),
+                        changeNotes = changeNotes.trim().ifBlank { "Pembaruan dari NERP Desktop" },
+                        effectiveDate = LocalDate.now().toString(),
+                    ),
+                )
+            }.onSuccess {
+                _workspaceState.update { it?.copy(editingEmployee = null, blockingOverlayMessage = null) }
+                refreshHrmTab()
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal memperbarui karyawan.") }
+            }
+        }
+    }
+
+    fun recordAttendance(employeeId: String, workDate: String, status: AttendanceStatus, overtimeHours: String, notes: String) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Mencatat kehadiran...", errorMessage = null) }
+            runCatching {
+                apiClient.recordAttendance(
+                    RecordAttendanceRequest(
+                        employeeId = employeeId,
+                        workDate = workDate.trim().ifBlank { LocalDate.now().toString() },
+                        status = status,
+                        overtimeHours = overtimeHours.trim().ifBlank { "0" },
+                        notes = notes.trim().ifBlank { null },
+                    ),
+                )
+            }.onSuccess {
+                _workspaceState.update { it?.copy(activeHrmModal = null, blockingOverlayMessage = null) }
+                refreshHrmTab()
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal mencatat kehadiran.") }
+            }
+        }
+    }
+
+    fun createLeaveRequest(employeeId: String, leaveType: LeaveType, startDate: String, endDate: String, reason: String) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Mengajukan cuti karyawan...", errorMessage = null) }
+            runCatching {
+                apiClient.createLeaveRequest(
+                    CreateLeaveRequest(
+                        employeeId = employeeId,
+                        leaveType = leaveType,
+                        startDate = startDate.trim(),
+                        endDate = endDate.trim(),
+                        reason = reason.trim(),
+                    ),
+                )
+            }.onSuccess {
+                _workspaceState.update { it?.copy(activeHrmModal = null, blockingOverlayMessage = null) }
+                refreshHrmTab()
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal mengajukan cuti.") }
+            }
+        }
+    }
+
+    fun createPerformanceReview(employeeId: String, periodLabel: String, score: String, strengths: String, improvements: String, goals: String) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Menyimpan penilaian kinerja...", errorMessage = null) }
+            runCatching {
+                apiClient.createPerformanceReview(
+                    CreatePerformanceReviewRequest(
+                        employeeId = employeeId,
+                        periodLabel = periodLabel.trim(),
+                        score = score.trim(),
+                        strengths = strengths.trim().ifBlank { null },
+                        improvements = improvements.trim().ifBlank { null },
+                        goals = goals.trim().ifBlank { null },
+                    ),
+                )
+            }.onSuccess {
+                _workspaceState.update { it?.copy(activeHrmModal = null, blockingOverlayMessage = null) }
+                refreshHrmTab()
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal menyimpan penilaian kinerja.") }
+            }
+        }
+    }
+
+    // --- Wave 3 Sales KPI & BI Scheduled Reports Actions ---
+    fun setActiveKpiModal(modal: String?) {
+        _workspaceState.update { it?.copy(activeKpiModal = modal, errorMessage = null) }
+    }
+
+    fun upsertSalesTarget(fiscalYear: Int, periodMonth: Int, salesmanId: String?, targetOmzet: String, targetEc: Int, targetOa: Int, targetVisits: Int) {
+        val state = _workspaceState.value ?: return
+        val branchId = state.effectiveBranchId().ifEmpty { return }
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Menyimpan target penjualan...", errorMessage = null) }
+            runCatching {
+                apiClient.upsertSalesTarget(
+                    CreateSalesTargetRequest(
+                        fiscalYear = fiscalYear,
+                        periodMonth = periodMonth,
+                        branchId = branchId,
+                        salesmanId = salesmanId?.takeIf { it.isNotBlank() },
+                        targetOmzet = Money.of(targetOmzet.trim()),
+                        targetEc = targetEc,
+                        targetOa = targetOa,
+                        targetVisits = targetVisits,
+                    ),
+                )
+            }.onSuccess {
+                _workspaceState.update { it?.copy(activeKpiModal = null, blockingOverlayMessage = null) }
+                refreshSalesKpi()
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal menyimpan target sales.") }
+            }
+        }
+    }
+
+    fun createSalesVisitLog(salesmanId: String, customerId: String, visitDate: String, isEffectiveCall: Boolean, notes: String) {
+        val state = _workspaceState.value ?: return
+        val branchId = state.effectiveBranchId().ifEmpty { return }
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Mencatat kunjungan salesman...", errorMessage = null) }
+            runCatching {
+                apiClient.createSalesVisitLog(
+                    CreateSalesVisitLogRequest(
+                        branchId = branchId,
+                        salesmanId = salesmanId,
+                        customerId = customerId,
+                        visitDate = visitDate.trim().ifBlank { LocalDate.now().toString() },
+                        isEffectiveCall = isEffectiveCall,
+                        notes = notes.trim().ifBlank { null },
+                    ),
+                )
+            }.onSuccess {
+                _workspaceState.update { it?.copy(activeKpiModal = null, blockingOverlayMessage = null) }
+                refreshSalesKpi()
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal mencatat kunjungan.") }
+            }
+        }
+    }
+
+    fun setCreateScheduleDialog(visible: Boolean) {
+        _workspaceState.update { it?.copy(showCreateScheduleDialog = visible, errorMessage = null) }
+    }
+
+    fun createScheduledReport(name: String, reportType: ReportType, exportFormat: ReportExportFormat, cronExpression: String, recipientEmails: String) {
+        val state = _workspaceState.value ?: return
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Menyimpan jadwal laporan Quartz...", errorMessage = null) }
+            runCatching {
+                apiClient.createScheduledReport(
+                    CreateScheduledReportRequest(
+                        name = name.trim(),
+                        reportType = reportType,
+                        exportFormat = exportFormat,
+                        cronExpression = cronExpression.trim(),
+                        branchId = state.activeBranchId,
+                        recipientEmails = recipientEmails.trim(),
+                    ),
+                )
+            }.onSuccess {
+                _workspaceState.update {
+                    it?.copy(showCreateScheduleDialog = false, blockingOverlayMessage = null, scheduleStatusMessage = "Jadwal laporan '${name.trim()}' berhasil dibuat.")
+                }
+                refreshReportingBi()
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal membuat jadwal laporan.") }
+            }
+        }
+    }
+
+    fun triggerScheduledReportNow(scheduleId: String) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Menjalankan jadwal laporan sekarang...", errorMessage = null) }
+            runCatching { apiClient.triggerScheduledReportNow(scheduleId) }
+                .onSuccess { log ->
+                    _workspaceState.update {
+                        it?.copy(
+                            blockingOverlayMessage = null,
+                            scheduleStatusMessage = "Jadwal dieksekusi: ${log.reportType.name} (${log.rowCount} baris, ${log.fileSizeBytes} byte, status ${log.status}).",
+                        )
+                    }
+                    refreshReportingBi()
+                }.onFailure { err ->
+                    _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal menjalankan jadwal laporan.") }
+                }
         }
     }
 

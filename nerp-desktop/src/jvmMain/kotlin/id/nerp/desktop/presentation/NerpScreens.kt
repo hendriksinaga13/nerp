@@ -6,6 +6,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -93,10 +96,13 @@ fun NerpAppRoot(root: RootComponent) {
 @Composable
 private fun SplashScreen(root: RootComponent) {
     val state by root.splashState.collectAsState()
+    val statusText = state.compatibility?.let { c ->
+        "${state.status} (Server v${c.serverVersion} • Schema V${c.schemaVersion})"
+    } ?: state.status
     Box(Modifier.fillMaxSize()) {
         NerpSplash(
             progress = state.progress,
-            status = state.status,
+            status = statusText,
             version = DESKTOP_APP_VERSION,
             logo = {
                 Image(
@@ -530,13 +536,24 @@ private fun SystemAdminView(state: WorkspaceState, root: RootComponent) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (state.activeAdminTab == AdminTab.Branches && state.hasPermission(Permission.ADMIN_BRANCH_CREATE)) {
-                NerpButton(
-                    text = "Tambah Cabang",
-                    onClick = { root.setCreateBranchDialog(true) },
-                    kind = ButtonKind.Primary,
-                    icon = NerpIcon.Tambah.painter(),
-                )
+            when (state.activeAdminTab) {
+                AdminTab.Branches -> if (state.hasPermission(Permission.ADMIN_BRANCH_CREATE)) {
+                    NerpButton(
+                        text = "Tambah Cabang",
+                        onClick = { root.setCreateBranchDialog(true) },
+                        kind = ButtonKind.Primary,
+                        icon = NerpIcon.Tambah.painter(),
+                    )
+                }
+                AdminTab.Users -> if (state.hasPermission(Permission.ADMIN_USER_CREATE)) {
+                    NerpButton(
+                        text = "Tambah Pengguna",
+                        onClick = { root.setCreateUserDialog(true) },
+                        kind = ButtonKind.Primary,
+                        icon = NerpIcon.Tambah.painter(),
+                    )
+                }
+                else -> Unit
             }
         }
 
@@ -685,6 +702,126 @@ private fun SystemAdminView(state: WorkspaceState, root: RootComponent) {
             }
         }
     }
+
+    if (state.showCreateUserDialog) {
+        CreateUserModal(
+            state = state,
+            onDismiss = { root.setCreateUserDialog(false) },
+            onSubmit = root::createUser,
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CreateUserModal(
+    state: WorkspaceState,
+    onDismiss: () -> Unit,
+    onSubmit: (String, String, String, String, List<String>, List<String>, String?) -> Unit,
+) {
+    var username by remember { mutableStateOf("") }
+    var fullName by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    val availableRoles = remember(state.roles, state.user.isSuperAdmin) {
+        state.roles.filter { state.user.isSuperAdmin || it.code != "SUPER_ADMIN" }
+    }
+    val availableBranches = remember(state.branches, state.user.branches) {
+        if (state.branches.isNotEmpty()) state.branches.map { it.id to "${it.code} — ${it.name}" }
+        else state.user.branches.map { it.id to "${it.code} — ${it.name}" }
+    }
+    var selectedRoles by remember(availableRoles) {
+        mutableStateOf(availableRoles.firstOrNull()?.code?.let { setOf(it) } ?: emptySet())
+    }
+    var selectedBranches by remember(availableBranches) {
+        mutableStateOf(
+            (state.activeBranchId ?: availableBranches.firstOrNull()?.first)?.let { setOf(it) } ?: emptySet(),
+        )
+    }
+    var defaultBranchId by remember(selectedBranches) {
+        mutableStateOf(selectedBranches.firstOrNull())
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = NerpShapes.dialog,
+        title = { Text("Tambah Pengguna Baru", style = MaterialTheme.typography.titleMedium) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(NerpSpace.sm),
+            ) {
+                if (state.errorMessage != null) {
+                    Text(state.errorMessage, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                }
+                OutlinedTextField(value = username, onValueChange = { username = it.trim() }, label = { Text("Username (min. 3 karakter)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = fullName, onValueChange = { fullName = it }, label = { Text("Nama Lengkap") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("Password (min. 8 karakter)") },
+                    visualTransformation = PasswordVisualTransformation(),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Text("Pilih Role RBAC (minimal 1)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    availableRoles.forEach { role ->
+                        val checked = role.code in selectedRoles
+                        NerpButton(
+                            text = if (checked) "✓ ${role.code}" else role.code,
+                            onClick = {
+                                selectedRoles = if (checked) selectedRoles - role.code else selectedRoles + role.code
+                            },
+                            kind = if (checked) ButtonKind.Primary else ButtonKind.Secondary,
+                            size = ButtonSize.Small,
+                        )
+                    }
+                }
+
+                Text("Akses Cabang (minimal 1)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                availableBranches.forEach { (id, label) ->
+                    val checked = id in selectedBranches
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = checked,
+                            onCheckedChange = { isChecked ->
+                                selectedBranches = if (isChecked) selectedBranches + id else selectedBranches - id
+                                if (defaultBranchId !in selectedBranches) defaultBranchId = selectedBranches.firstOrNull()
+                            },
+                        )
+                        Text(label, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            NerpButton(
+                text = "Buat Pengguna",
+                onClick = {
+                    onSubmit(
+                        username,
+                        fullName,
+                        email,
+                        password,
+                        selectedRoles.toList(),
+                        selectedBranches.toList(),
+                        defaultBranchId ?: selectedBranches.firstOrNull(),
+                    )
+                },
+                enabled = state.blockingOverlayMessage == null &&
+                    username.length >= 3 &&
+                    fullName.trim().length >= 2 &&
+                    email.contains("@") &&
+                    password.length >= 8 &&
+                    selectedRoles.isNotEmpty() &&
+                    selectedBranches.isNotEmpty(),
+            )
+        },
+        dismissButton = { NerpButton("Batal", onClick = onDismiss, kind = ButtonKind.Secondary) },
+    )
 }
 
 @Composable
