@@ -79,3 +79,56 @@
 | `GET/POST` | `/api/v1/master/promo-groups` | `master:product:view/edit` | Kelompok promo (`DISCOUNT_PERCENT`, `DISCOUNT_AMOUNT`, `BONUS_PRODUCT`, `BUNDLE`) |
 | `GET/POST` | `/api/v1/master/payment-methods` | `master:coa:view/manage` | Metode pembayaran (`CASH`, `BANK_TRANSFER`, `GIRO`, `CREDIT`) tertaut ke CoA |
 | `GET/POST` | `/api/v1/master/coa` | `master:coa:view/manage` | Chart of Accounts hierarkis (26 akun standar distribusi Indonesia, validasi parent header) |
+
+## 5. Daftar Endpoint Phase 4 (Operational Modules M03–M07)
+
+### Module 04 — Inventory & Warehouse (`/api/v1/inventory`)
+
+| Method | Path | Permission | Deskripsi |
+|---|---|---|---|
+| `GET` | `/api/v1/inventory/batches` | `inventory:stock:view` | Daftar batch stok per gudang/produk (on-hand, reserved, available, expired) |
+| `GET` | `/api/v1/inventory/stock-card` | `inventory:stock:view` | Kartu stok (*append-only* `inventory_ledger`, paginated per gudang & produk) |
+| `GET` | `/api/v1/inventory/valuation` | `inventory:stock:view` | Ringkasan valuasi persediaan (berdasarkan HPP / FIFO / FEFO per gudang) |
+| `POST` | `/api/v1/inventory/transfers` | `inventory:mutation:post` | Transfer stok antar gudang/cabang dengan alokasi FEFO/FIFO & `SELECT ... FOR UPDATE` |
+| `POST` | `/api/v1/inventory/adjustments` | `inventory:mutation:post` | Stock opname & penyesuaian persediaan (plus/minus) tercatat ke `inventory_ledger` |
+
+### Module 03 — Procurement & Purchasing (`/api/v1/purchasing`)
+
+| Method | Path | Permission | Deskripsi |
+|---|---|---|---|
+| `POST` | `/api/v1/purchasing/requisitions` | `purchasing:order:create` | Buat Purchase Requisition (PR) |
+| `POST` | `/api/v1/purchasing/requisitions/{id}/approve` | `purchasing:order:approve` | Approval Purchase Requisition |
+| `GET/POST` | `/api/v1/purchasing/orders` | `purchasing:order:view/create` | Daftar & buat Purchase Order (PO) dengan threshold approval otomatis |
+| `POST` | `/api/v1/purchasing/orders/{id}/approve` | `purchasing:order:approve` | Approval Purchase Order |
+| `POST` | `/api/v1/purchasing/goods-receipts` | `inventory:mutation:post` | Penerimaan barang parsial/penuh (GR) — membentuk batch stok & `inventory_ledger` |
+| `POST` | `/api/v1/purchasing/invoices` | `purchasing:invoice:post` | Faktur pembelian dengan validasi ketat **Three-Way Matching (PO vs GR vs Invoice)** & entri AP |
+| `POST` | `/api/v1/purchasing/returns` | `purchasing:invoice:post` | Retur pembelian — mengurangi stok batch & saldo hutang supplier (AP) |
+
+### Module 05 — Sales Management & Delivery (`/api/v1/sales`)
+
+| Method | Path | Permission | Deskripsi |
+|---|---|---|---|
+| `GET/POST` | `/api/v1/sales/orders` | `sales:order:view/create` | Daftar & buat Sales Order (Taking Order / Canvas), diskon bertingkat + bonus, validasi Credit Limit (auto-routing `PENDING_APPROVAL`) & FEFO reservation |
+| `POST` | `/api/v1/sales/orders/{id}/approve` | `sales:order:approve` | Approval Sales Order (override batas kredit / batas persetujuan) |
+| `POST` | `/api/v1/sales/deliveries` | `inventory:mutation:post` | Surat Jalan / Delivery Order — konsumsi reservasi stok FEFO & perhitungan COGS |
+| `POST` | `/api/v1/sales/invoices` | `sales:invoice:post` | Faktur penjualan (PPN 11%) & pencatatan piutang otomatis ke `ar_ledgers` |
+| `POST` | `/api/v1/sales/returns` | `sales:invoice:cancel` | Retur penjualan — mengembalikan stok ke batch/ledger & memotong saldo piutang AR |
+
+### Module 06 — Account Receivable & Giro (`/api/v1/ar`)
+
+| Method | Path | Permission | Deskripsi |
+|---|---|---|---|
+| `GET` | `/api/v1/ar/ledgers` | `ar:receivable:view` | Daftar kartu piutang pelanggan (outstanding, paid, overdue, branch-scoped) |
+| `GET` | `/api/v1/ar/aging` | `ar:receivable:view` | Laporan Aging Piutang (`Current`, `1-30`, `31-60`, `61-90`, `>90` hari) per `asOfDate` |
+| `POST` | `/api/v1/ar/payments` | `ar:payment:post` | Penerimaan pembayaran pelanggan (multi-invoice, parsial, overpayment, giro mundur; mendukung header `Idempotency-Key`) |
+| `POST` | `/api/v1/ar/giros/{id}/clear` | `ar:payment:post` | Kliring/pencairan Giro pelanggan (`CLEARED`) |
+| `POST` | `/api/v1/ar/giros/{id}/bounce` | `ar:payment:post` | Penolakan/tolakan Giro (`BOUNCED`) beserta reversal otomatis alokasi piutang |
+
+### Module 07 — Account Payable (`/api/v1/ap`)
+
+| Method | Path | Permission | Deskripsi |
+|---|---|---|---|
+| `GET` | `/api/v1/ap/ledgers` | `ap:payable:view` | Daftar kartu hutang supplier (outstanding, paid, status) |
+| `GET` | `/api/v1/ap/aging` | `ap:payable:view` | Laporan Aging Hutang (`Current`, `1-30`, `31-60`, `61-90`, `>90` hari) per `asOfDate` |
+| `POST` | `/api/v1/ap/payments` | `ap:payment:post` | Pembayaran hutang supplier (multi-invoice, parsial, overpayment; mendukung header `Idempotency-Key`) |
+
