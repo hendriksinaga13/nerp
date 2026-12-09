@@ -3,6 +3,12 @@ package id.nerp.desktop.infrastructure
 import app.cash.sqldelight.driver.jdbc.sqlite.JdbcSqliteDriver
 import id.nerp.desktop.local.NerpLocalDatabase
 import id.nerp.shared.dto.BranchDto
+import id.nerp.shared.dto.ChartOfAccountDto
+import id.nerp.shared.dto.CustomerDto
+import id.nerp.shared.dto.ProductDto
+import id.nerp.shared.dto.WarehouseDto
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.UUID
 
@@ -16,6 +22,7 @@ class LocalCacheStore(
 
     private val db: NerpLocalDatabase = NerpLocalDatabase(driver)
     private val queries = db.nerpLocalQueries
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     fun saveBranches(branches: List<BranchDto>) {
         val now = System.currentTimeMillis()
@@ -58,6 +65,66 @@ class LocalCacheStore(
         )
     }
 
+    fun saveProducts(products: List<ProductDto>) {
+        val now = System.currentTimeMillis()
+        queries.transaction {
+            queries.clearProducts()
+            products.forEach { p ->
+                queries.upsertProduct(p.id, p.sku, p.name, json.encodeToString(p), now)
+            }
+            queries.insertSyncLog(
+                UUID.randomUUID().toString(), "PULL", "PRODUCTS", "SUCCESS",
+                "Tersinkron ${products.size} produk ke cache lokal.", now,
+            )
+        }
+    }
+
+    fun getCachedProducts(): List<ProductDto> =
+        queries.selectAllProducts().executeAsList().map { json.decodeFromString(it) }
+
+    fun saveCustomers(customers: List<CustomerDto>) {
+        val now = System.currentTimeMillis()
+        queries.transaction {
+            queries.clearCustomers()
+            customers.forEach { c ->
+                queries.upsertCustomer(c.id, c.code, c.name, c.branchId, json.encodeToString(c), now)
+            }
+            queries.insertSyncLog(
+                UUID.randomUUID().toString(), "PULL", "CUSTOMERS", "SUCCESS",
+                "Tersinkron ${customers.size} pelanggan ke cache lokal.", now,
+            )
+        }
+    }
+
+    fun getCachedCustomers(): List<CustomerDto> =
+        queries.selectAllCustomers().executeAsList().map { json.decodeFromString(it) }
+
+    fun saveWarehouses(warehouses: List<WarehouseDto>) {
+        val now = System.currentTimeMillis()
+        queries.transaction {
+            queries.clearWarehouses()
+            warehouses.forEach { w ->
+                queries.upsertWarehouse(w.id, w.branchId, w.code, w.name, json.encodeToString(w), now)
+            }
+        }
+    }
+
+    fun getCachedWarehouses(): List<WarehouseDto> =
+        queries.selectAllWarehouses().executeAsList().map { json.decodeFromString(it) }
+
+    fun saveChartOfAccounts(accounts: List<ChartOfAccountDto>) {
+        val now = System.currentTimeMillis()
+        queries.transaction {
+            queries.clearCoa()
+            accounts.forEach { a ->
+                queries.upsertCoa(a.id, a.code, a.name, json.encodeToString(a), now)
+            }
+        }
+    }
+
+    fun getCachedChartOfAccounts(): List<ChartOfAccountDto> =
+        queries.selectAllCoa().executeAsList().map { json.decodeFromString(it) }
+
     fun enqueueOfflineOperation(idempotencyKey: String, entityType: String, payloadJson: String): String {
         val id = UUID.randomUUID().toString()
         val now = System.currentTimeMillis()
@@ -91,7 +158,7 @@ class LocalCacheStore(
         fun openDefault(): LocalCacheStore {
             val dir = File(System.getProperty("user.home"), ".nerp")
             if (!dir.exists()) dir.mkdirs()
-            val dbFile = File(dir, "nerp_local_cache.db")
+            val dbFile = File(dir, "nerp_local_cache_v2.db")
             val isNew = !dbFile.exists()
             val driver = JdbcSqliteDriver("jdbc:sqlite:${dbFile.absolutePath}")
             if (isNew) {

@@ -1,5 +1,13 @@
 # CHANGELOG — NERP Enterprise
 
+## [0.3.0] - 2026-12-09 (Phase 3 — Core Master Data)
+### Added
+- **Migrasi Flyway `V002__master_data_core.sql`**: 18 tabel Master Data ter-normalisasi + relasi `departments.division_id` + seed standar Indonesia (8 UoM, 4 Kelompok Pelanggan, 26 akun Chart of Accounts, 4 Metode Pembayaran).
+- **`nerp-shared`**: [`UomConverter`](nerp-shared/src/main/kotlin/id/nerp/shared/domain/UomConverter.kt) menegakkan minimal 3 satuan konversi konsisten berbasis `BigDecimal`, dan [MasterDtos.kt](nerp-shared/src/main/kotlin/id/nerp/shared/dto/MasterDtos.kt).
+- **`nerp-server`**: `MasterCatalogService` (Produk 3-satuan, Optimistic Locking `409 CONCURRENCY_VERSION_MISMATCH`, **Mesin Resolusi Harga Bertingkat Multi-Dimensi** berdasarkan Cabang/Group/Periode/Satuan/MinQty), `MasterPartnerOrgService` (isolasi multi-cabang pada Pelanggan/Gudang/Salesman/Rute, validasi hierarki CoA header vs postable), dan seluruh endpoint `/api/v1/master/*` dengan audit log `before/after` JSONB.
+- **`nerp-desktop`**: Modul **Master Data** aktif penuh (`MasterDataScreens.kt`) dengan 7 sub-tab interaktif & dialog input nyata, 4 ikon vector baru (total 42 ikon), dan perluasan **SQLDelight** cache offline (`cached_product`, `cached_customer`, `cached_warehouse`, `cached_coa`).
+- **`nerp-testing`**: `Phase3MasterDataIntegrationTest` pada PostgreSQL 16 nyata via Testcontainers.
+
 ## [0.2.0] - 2026-12-09 (Phase 1 & Phase 2 Foundation)
 ### Added
 - **Phase 1 — System Blueprint & ADR**:

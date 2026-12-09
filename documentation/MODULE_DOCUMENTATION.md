@@ -5,7 +5,7 @@ Pemetaan menyeluruh 12 modul NERP Enterprise, ruang lingkup fungsional, ketergan
 | Kode | Nama Modul | Ketergantungan Inti | Status |
 |---|---|---|---|
 | `M01` | Dashboard Executive | M03, M04, M05, M06, M07, M08, M09 | Planned (Phase 6) |
-| `M02` | Master Data | M12 (Cabang, RBAC, Audit) | Planned (Phase 3) |
+| `M02` | Master Data | M12 (Cabang, RBAC, Audit) | **Completed (Phase 3)** |
 | `M03` | Procurement & Purchasing | M02, M04, M07, M08 | Planned (Phase 4) |
 | `M04` | Inventory & Warehouse | M02, M12 | Planned (Phase 4) |
 | `M05` | Sales Management | M02, M04, M06, M08 | Planned (Phase 4) |
@@ -15,7 +15,7 @@ Pemetaan menyeluruh 12 modul NERP Enterprise, ruang lingkup fungsional, ketergan
 | `M09` | Sales Performance & KPI | M02, M05, M06 | Planned (Phase 6) |
 | `M10` | Human Resource Management | M02, M08, M12 | Planned (Phase 7) |
 | `M11` | Reporting & BI | M02–M10 | Planned (Phase 6) |
-| `M12` | System Administration | Core Foundation | **In Progress (Phase 2)** |
+| `M12` | System Administration | Core Foundation | **Completed Foundation (Phase 2)** |
 
 ## Standar Definition of Done Per Modul
 

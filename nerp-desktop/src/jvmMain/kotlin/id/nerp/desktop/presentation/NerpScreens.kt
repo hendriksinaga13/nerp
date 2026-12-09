@@ -253,7 +253,7 @@ private fun WorkspaceScreen(root: RootComponent) {
                         true
                     }
                     evt.key == Key.F5 -> {
-                        root.refreshActiveAdminTab()
+                        root.refreshActiveScreen()
                         true
                     }
                     evt.isCtrlPressed && evt.key == Key.N &&
@@ -263,8 +263,9 @@ private fun WorkspaceScreen(root: RootComponent) {
                         root.setCreateBranchDialog(true)
                         true
                     }
-                    evt.key == Key.Escape && state.showCreateBranchDialog -> {
+                    evt.key == Key.Escape && (state.showCreateBranchDialog || state.activeMasterModal != null) -> {
                         root.setCreateBranchDialog(false)
+                        root.setActiveMasterModal(null)
                         true
                     }
                     else -> false
@@ -282,17 +283,19 @@ private fun WorkspaceScreen(root: RootComponent) {
 
                 // Workspace Body
                 Box(Modifier.weight(1f).fillMaxWidth().padding(NerpSpace.lg)) {
-                    if (state.activeModule == SidebarModule.SystemAdmin) {
-                        SystemAdminView(state = state, root = root)
-                    } else {
-                        NerpCard(Modifier.fillMaxSize()) {
-                            NerpEmptyState(
-                                icon = state.activeModule.icon,
-                                title = "Modul ${state.activeModule.label}",
-                                subtitle = "Kerangka modul terdaftar pada arsitektur NERP dan dijadwalkan aktif sesuai roadmap Phase 3–6.",
-                                actionLabel = "Buka Administrasi Sistem (Aktif Phase 2)",
-                                onAction = { root.selectModule(SidebarModule.SystemAdmin) },
-                            )
+                    when (state.activeModule) {
+                        SidebarModule.MasterData -> MasterDataView(state = state, root = root)
+                        SidebarModule.SystemAdmin -> SystemAdminView(state = state, root = root)
+                        else -> {
+                            NerpCard(Modifier.fillMaxSize()) {
+                                NerpEmptyState(
+                                    icon = state.activeModule.icon,
+                                    title = "Modul ${state.activeModule.label}",
+                                    subtitle = "Kerangka modul terdaftar pada arsitektur NERP dan dijadwalkan aktif sesuai roadmap Phase 4–6.",
+                                    actionLabel = "Buka Master Data (Aktif Phase 3)",
+                                    onAction = { root.selectModule(SidebarModule.MasterData) },
+                                )
+                            }
                         }
                     }
                 }
@@ -458,7 +461,7 @@ private fun TopBar(
                     .focusRequester(searchFocusRequester)
                     .onPreviewKeyEvent { evt ->
                         if (evt.type == KeyEventType.KeyUp && evt.key == Key.Enter) {
-                            root.refreshActiveAdminTab()
+                            root.refreshActiveScreen()
                             true
                         } else {
                             false
@@ -475,7 +478,7 @@ private fun TopBar(
                 icon = NerpIcon.Refresh.painter(),
                 description = "Muat ulang data",
                 shortcut = "F5",
-                onClick = { root.refreshActiveAdminTab() },
+                onClick = { root.refreshActiveScreen() },
             )
             NerpIconButton(
                 icon = (if (state.darkTheme) NerpIcon.LightMode else NerpIcon.DarkMode).painter(),

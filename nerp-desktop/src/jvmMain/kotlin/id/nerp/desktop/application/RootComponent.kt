@@ -9,16 +9,40 @@ import com.arkivanov.decompose.value.Value
 import id.nerp.desktop.infrastructure.LocalCacheStore
 import id.nerp.desktop.infrastructure.NerpApiClient
 import id.nerp.license.HardwareFingerprintProvider
+import id.nerp.shared.domain.Money
 import id.nerp.shared.domain.Permission
+import id.nerp.shared.dto.AccountType
 import id.nerp.shared.dto.AuditLogDto
 import id.nerp.shared.dto.BranchDto
+import id.nerp.shared.dto.BrandDto
+import id.nerp.shared.dto.CategoryDto
+import id.nerp.shared.dto.ChartOfAccountDto
 import id.nerp.shared.dto.CompatibilityResponse
 import id.nerp.shared.dto.CreateBranchRequest
+import id.nerp.shared.dto.CreateChartOfAccountRequest
+import id.nerp.shared.dto.CreateCustomerRequest
+import id.nerp.shared.dto.CreateProductRequest
+import id.nerp.shared.dto.CreateSupplierRequest
+import id.nerp.shared.dto.CreateWarehouseRequest
+import id.nerp.shared.dto.CustomerDto
+import id.nerp.shared.dto.CustomerGroupDto
+import id.nerp.shared.dto.DistributionRouteDto
+import id.nerp.shared.dto.DivisionDto
 import id.nerp.shared.dto.HealthResponse
 import id.nerp.shared.dto.LoginRequest
+import id.nerp.shared.dto.NormalBalance
+import id.nerp.shared.dto.PaymentMethodDto
+import id.nerp.shared.dto.ProductDto
+import id.nerp.shared.dto.ProductUomDto
+import id.nerp.shared.dto.PromoGroupDto
 import id.nerp.shared.dto.RoleDto
+import id.nerp.shared.dto.SalesmanDto
+import id.nerp.shared.dto.SupplierDto
+import id.nerp.shared.dto.UomDto
 import id.nerp.shared.dto.UserDto
 import id.nerp.shared.dto.UserProfileDto
+import id.nerp.shared.dto.WarehouseDto
+import id.nerp.shared.dto.WarehouseType
 import id.nerp.ui.components.NerpIcon
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,7 +54,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 
-const val DESKTOP_APP_VERSION = "0.2.0"
+const val DESKTOP_APP_VERSION = "0.3.0"
 
 enum class AdminTab(val label: String, val icon: NerpIcon, val requiredPermission: Permission?) {
     Branches("Cabang", NerpIcon.Cabang, Permission.ADMIN_BRANCH_VIEW),
@@ -40,6 +64,16 @@ enum class AdminTab(val label: String, val icon: NerpIcon, val requiredPermissio
     SystemHealth("Kesehatan & Sinkronisasi", NerpIcon.Sinkron, null),
 }
 
+enum class MasterTab(val label: String, val icon: NerpIcon, val requiredPermission: Permission?) {
+    Products("Produk & 3-Satuan", NerpIcon.Produk, Permission.MASTER_PRODUCT_VIEW),
+    Customers("Pelanggan", NerpIcon.Pelanggan, Permission.MASTER_CUSTOMER_VIEW),
+    Suppliers("Supplier", NerpIcon.Supplier, Permission.MASTER_SUPPLIER_VIEW),
+    Warehouses("Gudang", NerpIcon.Gudang, Permission.ADMIN_BRANCH_VIEW),
+    OrgAndRoutes("Salesman & Rute", NerpIcon.Rute, Permission.MASTER_CUSTOMER_VIEW),
+    PromoAndPayment("Promo & Bayar", NerpIcon.Promo, Permission.MASTER_PRODUCT_VIEW),
+    ChartOfAccounts("Chart of Accounts", NerpIcon.Coa, Permission.MASTER_COA_VIEW),
+}
+
 enum class SidebarModule(
     val label: String,
     val icon: NerpIcon,
@@ -47,7 +81,7 @@ enum class SidebarModule(
     val readyInCurrentPhase: Boolean,
 ) {
     Dashboard("Dashboard Eksekutif", NerpIcon.Dashboard, Permission.DASHBOARD_EXECUTIVE_VIEW, false),
-    MasterData("Master Data", NerpIcon.Produk, Permission.MASTER_PRODUCT_VIEW, false),
+    MasterData("Master Data", NerpIcon.Produk, Permission.MASTER_PRODUCT_VIEW, true),
     Purchasing("Pembelian", NerpIcon.Pembelian, Permission.PURCHASING_ORDER_VIEW, false),
     Inventory("Persediaan", NerpIcon.Stok, Permission.INVENTORY_STOCK_VIEW, false),
     Sales("Penjualan", NerpIcon.Penjualan, Permission.SALES_ORDER_VIEW, false),
@@ -77,8 +111,9 @@ data class LoginState(
 data class WorkspaceState(
     val user: UserProfileDto,
     val activeBranchId: String?,
-    val activeModule: SidebarModule = SidebarModule.SystemAdmin,
+    val activeModule: SidebarModule = SidebarModule.MasterData,
     val activeAdminTab: AdminTab = AdminTab.Branches,
+    val activeMasterTab: MasterTab = MasterTab.Products,
     val sidebarCollapsed: Boolean = false,
     val darkTheme: Boolean = false,
     val online: Boolean = true,
@@ -87,6 +122,7 @@ data class WorkspaceState(
     val loadingData: Boolean = false,
     val blockingOverlayMessage: String? = null,
     val errorMessage: String? = null,
+    // Admin data
     val health: HealthResponse? = null,
     val branches: List<BranchDto> = emptyList(),
     val branchesTotal: Long = 0L,
@@ -98,6 +134,30 @@ data class WorkspaceState(
     val auditLogs: List<AuditLogDto> = emptyList(),
     val auditTotal: Long = 0L,
     val showCreateBranchDialog: Boolean = false,
+    // Master Data (Phase 3)
+    val products: List<ProductDto> = emptyList(),
+    val productsTotal: Long = 0L,
+    val productsPage: Int = 1,
+    val productsTotalPages: Int = 1,
+    val categories: List<CategoryDto> = emptyList(),
+    val brands: List<BrandDto> = emptyList(),
+    val uoms: List<UomDto> = emptyList(),
+    val customerGroups: List<CustomerGroupDto> = emptyList(),
+    val customers: List<CustomerDto> = emptyList(),
+    val customersTotal: Long = 0L,
+    val customersPage: Int = 1,
+    val customersTotalPages: Int = 1,
+    val suppliers: List<SupplierDto> = emptyList(),
+    val suppliersTotal: Long = 0L,
+    val warehouses: List<WarehouseDto> = emptyList(),
+    val warehousesTotal: Long = 0L,
+    val divisions: List<DivisionDto> = emptyList(),
+    val salesmen: List<SalesmanDto> = emptyList(),
+    val routes: List<DistributionRouteDto> = emptyList(),
+    val promoGroups: List<PromoGroupDto> = emptyList(),
+    val paymentMethods: List<PaymentMethodDto> = emptyList(),
+    val chartOfAccounts: List<ChartOfAccountDto> = emptyList(),
+    val activeMasterModal: String? = null, // "PRODUCT", "CUSTOMER", "SUPPLIER", "WAREHOUSE", "COA"
 )
 
 class RootComponent(
@@ -192,16 +252,22 @@ class RootComponent(
                     ),
                 )
                 val pending = cacheStore.countPendingSync()
+                val initialModule = if (res.user.isSuperAdmin || Permission.MASTER_PRODUCT_VIEW.code in res.user.permissions) {
+                    SidebarModule.MasterData
+                } else {
+                    SidebarModule.SystemAdmin
+                }
                 _workspaceState.value = WorkspaceState(
                     user = res.user,
                     activeBranchId = res.user.defaultBranchId,
+                    activeModule = initialModule,
                     darkTheme = _darkTheme.value,
                     online = true,
                     pendingSyncCount = pending,
                 )
                 _loginState.value = LoginState()
                 navigation.replaceAll(Config.Workspace)
-                refreshActiveAdminTab()
+                refreshActiveScreen()
             }.onFailure { err ->
                 _loginState.update {
                     it.copy(
@@ -215,11 +281,17 @@ class RootComponent(
 
     fun selectModule(module: SidebarModule) {
         _workspaceState.update { it?.copy(activeModule = module, errorMessage = null) }
+        refreshActiveScreen()
     }
 
     fun selectAdminTab(tab: AdminTab) {
         _workspaceState.update { it?.copy(activeAdminTab = tab, errorMessage = null) }
         refreshActiveAdminTab()
+    }
+
+    fun selectMasterTab(tab: MasterTab) {
+        _workspaceState.update { it?.copy(activeMasterTab = tab, errorMessage = null) }
+        refreshActiveMasterTab()
     }
 
     fun selectBranch(branchId: String) {
@@ -238,26 +310,261 @@ class RootComponent(
         _workspaceState.update { it?.copy(showCreateBranchDialog = visible) }
     }
 
+    fun setActiveMasterModal(modal: String?) {
+        _workspaceState.update { it?.copy(activeMasterModal = modal) }
+    }
+
+    fun refreshActiveScreen(page: Int = 1) {
+        val state = _workspaceState.value ?: return
+        when (state.activeModule) {
+            SidebarModule.SystemAdmin -> refreshActiveAdminTab(page)
+            SidebarModule.MasterData -> refreshActiveMasterTab(page)
+            else -> Unit
+        }
+    }
+
     fun createBranch(code: String, name: String, address: String, phone: String) {
         scope.launch {
             _workspaceState.update { it?.copy(blockingOverlayMessage = "Menyimpan cabang baru...", errorMessage = null) }
             runCatching {
                 apiClient.createBranch(
-                    CreateBranchRequest(
-                        code = code,
-                        name = name,
-                        address = address.ifBlank { null },
-                        phone = phone.ifBlank { null },
-                    ),
+                    CreateBranchRequest(code, name, address.ifBlank { null }, phone.ifBlank { null }),
                 )
                 _workspaceState.update { it?.copy(showCreateBranchDialog = false, blockingOverlayMessage = null) }
                 refreshActiveAdminTab()
             }.onFailure { err ->
-                _workspaceState.update {
-                    it?.copy(
-                        blockingOverlayMessage = null,
-                        errorMessage = err.message ?: "Gagal membuat cabang.",
-                    )
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal membuat cabang.") }
+            }
+        }
+    }
+
+    fun createProduct(
+        sku: String,
+        name: String,
+        categoryId: String,
+        brandId: String,
+        buyPrice: String,
+        sellPrice: String,
+        uom1Id: String,
+        uom2Id: String,
+        mult2: String,
+        uom3Id: String,
+        mult3: String,
+    ) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Menyimpan produk & 3 satuan...", errorMessage = null) }
+            runCatching {
+                apiClient.createProduct(
+                    CreateProductRequest(
+                        sku = sku,
+                        name = name,
+                        categoryId = categoryId,
+                        brandId = brandId,
+                        defaultBuyPrice = Money.of(buyPrice),
+                        defaultSellPrice = Money.of(sellPrice),
+                        uoms = listOf(
+                            ProductUomDto(uomId = uom1Id, level = 1, baseMultiplier = "1", isBase = true),
+                            ProductUomDto(uomId = uom2Id, level = 2, baseMultiplier = mult2, isBase = false),
+                            ProductUomDto(uomId = uom3Id, level = 3, baseMultiplier = mult3, isBase = false),
+                        ),
+                    ),
+                )
+                _workspaceState.update { it?.copy(activeMasterModal = null, blockingOverlayMessage = null) }
+                refreshActiveMasterTab()
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal menyimpan produk.") }
+            }
+        }
+    }
+
+    fun createCustomer(code: String, name: String, groupId: String, branchId: String, creditLimit: String, creditDays: Int) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Menyimpan pelanggan...", errorMessage = null) }
+            runCatching {
+                apiClient.createCustomer(
+                    CreateCustomerRequest(
+                        code = code,
+                        name = name,
+                        customerGroupId = groupId,
+                        branchId = branchId,
+                        creditLimit = Money.of(creditLimit.ifBlank { "0" }),
+                        creditDays = creditDays,
+                    ),
+                )
+                _workspaceState.update { it?.copy(activeMasterModal = null, blockingOverlayMessage = null) }
+                refreshActiveMasterTab()
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal menyimpan pelanggan.") }
+            }
+        }
+    }
+
+    fun createSupplier(code: String, name: String, city: String, termDays: Int) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Menyimpan supplier...", errorMessage = null) }
+            runCatching {
+                apiClient.createSupplier(
+                    CreateSupplierRequest(code = code, name = name, city = city.ifBlank { null }, paymentTermDays = termDays),
+                )
+                _workspaceState.update { it?.copy(activeMasterModal = null, blockingOverlayMessage = null) }
+                refreshActiveMasterTab()
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal menyimpan supplier.") }
+            }
+        }
+    }
+
+    fun createWarehouse(branchId: String, code: String, name: String, type: WarehouseType) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Menyimpan gudang...", errorMessage = null) }
+            runCatching {
+                apiClient.createWarehouse(CreateWarehouseRequest(branchId = branchId, code = code, name = name, warehouseType = type))
+                _workspaceState.update { it?.copy(activeMasterModal = null, blockingOverlayMessage = null) }
+                refreshActiveMasterTab()
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal menyimpan gudang.") }
+            }
+        }
+    }
+
+    fun createCoa(code: String, name: String, type: AccountType, normalBalance: NormalBalance, postable: Boolean) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Menyimpan akun CoA...", errorMessage = null) }
+            runCatching {
+                apiClient.createChartOfAccount(
+                    CreateChartOfAccountRequest(code = code, name = name, accountType = type, normalBalance = normalBalance, isPostable = postable),
+                )
+                _workspaceState.update { it?.copy(activeMasterModal = null, blockingOverlayMessage = null) }
+                refreshActiveMasterTab()
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal menyimpan CoA.") }
+            }
+        }
+    }
+
+    fun refreshActiveMasterTab(page: Int = 1) {
+        val state = _workspaceState.value ?: return
+        scope.launch {
+            _workspaceState.update { it?.copy(loadingData = true, errorMessage = null) }
+            runCatching {
+                when (state.activeMasterTab) {
+                    MasterTab.Products -> {
+                        val resp = apiClient.listProducts(page = page, query = state.globalSearchQuery)
+                        val cats = apiClient.listCategories()
+                        val brands = apiClient.listBrands()
+                        val uoms = apiClient.listUoms()
+                        val items = resp.data.orEmpty()
+                        if (page == 1 && state.globalSearchQuery.isBlank()) cacheStore.saveProducts(items)
+                        _workspaceState.update {
+                            it?.copy(
+                                online = true,
+                                loadingData = false,
+                                products = items,
+                                productsPage = resp.meta?.page ?: page,
+                                productsTotal = resp.meta?.totalItems ?: items.size.toLong(),
+                                productsTotalPages = resp.meta?.totalPages ?: 1,
+                                categories = cats,
+                                brands = brands,
+                                uoms = uoms,
+                            )
+                        }
+                    }
+
+                    MasterTab.Customers -> {
+                        val resp = apiClient.listCustomers(page = page, query = state.globalSearchQuery)
+                        val groups = apiClient.listCustomerGroups()
+                        val items = resp.data.orEmpty()
+                        if (page == 1 && state.globalSearchQuery.isBlank()) cacheStore.saveCustomers(items)
+                        _workspaceState.update {
+                            it?.copy(
+                                online = true,
+                                loadingData = false,
+                                customers = items,
+                                customersPage = resp.meta?.page ?: page,
+                                customersTotal = resp.meta?.totalItems ?: items.size.toLong(),
+                                customersTotalPages = resp.meta?.totalPages ?: 1,
+                                customerGroups = groups,
+                            )
+                        }
+                    }
+
+                    MasterTab.Suppliers -> {
+                        val resp = apiClient.listSuppliers(page = page, query = state.globalSearchQuery)
+                        val items = resp.data.orEmpty()
+                        _workspaceState.update {
+                            it?.copy(
+                                online = true,
+                                loadingData = false,
+                                suppliers = items,
+                                suppliersTotal = resp.meta?.totalItems ?: items.size.toLong(),
+                            )
+                        }
+                    }
+
+                    MasterTab.Warehouses -> {
+                        val resp = apiClient.listWarehouses(page = page, query = state.globalSearchQuery)
+                        val items = resp.data.orEmpty()
+                        if (page == 1 && state.globalSearchQuery.isBlank()) cacheStore.saveWarehouses(items)
+                        _workspaceState.update {
+                            it?.copy(
+                                online = true,
+                                loadingData = false,
+                                warehouses = items,
+                                warehousesTotal = resp.meta?.totalItems ?: items.size.toLong(),
+                            )
+                        }
+                    }
+
+                    MasterTab.OrgAndRoutes -> {
+                        val divs = apiClient.listDivisions()
+                        val sales = apiClient.listSalesmen().data.orEmpty()
+                        val routes = apiClient.listRoutes()
+                        _workspaceState.update {
+                            it?.copy(online = true, loadingData = false, divisions = divs, salesmen = sales, routes = routes)
+                        }
+                    }
+
+                    MasterTab.PromoAndPayment -> {
+                        val promos = apiClient.listPromoGroups()
+                        val methods = runCatching { apiClient.listPaymentMethods() }.getOrDefault(emptyList())
+                        _workspaceState.update {
+                            it?.copy(online = true, loadingData = false, promoGroups = promos, paymentMethods = methods)
+                        }
+                    }
+
+                    MasterTab.ChartOfAccounts -> {
+                        val coa = apiClient.listChartOfAccounts(state.globalSearchQuery)
+                        if (state.globalSearchQuery.isBlank()) cacheStore.saveChartOfAccounts(coa)
+                        _workspaceState.update { it?.copy(online = true, loadingData = false, chartOfAccounts = coa) }
+                    }
+                }
+            }.onFailure { err ->
+                // Controlled read-only offline fallback from SQLDelight local cache
+                _workspaceState.update { st ->
+                    if (st == null) return@update null
+                    when (state.activeMasterTab) {
+                        MasterTab.Products -> st.copy(
+                            online = false, loadingData = false,
+                            products = cacheStore.getCachedProducts(),
+                            errorMessage = "Mode offline: menampilkan produk dari cache SQLite (${err.message})",
+                        )
+                        MasterTab.Customers -> st.copy(
+                            online = false, loadingData = false,
+                            customers = cacheStore.getCachedCustomers(),
+                            errorMessage = "Mode offline: menampilkan pelanggan dari cache SQLite (${err.message})",
+                        )
+                        MasterTab.Warehouses -> st.copy(
+                            online = false, loadingData = false,
+                            warehouses = cacheStore.getCachedWarehouses(),
+                            errorMessage = "Mode offline: menampilkan gudang dari cache SQLite (${err.message})",
+                        )
+                        MasterTab.ChartOfAccounts -> st.copy(
+                            online = false, loadingData = false,
+                            chartOfAccounts = cacheStore.getCachedChartOfAccounts(),
+                            errorMessage = "Mode offline: menampilkan CoA dari cache SQLite (${err.message})",
+                        )
+                        else -> st.copy(online = false, loadingData = false, errorMessage = err.message ?: "Server tidak terjangkau.")
+                    }
                 }
             }
         }
@@ -272,9 +579,7 @@ class RootComponent(
                     AdminTab.Branches -> {
                         val resp = apiClient.listBranches(page = page, query = state.globalSearchQuery)
                         val items = resp.data.orEmpty()
-                        if (page == 1 && state.globalSearchQuery.isBlank()) {
-                            cacheStore.saveBranches(items)
-                        }
+                        if (page == 1 && state.globalSearchQuery.isBlank()) cacheStore.saveBranches(items)
                         _workspaceState.update {
                             it?.copy(
                                 online = true,
@@ -322,17 +627,11 @@ class RootComponent(
                         val h = apiClient.health()
                         val pending = cacheStore.countPendingSync()
                         _workspaceState.update {
-                            it?.copy(
-                                online = true,
-                                loadingData = false,
-                                health = h,
-                                pendingSyncCount = pending,
-                            )
+                            it?.copy(online = true, loadingData = false, health = h, pendingSyncCount = pending)
                         }
                     }
                 }
             }.onFailure { err ->
-                // Controlled offline fallback ONLY for read-only cached branches
                 val cachedBranches = if (state.activeAdminTab == AdminTab.Branches) cacheStore.getCachedBranches() else null
                 _workspaceState.update {
                     it?.copy(

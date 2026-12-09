@@ -42,4 +42,28 @@ class SharedDomainTest : FunSpec({
             DocumentStateMachine.requireTransition(DocumentStatus.POSTED, DocumentStatus.CANCELLED)
         }
     }
+
+    test("UomConverter menegakkan minimal 3 satuan konsisten dan konversi BigDecimal akurat") {
+        val validUoms = listOf(
+            ProductUomSpec("u1", "PCS", level = 1, baseMultiplier = "1", isBase = true),
+            ProductUomSpec("u2", "BOX", level = 2, baseMultiplier = "12", isBase = false),
+            ProductUomSpec("u3", "CTN", level = 3, baseMultiplier = "144", isBase = false),
+        )
+        UomConverter.validateProductUoms(validUoms) shouldBe emptyList()
+
+        // 2 CTN = 288 PCS = 24 BOX
+        UomConverter.toBaseQty(BigDecimal("2"), BigDecimal("144")) shouldBe BigDecimal("288.000000")
+        UomConverter.convert(BigDecimal("2"), BigDecimal("144"), BigDecimal("12")) shouldBe BigDecimal("24.000000")
+
+        // Reject < 3 UoMs
+        UomConverter.validateProductUoms(validUoms.take(2)).isNotEmpty() shouldBe true
+
+        // Reject non-divisible inconsistent multiplier (e.g. BOX=12, CTN=25)
+        val inconsistent = listOf(
+            ProductUomSpec("u1", "PCS", level = 1, baseMultiplier = "1", isBase = true),
+            ProductUomSpec("u2", "BOX", level = 2, baseMultiplier = "12", isBase = false),
+            ProductUomSpec("u3", "CTN", level = 3, baseMultiplier = "25", isBase = false),
+        )
+        UomConverter.validateProductUoms(inconsistent).isNotEmpty() shouldBe true
+    }
 })

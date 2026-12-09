@@ -3,16 +3,37 @@ package id.nerp.desktop.infrastructure
 import id.nerp.shared.api.ApiResponse
 import id.nerp.shared.dto.AuditLogDto
 import id.nerp.shared.dto.BranchDto
+import id.nerp.shared.dto.BrandDto
+import id.nerp.shared.dto.CategoryDto
+import id.nerp.shared.dto.ChartOfAccountDto
 import id.nerp.shared.dto.CompatibilityResponse
 import id.nerp.shared.dto.CreateBranchRequest
+import id.nerp.shared.dto.CreateBrandRequest
+import id.nerp.shared.dto.CreateCategoryRequest
+import id.nerp.shared.dto.CreateChartOfAccountRequest
+import id.nerp.shared.dto.CreateCustomerRequest
+import id.nerp.shared.dto.CreateProductRequest
+import id.nerp.shared.dto.CreateSupplierRequest
+import id.nerp.shared.dto.CreateWarehouseRequest
+import id.nerp.shared.dto.CustomerDto
+import id.nerp.shared.dto.CustomerGroupDto
+import id.nerp.shared.dto.DistributionRouteDto
+import id.nerp.shared.dto.DivisionDto
 import id.nerp.shared.dto.HealthResponse
 import id.nerp.shared.dto.LoginRequest
 import id.nerp.shared.dto.LoginResponse
 import id.nerp.shared.dto.LogoutRequest
+import id.nerp.shared.dto.PaymentMethodDto
+import id.nerp.shared.dto.ProductDto
+import id.nerp.shared.dto.PromoGroupDto
 import id.nerp.shared.dto.RefreshTokenRequest
 import id.nerp.shared.dto.RoleDto
+import id.nerp.shared.dto.SalesmanDto
+import id.nerp.shared.dto.SupplierDto
+import id.nerp.shared.dto.UomDto
 import id.nerp.shared.dto.UserDto
 import id.nerp.shared.dto.UserProfileDto
+import id.nerp.shared.dto.WarehouseDto
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.engine.cio.CIO
@@ -159,6 +180,185 @@ class NerpApiClient(
             }
             resp.status to resp.body()
         }
+
+    // --- Phase 3: Master Data APIs ---
+    suspend fun listProducts(page: Int = 1, size: Int = 50, query: String? = null): ApiResponse<List<ProductDto>> =
+        authenticatedEnvelope { token ->
+            val resp = client.get("$baseUrl/api/v1/master/products") {
+                header(HttpHeaders.Authorization, "Bearer $token")
+                parameter("page", page)
+                parameter("size", size)
+                if (!query.isNullOrBlank()) parameter("q", query)
+            }
+            resp.status to resp.body()
+        }
+
+    suspend fun createProduct(req: CreateProductRequest): ProductDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/master/products") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun listCategories(): List<CategoryDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/master/categories?size=200") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun createCategory(req: CreateCategoryRequest): CategoryDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/master/categories") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun listBrands(): List<BrandDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/master/brands?size=200") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun createBrand(req: CreateBrandRequest): BrandDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/master/brands") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun listUoms(): List<UomDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/master/uoms?size=200") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun listCustomerGroups(): List<CustomerGroupDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/master/customer-groups") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun listCustomers(page: Int = 1, size: Int = 50, query: String? = null): ApiResponse<List<CustomerDto>> =
+        authenticatedEnvelope { token ->
+            val resp = client.get("$baseUrl/api/v1/master/customers") {
+                header(HttpHeaders.Authorization, "Bearer $token")
+                parameter("page", page)
+                parameter("size", size)
+                if (!query.isNullOrBlank()) parameter("q", query)
+            }
+            resp.status to resp.body()
+        }
+
+    suspend fun createCustomer(req: CreateCustomerRequest): CustomerDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/master/customers") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun listSuppliers(page: Int = 1, size: Int = 50, query: String? = null): ApiResponse<List<SupplierDto>> =
+        authenticatedEnvelope { token ->
+            val resp = client.get("$baseUrl/api/v1/master/suppliers") {
+                header(HttpHeaders.Authorization, "Bearer $token")
+                parameter("page", page)
+                parameter("size", size)
+                if (!query.isNullOrBlank()) parameter("q", query)
+            }
+            resp.status to resp.body()
+        }
+
+    suspend fun createSupplier(req: CreateSupplierRequest): SupplierDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/master/suppliers") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun listWarehouses(page: Int = 1, size: Int = 50, query: String? = null): ApiResponse<List<WarehouseDto>> =
+        authenticatedEnvelope { token ->
+            val resp = client.get("$baseUrl/api/v1/master/warehouses") {
+                header(HttpHeaders.Authorization, "Bearer $token")
+                parameter("page", page)
+                parameter("size", size)
+                if (!query.isNullOrBlank()) parameter("q", query)
+            }
+            resp.status to resp.body()
+        }
+
+    suspend fun createWarehouse(req: CreateWarehouseRequest): WarehouseDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/master/warehouses") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun listDivisions(): List<DivisionDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/master/divisions") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun listSalesmen(): ApiResponse<List<SalesmanDto>> = authenticatedEnvelope { token ->
+        val resp = client.get("$baseUrl/api/v1/master/salesmen?size=200") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun listRoutes(): List<DistributionRouteDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/master/routes") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun listPromoGroups(): List<PromoGroupDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/master/promo-groups") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun listPaymentMethods(): List<PaymentMethodDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/master/payment-methods") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun listChartOfAccounts(query: String? = null): List<ChartOfAccountDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/master/coa") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            if (!query.isNullOrBlank()) parameter("q", query)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun createChartOfAccount(req: CreateChartOfAccountRequest): ChartOfAccountDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/master/coa") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }
+        resp.status to resp.body()
+    }
 
     private suspend fun <T> authenticated(call: suspend (String) -> Pair<HttpStatusCode, ApiResponse<T>>): T {
         val envelope = authenticatedEnvelope(call)

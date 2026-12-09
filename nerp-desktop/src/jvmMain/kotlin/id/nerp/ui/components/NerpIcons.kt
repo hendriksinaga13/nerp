@@ -14,8 +14,10 @@ import id.nerp.desktop.resources.ic_audit
 import id.nerp.desktop.resources.ic_cabang
 import id.nerp.desktop.resources.ic_cari
 import id.nerp.desktop.resources.ic_cetak
+import id.nerp.desktop.resources.ic_coa
 import id.nerp.desktop.resources.ic_dark_mode
 import id.nerp.desktop.resources.ic_dashboard
+import id.nerp.desktop.resources.ic_divisi
 import id.nerp.desktop.resources.ic_edit
 import id.nerp.desktop.resources.ic_ekspor
 import id.nerp.desktop.resources.ic_filter
@@ -23,6 +25,7 @@ import id.nerp.desktop.resources.ic_gudang
 import id.nerp.desktop.resources.ic_hapus
 import id.nerp.desktop.resources.ic_hutang
 import id.nerp.desktop.resources.ic_kas
+import id.nerp.desktop.resources.ic_kategori
 import id.nerp.desktop.resources.ic_keluar
 import id.nerp.desktop.resources.ic_laporan
 import id.nerp.desktop.resources.ic_light_mode
@@ -39,6 +42,7 @@ import id.nerp.desktop.resources.ic_promo
 import id.nerp.desktop.resources.ic_refresh
 import id.nerp.desktop.resources.ic_rute
 import id.nerp.desktop.resources.ic_salesman
+import id.nerp.desktop.resources.ic_satuan
 import id.nerp.desktop.resources.ic_simpan
 import id.nerp.desktop.resources.ic_sinkron
 import id.nerp.desktop.resources.ic_stok
@@ -52,9 +56,7 @@ import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
 
 /**
- * Seluruh 31 ikon dari nerp-design.zip + 7 ikon fondasi Phase 2 (total 38 ikon).
- * Semua dikonversi ke Android Vector Drawable Compose Resources (24dp, stroke 1.75, round)
- * sehingga bebas deprecation warning dan mendukung tint Light/Dark Mode secara native.
+ * Seluruh 31 ikon dari nerp-design.zip + 7 ikon Phase 2 + 4 ikon Master Data Phase 3 (total 42 ikon).
  */
 enum class NerpIcon(val resource: DrawableResource) {
     // Menu utama (existing)
@@ -77,11 +79,15 @@ enum class NerpIcon(val resource: DrawableResource) {
     Pengaturan(Res.drawable.ic_pengaturan),
     Lisensi(Res.drawable.ic_lisensi),
 
-    // Menu & sistem tambahan (Phase 2)
+    // Menu & sistem tambahan (Phase 2 & Phase 3)
     Cabang(Res.drawable.ic_cabang),
     User(Res.drawable.ic_user),
     Audit(Res.drawable.ic_audit),
     Notifikasi(Res.drawable.ic_notifikasi),
+    Kategori(Res.drawable.ic_kategori),
+    Coa(Res.drawable.ic_coa),
+    Satuan(Res.drawable.ic_satuan),
+    Divisi(Res.drawable.ic_divisi),
 
     // Aksi
     Cari(Res.drawable.ic_cari),

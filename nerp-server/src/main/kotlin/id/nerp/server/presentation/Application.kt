@@ -2,6 +2,8 @@ package id.nerp.server.presentation
 
 import id.nerp.server.application.AdminService
 import id.nerp.server.application.AuthService
+import id.nerp.server.application.MasterCatalogService
+import id.nerp.server.application.MasterPartnerOrgService
 import id.nerp.server.application.SystemService
 import id.nerp.server.domain.AuditLogRepository
 import id.nerp.server.domain.AuthPrincipal
@@ -9,6 +11,8 @@ import id.nerp.server.domain.AuthTokenRepository
 import id.nerp.server.domain.BranchRepository
 import id.nerp.server.domain.DocumentSequenceRepository
 import id.nerp.server.domain.DomainException
+import id.nerp.server.domain.MasterCatalogRepository
+import id.nerp.server.domain.MasterPartnerOrgRepository
 import id.nerp.server.domain.RoleRepository
 import id.nerp.server.domain.SystemRepository
 import id.nerp.server.domain.TransactionManager
@@ -20,6 +24,8 @@ import id.nerp.server.infrastructure.persistence.JooqAuditLogRepository
 import id.nerp.server.infrastructure.persistence.JooqAuthTokenRepository
 import id.nerp.server.infrastructure.persistence.JooqBranchRepository
 import id.nerp.server.infrastructure.persistence.JooqDocumentSequenceRepository
+import id.nerp.server.infrastructure.persistence.JooqMasterCatalogRepository
+import id.nerp.server.infrastructure.persistence.JooqMasterPartnerOrgRepository
 import id.nerp.server.infrastructure.persistence.JooqRoleRepository
 import id.nerp.server.infrastructure.persistence.JooqSystemRepository
 import id.nerp.server.infrastructure.persistence.JooqTransactionManager
@@ -119,12 +125,16 @@ fun Application.nerpModule(
                 single<AuditLogRepository> { JooqAuditLogRepository(get()) }
                 single<DocumentSequenceRepository> { JooqDocumentSequenceRepository(get()) }
                 single<SystemRepository> { JooqSystemRepository(get()) }
+                single<MasterCatalogRepository> { JooqMasterCatalogRepository(get()) }
+                single<MasterPartnerOrgRepository> { JooqMasterPartnerOrgRepository(get()) }
                 single<PasswordHasher> { passwordHasherOverride ?: Argon2idPasswordHasher() }
                 single { JwtService(get()) }
                 single { SeedBootstrap(get(), get(), get(), get(), get(), get(), get()) }
                 single { AuthService(get(), get(), get(), get(), get(), get(), get(), get(), get()) }
                 single { AdminService(get(), get(), get(), get(), get(), get()) }
                 single { SystemService(get(), get(), get(), get(), get()) }
+                single { MasterCatalogService(get(), get(), get(), get(), get()) }
+                single { MasterPartnerOrgService(get(), get(), get(), get()) }
             },
         )
     }

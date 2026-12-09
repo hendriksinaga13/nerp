@@ -59,3 +59,23 @@
 | `GET` | `/api/v1/admin/audit-logs` | `admin:audit:view` | Query audit trail (filter module, action, user, tanggal, documentId) |
 | `POST` | `/api/v1/system/sequences/next` | Authenticated | Endpoint internal/admin uji & generator nomor dokumen atomik per cabang |
 | `POST` | `/api/v1/license/verify` | Authenticated | Verifikasi status lisensi ter-sign Ed25519 dan batas seat/cabang |
+
+## 4. Daftar Endpoint Phase 3 (Master Data — `/api/v1/master`)
+
+| Method | Path | Permission | Deskripsi |
+|---|---|---|---|
+| `GET/POST` | `/api/v1/master/categories` | `master:product:view/create` | Kategori produk (hierarkis) |
+| `GET/POST` | `/api/v1/master/brands` | `master:product:view/create` | Brand produk |
+| `GET/POST` | `/api/v1/master/uoms` | `master:product:view/create` | Satuan (seed: PCS, PACK, BOX, LSN, CTN, KG, GR, LTR) |
+| `GET/POST/PUT` | `/api/v1/master/products` & `/{id}` | `master:product:view/create/edit` | Produk wajib min. 3 satuan konversi konsisten + Optimistic Locking (`version`) |
+| `GET/POST` | `/api/v1/master/products/{id}/prices` & `/prices` | `master:product:view/edit` | Aturan harga jual/beli bertingkat per cabang, group pelanggan, periode, satuan, & `minQty` |
+| `POST` | `/api/v1/master/prices/resolve` | `master:product:view` | Mesin resolusi harga multi-dimensi (presisi `BigDecimal`) |
+| `GET/POST` | `/api/v1/master/customer-groups` | `master:customer:view/manage` | Kelompok pelanggan (seed: GENERAL, RETAIL, WHOLESALE, MODERN_TRADE) |
+| `GET/POST` | `/api/v1/master/customers` | `master:customer:view/manage` | Pelanggan (branch-scoped, limit kredit, tempo kredit, NPWP/PKP) |
+| `GET/POST` | `/api/v1/master/suppliers` | `master:supplier:view/manage` | Pemasok / Supplier beserta termin & rekening bank |
+| `GET/POST` | `/api/v1/master/warehouses` | `admin:branch:view/edit` | Gudang per cabang (`MAIN`, `TRANSIT`, `CANVAS`, `RETURN`, branch-scoped) |
+| `GET/POST` | `/api/v1/master/divisions` & `/departments` | `admin:branch:view/edit` | Struktur divisi & departemen |
+| `GET/POST` | `/api/v1/master/salesmen` & `/routes` | `master:customer:view/manage` | Salesman (Taking Order/Canvas/Hybrid) & rute distribusi outlet |
+| `GET/POST` | `/api/v1/master/promo-groups` | `master:product:view/edit` | Kelompok promo (`DISCOUNT_PERCENT`, `DISCOUNT_AMOUNT`, `BONUS_PRODUCT`, `BUNDLE`) |
+| `GET/POST` | `/api/v1/master/payment-methods` | `master:coa:view/manage` | Metode pembayaran (`CASH`, `BANK_TRANSFER`, `GIRO`, `CREDIT`) tertaut ke CoA |
+| `GET/POST` | `/api/v1/master/coa` | `master:coa:view/manage` | Chart of Accounts hierarkis (26 akun standar distribusi Indonesia, validasi parent header) |
