@@ -11,8 +11,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -494,10 +496,108 @@ fun BackupSyncAdminView(state: WorkspaceState, root: RootComponent) {
 
 @Composable
 fun SecurityConfigAdminView(state: WorkspaceState, root: RootComponent) {
+    var licenseTokenInput by remember { mutableStateOf("") }
+    var bindHardware by remember { mutableStateOf(false) }
+
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(NerpSpace.md),
     ) {
+        // Panel Lisensi Ed25519 & Aktivasi
+        NerpCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(NerpSpace.lg), verticalArrangement = Arrangement.spacedBy(NerpSpace.sm)) {
+                val lic = state.activeLicense
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column {
+                        Text("Lisensi Enterprise & Aktivasi (Ed25519)", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            lic?.message ?: "Memuat status lisensi server...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    NerpStatusBadge(
+                        label = lic?.status ?: "LOADING",
+                        tone = when (lic?.status) {
+                            "ACTIVE" -> BadgeTone.Success
+                            "UNLICENSED" -> BadgeTone.Warning
+                            else -> BadgeTone.Danger
+                        },
+                    )
+                }
+
+                if (lic != null) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(NerpSpace.xl)) {
+                        Column {
+                            Text("Perusahaan / ID", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${lic.companyName ?: "-"} (${lic.licenseId ?: "-"})", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                        }
+                        Column {
+                            Text("Kuota Cabang", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${lic.currentBranches} / ${lic.maxBranches ?: "∞"}", style = NerpNumberStyle, fontWeight = FontWeight.Bold)
+                        }
+                        Column {
+                            Text("Kuota Pengguna", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("${lic.currentUsers} / ${lic.maxUsers ?: "∞"}", style = NerpNumberStyle, fontWeight = FontWeight.Bold)
+                        }
+                        Column {
+                            Text("Berlaku Sampai (UTC)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(lic.expiresAtUtc?.take(10) ?: "-", style = NerpNumberStyle)
+                        }
+                    }
+                }
+
+                HorizontalDivider()
+                Text("Hardware Fingerprint Perangkat Ini (kirim ke developer jika lisensi dikunci ke perangkat):", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                SelectionContainer {
+                    Text(state.localHardwareFingerprint, style = NerpNumberStyle, color = MaterialTheme.colorScheme.primary)
+                }
+
+                OutlinedTextField(
+                    value = licenseTokenInput,
+                    onValueChange = { licenseTokenInput = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Tempel Token Lisensi Ed25519 dari Developer (SIGNED_LICENSE_TOKEN)") },
+                    minLines = 2,
+                    maxLines = 4,
+                )
+
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(checked = bindHardware, onCheckedChange = { bindHardware = it })
+                        Text("Kunci verifikasi ke Hardware Fingerprint perangkat ini", style = MaterialTheme.typography.bodySmall)
+                    }
+                    NerpButton(
+                        text = "Aktivasi Lisensi",
+                        onClick = {
+                            root.activateLicense(licenseTokenInput, bindHardware)
+                            licenseTokenInput = ""
+                        },
+                        kind = ButtonKind.Primary,
+                        icon = NerpIcon.Lisensi.painter(),
+                        enabled = licenseTokenInput.trim().contains('.'),
+                    )
+                }
+
+                if (state.licenseStatusMessage != null) {
+                    Text(
+                        state.licenseStatusMessage,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NerpPalette.Success,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+        }
+
         NerpCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(NerpSpace.lg), verticalArrangement = Arrangement.spacedBy(NerpSpace.sm)) {
                 Text("Konfigurasi Sistem (${state.systemConfigs.size})", style = MaterialTheme.typography.titleMedium)

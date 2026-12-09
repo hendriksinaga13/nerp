@@ -108,3 +108,32 @@ Workflow [.github/workflows/ci-cd.yml](../.github/workflows/ci-cd.yml) otomatis:
 3. Jalankan verifikasi integritas (`POST /api/v1/admin/backups/{id}/verify`) — sistem memvalidasi **SHA-256 checksum** dan **AES-256-GCM auth tag** sebelum menyentuh tabel produksi.
 4. Jalankan pemulihan ACID (`POST /api/v1/admin/backups/{id}/restore` dengan `confirmRestore: true`).
 5. Verifikasi `GET /api/v1/system/health` serta cek keseimbangan **Trial Balance** & **Balance Sheet** sebelum membuka akses pengguna.
+
+---
+
+## 7. Panduan Penerbitan Lisensi untuk Developer (`nerp-license` CLI)
+
+NERP menyediakan tool CLI mandiri pada modul `nerp-license` agar developer dapat membuat kunci master vendor dan menerbitkan token lisensi **Ed25519** bagi setiap klien secara aman.
+
+### Langkah 1 — Buat Pasangan Kunci Master Vendor (1x di Mesin Developer)
+```bash
+./gradlew :nerp-license:run --args="keygen --out-dir ./vendor-keys"
+```
+- Simpan `./vendor-keys/vendor_private.key` (chmod `600`) secara rahasia di vault developer — **jangan pernah di-commit ke Git atau dikirim ke klien**.
+- Salin nilai `NERP_LICENSE_PUBLIC_KEY` (dari `./vendor-keys/vendor_public.key`) ke file `.env` milik `nerp-server` klien.
+
+### Langkah 2 — Terbitkan Token Lisensi untuk Klien Baru
+```bash
+./gradlew :nerp-license:run --args="issue --company 'PT Maju Distribusi' --branches 10 --users 50 --days 365 --key-file ./vendor-keys/vendor_private.key --out ./pt-maju.lic"
+```
+> Tambahkan `--hw <SHA256_FINGERPRINT>` (yang tampil pada layar **Administrasi Sistem → Konfigurasi & Sesi** milik klien atau lewat perintah `./gradlew :nerp-license:run --args="fingerprint"`) jika ingin mengunci lisensi ke satu perangkat fisik.
+
+### Langkah 3 — Verifikasi Token Sebelum Dikirim ke Klien
+```bash
+./gradlew :nerp-license:run --args="verify --token-file ./pt-maju.lic --pub-file ./vendor-keys/vendor_public.key"
+```
+
+### Langkah 4 — Aktivasi & Penegakan Kuota di Klien
+1. Admin klien membuka **Administrasi Sistem → Konfigurasi & Sesi → Lisensi Enterprise & Aktivasi (Ed25519)** di NERP Desktop, menempelkan `SIGNED_LICENSE_TOKEN`, lalu klik **Aktivasi Lisensi**.
+2. Server otomatis menegakkan batas `maxBranches` (saat membuat cabang baru) dan `maxUsers` (saat membuat pengguna baru) dengan menolak `403 LICENSE_INVALID` jika kuota tercapai atau lisensi kedaluwarsa/dicabut.
+3. Untuk mewajibkan lisensi aktif sejak hari pertama di produksi, atur `require_active_license=true` via `PUT /api/v1/admin/configs/require_active_license`.

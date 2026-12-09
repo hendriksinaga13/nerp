@@ -68,4 +68,54 @@ class LicenseCryptoTest : FunSpec({
         LicenseCrypto.verify(token, keys.publicKeyBase64, "hw-device-A", clock = expiredClock)
             .shouldBeInstanceOf<LicenseVerificationResult.Invalid>()
     }
+
+    test("Developer License CLI menjalankan keygen, issue, verify, penolakan tamper, & fingerprint secara end-to-end") {
+        val tempDir = java.nio.file.Files.createTempDirectory("nerp-lic-cli-test").toFile()
+        try {
+            val keygen = LicenseCli.execute(arrayOf("keygen", "--out-dir", tempDir.absolutePath), fixedClock)
+            keygen.exitCode shouldBe 0
+            val privFile = java.io.File(tempDir, "vendor_private.key")
+            val pubFile = java.io.File(tempDir, "vendor_public.key")
+            privFile.exists() shouldBe true
+            pubFile.exists() shouldBe true
+
+            val tokenFile = java.io.File(tempDir, "client.lic")
+            val issued = LicenseCli.execute(
+                arrayOf(
+                    "issue",
+                    "--company", "PT Maju Distribusi",
+                    "--branches", "5",
+                    "--users", "40",
+                    "--days", "365",
+                    "--id", "LIC-CLI-001",
+                    "--key-file", privFile.absolutePath,
+                    "--out", tokenFile.absolutePath,
+                ),
+                fixedClock,
+            )
+            issued.exitCode shouldBe 0
+            val token = issued.generatedToken!!
+            tokenFile.readText().trim() shouldBe token
+
+            val verified = LicenseCli.execute(
+                arrayOf("verify", "--token-file", tokenFile.absolutePath, "--pub-file", pubFile.absolutePath),
+                fixedClock,
+            )
+            verified.exitCode shouldBe 0
+            verified.output.contains("STATUS: VALID") shouldBe true
+            verified.output.contains("PT Maju Distribusi") shouldBe true
+
+            val tampered = LicenseCli.execute(
+                arrayOf("verify", "--token", token.dropLast(3) + "ZZZ", "--pub", keygen.publicKeyBase64!!),
+                fixedClock,
+            )
+            tampered.exitCode shouldBe 2
+
+            val fpRes = LicenseCli.execute(arrayOf("fingerprint"))
+            fpRes.exitCode shouldBe 0
+            fpRes.output.contains("HARDWARE_FINGERPRINT_SHA256=") shouldBe true
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 })

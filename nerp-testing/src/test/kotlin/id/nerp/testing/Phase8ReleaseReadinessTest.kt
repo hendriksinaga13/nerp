@@ -391,4 +391,74 @@ class Phase8ReleaseReadinessTest : FunSpec({
             dryRestore.verified.shouldBeTrue()
         }
     }
+
+    test("3. Developer License CLI -> Aktivasi di Server -> Penegakan Kuota Cabang (maxBranches) & Pengguna (maxUsers)") {
+        testApplication {
+            application { nerpModule(testConfig(), externalDataSource = dataSource!!) }
+            val client = jsonClient()
+            val login = client.post("/api/v1/auth/login") {
+                contentType(ContentType.Application.Json)
+                setBody(LoginRequest("admin", "AdminNerp#2026"))
+            }.body<ApiResponse<LoginResponse>>().data!!
+            val bearer = "Bearer ${login.accessToken}"
+            val hoId = login.user.branches.first().id
+
+            // 1. Developer menerbitkan lisensi lewat LicenseCli (kuota ketat: maxBranches = 2, maxUsers = 2)
+            val cliResult = id.nerp.license.LicenseCli.execute(
+                arrayOf(
+                    "issue",
+                    "--company", "PT Klien Kuota Ketat",
+                    "--branches", "2",
+                    "--users", "2",
+                    "--days", "365",
+                    "--id", "LIC-QUOTA-GA-01",
+                    "--key", keyPair.privateKeyBase64,
+                ),
+            )
+            cliResult.exitCode shouldBe 0
+            val signedToken = cliResult.generatedToken!!
+
+            // 2. Admin klien mengaktifkan lisensi via REST API
+            client.post("/api/v1/license/activate") {
+                header(HttpHeaders.Authorization, bearer); contentType(ContentType.Application.Json)
+                setBody(id.nerp.shared.dto.ActivateLicenseRequest(signedLicenseToken = signedToken))
+            }.status shouldBe HttpStatusCode.OK
+
+            // 3. Cek GET /api/v1/license/active (saat ini: 1 cabang HO & 1 user admin)
+            val summary1 = client.get("/api/v1/license/active") { header(HttpHeaders.Authorization, bearer) }
+                .body<ApiResponse<id.nerp.shared.dto.ActiveLicenseSummaryDto>>().data!!
+            summary1.status shouldBe "ACTIVE"
+            summary1.maxBranches shouldBe 2
+            summary1.currentBranches shouldBe 1
+            summary1.maxUsers shouldBe 2
+            summary1.currentUsers shouldBe 1
+
+            // 4. Tambah cabang ke-2 -> HARUS SUKSES (21 -> 2/2)
+            client.post("/api/v1/admin/branches") {
+                header(HttpHeaders.Authorization, bearer); contentType(ContentType.Application.Json)
+                setBody(id.nerp.shared.dto.CreateBranchRequest("BDG", "Cabang Bandung"))
+            }.status shouldBe HttpStatusCode.Created
+
+            // 5. Tambah cabang ke-3 -> HARUS DITOLAK 403 LICENSE_INVALID (kuota 2/2 tercapai!)
+            val overBranch = client.post("/api/v1/admin/branches") {
+                header(HttpHeaders.Authorization, bearer); contentType(ContentType.Application.Json)
+                setBody(id.nerp.shared.dto.CreateBranchRequest("MDN", "Cabang Medan"))
+            }
+            overBranch.status shouldBe HttpStatusCode.Forbidden
+            overBranch.body<ApiResponse<Unit>>().error?.code shouldBe id.nerp.shared.api.ErrorCode.LICENSE_INVALID.name
+
+            // 6. Tambah user ke-2 -> HARUS SUKSES (2/2), user ke-3 -> HARUS DITOLAK 403 LICENSE_INVALID!
+            client.post("/api/v1/admin/users") {
+                header(HttpHeaders.Authorization, bearer); contentType(ContentType.Application.Json)
+                setBody(id.nerp.shared.dto.CreateUserRequest("kasir1", "Kasir Satu", "kasir1@nerp.local", "KasirPass#2026", listOf("SALES_STAFF"), listOf(hoId)))
+            }.status shouldBe HttpStatusCode.Created
+
+            val overUser = client.post("/api/v1/admin/users") {
+                header(HttpHeaders.Authorization, bearer); contentType(ContentType.Application.Json)
+                setBody(id.nerp.shared.dto.CreateUserRequest("kasir2", "Kasir Dua", "kasir2@nerp.local", "KasirPass#2026", listOf("SALES_STAFF"), listOf(hoId)))
+            }
+            overUser.status shouldBe HttpStatusCode.Forbidden
+            overUser.body<ApiResponse<Unit>>().error?.code shouldBe id.nerp.shared.api.ErrorCode.LICENSE_INVALID.name
+        }
+    }
 })

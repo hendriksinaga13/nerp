@@ -538,3 +538,17 @@ data class ActivateLicenseRequest(
     val signedLicenseToken: String,
     val hardwareFingerprint: String? = null,
 )
+
+@Serializable
+data class ActiveLicenseSummaryDto(
+    val status: String, // ACTIVE, EXPIRED, REVOKED, UNLICENSED
+    val licenseId: String? = null,
+    val companyName: String? = null,
+    val maxBranches: Int? = null,
+    val currentBranches: Int = 0,
+    val maxUsers: Int? = null,
+    val currentUsers: Int = 0,
+    val hardwareFingerprint: String? = null,
+    val expiresAtUtc: String? = null,
+    val message: String,
+)

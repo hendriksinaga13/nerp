@@ -295,6 +295,11 @@ fun Route.hrmHardeningRoutes(
     }
 
     route("/license") {
+        get("/active") {
+            call.requirePrincipal()
+            val data = hardeningAdminService.getActiveLicenseSummary()
+            call.respond(ApiResponse.ok(data, ResponseMeta(requestId = call.callId)))
+        }
         post("/activate") {
             val p = call.requirePermission(Permission.ADMIN_SYSTEM_CONFIG)
             val req = call.receive<ActivateLicenseRequest>()

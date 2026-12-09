@@ -35,6 +35,7 @@ class AdminService(
     private val roleRepo: RoleRepository,
     private val auditRepo: AuditLogRepository,
     private val passwordHasher: PasswordHasher,
+    private val hardeningAdminService: HardeningAdminService? = null,
 ) {
     private val json = Json { encodeDefaults = true }
 
@@ -64,6 +65,8 @@ class AdminService(
         if (code.length < 2 || code.length > 32) errors += FieldError("code", "Kode cabang harus 2–32 karakter.")
         if (name.length < 3) errors += FieldError("name", "Nama cabang minimal 3 karakter.")
         if (errors.isNotEmpty()) throw ValidationException("Data cabang tidak valid.", errors)
+
+        hardeningAdminService?.enforceBranchQuota()
 
         if (branchRepo.findByCode(code) != null) {
             throw ConflictException(message = "Kode cabang '$code' sudah terdaftar.")
@@ -149,6 +152,8 @@ class AdminService(
         if (req.roleCodes.isEmpty()) errors += FieldError("roleCodes", "Minimal satu role wajib dipilih.")
         if (req.branchIds.isEmpty()) errors += FieldError("branchIds", "Minimal satu cabang wajib dipilih.")
         if (errors.isNotEmpty()) throw ValidationException("Data pengguna tidak valid.", errors)
+
+        hardeningAdminService?.enforceUserQuota()
 
         val parsedBranches = req.branchIds.map { rawBranchId ->
             runCatching { UUID.fromString(rawBranchId) }.getOrElse {

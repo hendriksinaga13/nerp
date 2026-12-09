@@ -14,6 +14,7 @@ import id.nerp.server.infrastructure.config.ServerConfig
 import id.nerp.server.infrastructure.persistence.JooqTransactionManager
 import id.nerp.shared.api.ErrorCode
 import id.nerp.shared.dto.ActivateLicenseRequest
+import id.nerp.shared.dto.ActiveLicenseSummaryDto
 import id.nerp.shared.dto.ActiveSessionDto
 import id.nerp.shared.dto.LicenseStatusDto
 import id.nerp.shared.dto.LoginHistoryDto
@@ -316,6 +317,125 @@ class HardeningAdminService(
         if (updated == 0) throw NotFoundException("Lisensi '$licenseId' tidak ditemukan.")
         appendAudit(ctx, "SYSTEM_LICENSE", "REVOKE", licenseId.trim(), """{"revoked":true}""")
         true
+    }
+
+    fun getActiveLicenseSummary(): ActiveLicenseSummaryDto {
+        val currentBranches = tx.dsl().fetchOne("SELECT COUNT(*) AS c FROM branches WHERE deleted_at IS NULL")
+            ?.get("c", Int::class.java) ?: 0
+        val currentUsers = tx.dsl().fetchOne("SELECT COUNT(*) AS c FROM users WHERE deleted_at IS NULL AND is_active = TRUE")
+            ?.get("c", Int::class.java) ?: 0
+
+        val latest = tx.dsl().fetchOne(
+            """
+            SELECT license_id, company_name, hardware_hash, signed_token, is_revoked, expires_at
+            FROM license_activations
+            ORDER BY activated_at DESC
+            LIMIT 1
+            """.trimIndent(),
+        ) ?: return ActiveLicenseSummaryDto(
+            status = "UNLICENSED",
+            currentBranches = currentBranches,
+            currentUsers = currentUsers,
+            message = "Belum ada lisensi aktif terpasang. Masukkan token lisensi Ed25519 dari developer.",
+        )
+
+        val licenseId = latest.get("license_id", String::class.java)
+        val companyName = latest.get("company_name", String::class.java)
+        val hwHash = latest.get("hardware_hash", String::class.java)
+        val signedToken = latest.get("signed_token", String::class.java)
+        val isRevoked = latest.get("is_revoked", Boolean::class.java) ?: false
+        val expiresAt = latest.get("expires_at", OffsetDateTime::class.java).toString()
+
+        if (isRevoked) {
+            return ActiveLicenseSummaryDto(
+                status = "REVOKED",
+                licenseId = licenseId,
+                companyName = companyName,
+                currentBranches = currentBranches,
+                currentUsers = currentUsers,
+                hardwareFingerprint = hwHash,
+                expiresAtUtc = expiresAt,
+                message = "Lisensi '$licenseId' telah dicabut.",
+            )
+        }
+
+        val revoked = systemRepo.findRevokedLicenseIds()
+        return when (
+            val verified = LicenseCrypto.verify(
+                signedToken = signedToken,
+                publicKeyBase64 = config.licensePublicKeyBase64,
+                currentHardwareFingerprint = hwHash,
+                revokedLicenseIds = revoked,
+            )
+        ) {
+            is LicenseVerificationResult.Valid -> ActiveLicenseSummaryDto(
+                status = "ACTIVE",
+                licenseId = verified.payload.licenseId,
+                companyName = verified.payload.companyName,
+                maxBranches = verified.payload.maxBranches,
+                currentBranches = currentBranches,
+                maxUsers = verified.payload.maxUsers,
+                currentUsers = currentUsers,
+                hardwareFingerprint = verified.payload.hardwareFingerprint ?: hwHash,
+                expiresAtUtc = Instant.fromEpochSeconds(verified.payload.expiresAtEpochSec).toString(),
+                message = "Lisensi aktif & terverifikasi Ed25519.",
+            )
+
+            is LicenseVerificationResult.Invalid -> ActiveLicenseSummaryDto(
+                status = if (verified.reason.contains("berakhir", ignoreCase = true)) "EXPIRED" else "REVOKED",
+                licenseId = licenseId,
+                companyName = companyName,
+                currentBranches = currentBranches,
+                currentUsers = currentUsers,
+                hardwareFingerprint = hwHash,
+                expiresAtUtc = expiresAt,
+                message = verified.reason,
+            )
+        }
+    }
+
+    fun enforceBranchQuota() {
+        val summary = getActiveLicenseSummary()
+        val strictMode = systemRepo.getConfig("require_active_license")?.equals("true", ignoreCase = true) == true
+        if (summary.status == "UNLICENSED") {
+            if (strictMode) {
+                throw DomainException(ErrorCode.LICENSE_INVALID, 403, "Lisensi NERP Enterprise wajib diaktifkan sebelum menambah cabang.")
+            }
+            return
+        }
+        if (summary.status != "ACTIVE") {
+            throw DomainException(ErrorCode.LICENSE_INVALID, 403, "Operasi ditolak karena status lisensi ${summary.status}: ${summary.message}")
+        }
+        val maxBranches = summary.maxBranches ?: return
+        if (summary.currentBranches >= maxBranches) {
+            throw DomainException(
+                ErrorCode.LICENSE_INVALID,
+                403,
+                "Kuota cabang lisensi tercapai (${summary.currentBranches}/$maxBranches). Hubungi developer untuk upgrade lisensi.",
+            )
+        }
+    }
+
+    fun enforceUserQuota() {
+        val summary = getActiveLicenseSummary()
+        val strictMode = systemRepo.getConfig("require_active_license")?.equals("true", ignoreCase = true) == true
+        if (summary.status == "UNLICENSED") {
+            if (strictMode) {
+                throw DomainException(ErrorCode.LICENSE_INVALID, 403, "Lisensi NERP Enterprise wajib diaktifkan sebelum menambah pengguna.")
+            }
+            return
+        }
+        if (summary.status != "ACTIVE") {
+            throw DomainException(ErrorCode.LICENSE_INVALID, 403, "Operasi ditolak karena status lisensi ${summary.status}: ${summary.message}")
+        }
+        val maxUsers = summary.maxUsers ?: return
+        if (summary.currentUsers >= maxUsers) {
+            throw DomainException(
+                ErrorCode.LICENSE_INVALID,
+                403,
+                "Kuota pengguna lisensi tercapai (${summary.currentUsers}/$maxUsers). Hubungi developer untuk upgrade lisensi.",
+            )
+        }
     }
 
     private fun appendAudit(

@@ -1,5 +1,12 @@
 # CHANGELOG — NERP Enterprise
 
+## [1.0.1] - 2026-12-09 (Developer License CLI, Quota Enforcement & Desktop Activation UI)
+### Added
+- **`nerp-license` Developer CLI ([LicenseCli.kt](nerp-license/src/main/kotlin/id/nerp/license/LicenseCli.kt))**: Tool terminal siap pakai (`./gradlew :nerp-license:run --args="keygen | issue | verify | fingerprint"`) untuk menerbitkan pasangan kunci Ed25519 vendor & menandatangani token lisensi klien.
+- **`nerp-server` License Quota Enforcement**: Endpoint `GET /api/v1/license/active` ([`ActiveLicenseSummaryDto`](nerp-shared/src/main/kotlin/id/nerp/shared/dto/HrmHardeningDtos.kt)) dan penegakan otomatis batas `maxBranches` & `maxUsers` pada [`AdminService`](nerp-server/src/main/kotlin/id/nerp/server/application/AdminService.kt) (menolak `403 LICENSE_INVALID` saat kuota tercapai atau lisensi kedaluwarsa/dicabut).
+- **`nerp-desktop` Panel Aktivasi Lisensi**: Kartu **Lisensi Enterprise & Aktivasi (Ed25519)** di **Administrasi Sistem → Konfigurasi & Sesi** ([HrmHardeningScreens.kt](nerp-desktop/src/jvmMain/kotlin/id/nerp/desktop/presentation/HrmHardeningScreens.kt)) lengkap dengan status kuota cabang/pengguna, Hardware Fingerprint OSHI SHA-256 yang dapat disalin, dan form aktivasi token.
+- **Dokumentasi & Pengujian**: Panduan CLI penerbitan lisensi pada [DEPLOYMENT_GUIDE.md](documentation/DEPLOYMENT_GUIDE.md), unit test CLI di `LicenseCryptoTest`, serta integration test penegakan kuota di `Phase8ReleaseReadinessTest`.
+
 ## [1.0.0] - 2026-12-09 (Phase 8 — Production Release GA)
 ### Released
 - **Rilis Produksi GA `v1.0.0`** mencakup seluruh **12 modul NERP Enterprise (`M01`–`M12`)**, **7 migrasi Flyway (`V001`–`V007`)**, dan **16 skenario pengujian wajib** terverifikasi 100% pada PostgreSQL 16 nyata.

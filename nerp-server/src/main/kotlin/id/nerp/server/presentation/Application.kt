@@ -144,7 +144,7 @@ fun Application.nerpModule(
                 single { JwtService(get()) }
                 single { SeedBootstrap(get(), get(), get(), get(), get(), get(), get()) }
                 single { AuthService(get(), get(), get(), get(), get(), get(), get(), get(), get()) }
-                single { AdminService(get(), get(), get(), get(), get(), get()) }
+                single { AdminService(get(), get(), get(), get(), get(), get(), get()) }
                 single { SystemService(get(), get(), get(), get(), get()) }
                 single { MasterCatalogService(get(), get(), get(), get(), get()) }
                 single { MasterPartnerOrgService(get(), get(), get(), get()) }

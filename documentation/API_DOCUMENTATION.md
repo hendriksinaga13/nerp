@@ -197,6 +197,7 @@
 | `POST` | `/api/v1/admin/sessions/{familyId}/revoke` | `admin:user:edit` | Pencabutan paksa sesi pengguna secara jarak jauh |
 | `GET` | `/api/v1/admin/login-history` | `admin:audit:view` | Riwayat seluruh upaya login berhasil maupun gagal |
 | `GET` | `/api/v1/admin/notifications` | Authenticated | Pusat Notifikasi agregasi Intelligent Alerts, konflik sinkronisasi offline, & persetujuan cuti |
+| `GET` | `/api/v1/license/active` | Authenticated | Status lisensi Ed25519 aktif beserta kuota `currentBranches/maxBranches` & `currentUsers/maxUsers` |
 | `POST` | `/api/v1/license/activate` | `admin:system:config` | Aktivasi lisensi Ed25519 terverifikasi ke database |
 | `POST` | `/api/v1/license/{licenseId}/revoke` | `admin:system:config` | Pencabutan lisensi secara permanen |
 

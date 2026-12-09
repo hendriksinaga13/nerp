@@ -59,6 +59,8 @@ import id.nerp.shared.dto.TabularReportDto
 import id.nerp.shared.dto.TaxInvoiceDto
 import id.nerp.shared.dto.TaxSummaryReportDto
 import id.nerp.shared.dto.TrialBalanceReportDto
+import id.nerp.shared.dto.ActivateLicenseRequest
+import id.nerp.shared.dto.ActiveLicenseSummaryDto
 import id.nerp.shared.dto.ActiveSessionDto
 import id.nerp.shared.dto.AttendanceDto
 import id.nerp.shared.dto.BackupRecordDto
@@ -73,6 +75,7 @@ import id.nerp.shared.dto.CreatePositionRequest
 import id.nerp.shared.dto.DecideLeaveRequest
 import id.nerp.shared.dto.EmployeeDto
 import id.nerp.shared.dto.LeaveRequestDto
+import id.nerp.shared.dto.LicenseStatusDto
 import id.nerp.shared.dto.LoginHistoryDto
 import id.nerp.shared.dto.NotificationItemDto
 import id.nerp.shared.dto.OfflineSyncEventDto
@@ -838,6 +841,20 @@ class NerpApiClient(
         val resp = client.get("$baseUrl/api/v1/admin/notifications") {
             header(HttpHeaders.Authorization, "Bearer $token")
             if (!branchId.isNullOrBlank()) parameter("branchId", branchId)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun getActiveLicense(): ActiveLicenseSummaryDto = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/license/active") { header(HttpHeaders.Authorization, "Bearer $token") }
+        resp.status to resp.body()
+    }
+
+    suspend fun activateLicense(req: ActivateLicenseRequest): LicenseStatusDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/license/activate") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(req)
         }
         resp.status to resp.body()
     }

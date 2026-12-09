@@ -65,6 +65,8 @@ import id.nerp.shared.dto.SupplierDto
 import id.nerp.shared.dto.TabularReportDto
 import id.nerp.shared.dto.TaxInvoiceDto
 import id.nerp.shared.dto.TaxSummaryReportDto
+import id.nerp.shared.dto.ActivateLicenseRequest
+import id.nerp.shared.dto.ActiveLicenseSummaryDto
 import id.nerp.shared.dto.ActiveSessionDto
 import id.nerp.shared.dto.AttendanceDto
 import id.nerp.shared.dto.BackupRecordDto
@@ -271,6 +273,9 @@ data class WorkspaceState(
     val activeSessions: List<ActiveSessionDto> = emptyList(),
     val loginHistories: List<LoginHistoryDto> = emptyList(),
     val notifications: List<NotificationItemDto> = emptyList(),
+    val activeLicense: ActiveLicenseSummaryDto? = null,
+    val localHardwareFingerprint: String = HardwareFingerprintProvider.currentFingerprint(),
+    val licenseStatusMessage: String? = null,
 )
 
 class RootComponent(
@@ -1040,6 +1045,7 @@ class RootComponent(
                         val sessions = apiClient.listActiveSessions()
                         val logins = apiClient.listLoginHistories()
                         val notifs = apiClient.listNotifications(state.activeBranchId)
+                        val lic = apiClient.getActiveLicense()
                         _workspaceState.update {
                             it?.copy(
                                 online = true,
@@ -1048,6 +1054,7 @@ class RootComponent(
                                 activeSessions = sessions,
                                 loginHistories = logins,
                                 notifications = notifs,
+                                activeLicense = lic,
                             )
                         }
                     }
@@ -1274,6 +1281,33 @@ class RootComponent(
                 }.onFailure { err ->
                     _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message) }
                 }
+        }
+    }
+
+    fun activateLicense(signedToken: String, includeHardwareFingerprint: Boolean) {
+        val state = _workspaceState.value ?: return
+        val clean = signedToken.trim()
+        if (clean.isEmpty()) return
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Memverifikasi tanda tangan Ed25519 & mengaktifkan lisensi...", errorMessage = null, licenseStatusMessage = null) }
+            runCatching {
+                apiClient.activateLicense(
+                    ActivateLicenseRequest(
+                        signedLicenseToken = clean,
+                        hardwareFingerprint = if (includeHardwareFingerprint) state.localHardwareFingerprint else null,
+                    ),
+                )
+            }.onSuccess { status ->
+                _workspaceState.update {
+                    it?.copy(
+                        blockingOverlayMessage = null,
+                        licenseStatusMessage = "Lisensi ${status.licenseId} (${status.companyName}) aktif sampai ${status.expiresAtUtc?.take(10) ?: "-"}.",
+                    )
+                }
+                refreshActiveAdminTab()
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Aktivasi lisensi gagal.") }
+            }
         }
     }
 
