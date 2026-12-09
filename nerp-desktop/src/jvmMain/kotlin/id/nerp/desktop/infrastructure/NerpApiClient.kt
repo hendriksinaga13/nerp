@@ -33,11 +33,14 @@ import id.nerp.shared.dto.CreateCashBankAccountRequest
 import id.nerp.shared.dto.CreateCashBankTxRequest
 import id.nerp.shared.dto.CreateCategoryRequest
 import id.nerp.shared.dto.CreateChartOfAccountRequest
+import id.nerp.shared.dto.CreateCustomerPaymentRequest
 import id.nerp.shared.dto.CreateCustomerRequest
+import id.nerp.shared.dto.CreateDeliveryOrderRequest
 import id.nerp.shared.dto.CreateDepartmentRequest
 import id.nerp.shared.dto.CreateDistributionRouteRequest
 import id.nerp.shared.dto.CreateDivisionRequest
 import id.nerp.shared.dto.CreateEmployeeRequest
+import id.nerp.shared.dto.CreateGoodsReceiptRequest
 import id.nerp.shared.dto.CreateJournalEntryRequest
 import id.nerp.shared.dto.CreateLeaveRequest
 import id.nerp.shared.dto.CreatePaymentMethodRequest
@@ -47,25 +50,39 @@ import id.nerp.shared.dto.CreatePositionRequest
 import id.nerp.shared.dto.CreateProductPriceRequest
 import id.nerp.shared.dto.CreateProductRequest
 import id.nerp.shared.dto.CreatePromoGroupRequest
+import id.nerp.shared.dto.CreatePurchaseInvoiceRequest
+import id.nerp.shared.dto.CreatePurchaseOrderRequest
+import id.nerp.shared.dto.CreatePurchaseRequisitionRequest
+import id.nerp.shared.dto.CreatePurchaseReturnRequest
+import id.nerp.shared.dto.CreateSalesInvoiceRequest
+import id.nerp.shared.dto.CreateSalesOrderRequest
+import id.nerp.shared.dto.CreateSalesReturnRequest
 import id.nerp.shared.dto.CreateSalesTargetRequest
 import id.nerp.shared.dto.CreateSalesVisitLogRequest
 import id.nerp.shared.dto.CreateSalesmanRequest
 import id.nerp.shared.dto.CreateScheduledReportRequest
+import id.nerp.shared.dto.CreateStockAdjustmentRequest
+import id.nerp.shared.dto.CreateStockTransferRequest
+import id.nerp.shared.dto.CreateSupplierPaymentRequest
 import id.nerp.shared.dto.CreateSupplierRequest
 import id.nerp.shared.dto.CreateTaxInvoiceRequest
 import id.nerp.shared.dto.CreateUserRequest
 import id.nerp.shared.dto.CreateWarehouseRequest
 import id.nerp.shared.dto.CustomerDto
 import id.nerp.shared.dto.CustomerGroupDto
+import id.nerp.shared.dto.CustomerPaymentDto
 import id.nerp.shared.dto.DashboardGranularity
 import id.nerp.shared.dto.DecideLeaveRequest
+import id.nerp.shared.dto.DeliveryOrderDto
 import id.nerp.shared.dto.DepartmentDto
 import id.nerp.shared.dto.DistributionRouteDto
 import id.nerp.shared.dto.DivisionDto
 import id.nerp.shared.dto.EmployeeDto
 import id.nerp.shared.dto.ExecutiveDashboardDto
 import id.nerp.shared.dto.GeneralLedgerReportDto
+import id.nerp.shared.dto.GoodsReceiptDto
 import id.nerp.shared.dto.HealthResponse
+import id.nerp.shared.dto.InventoryLedgerDto
 import id.nerp.shared.dto.InventoryValuationSummaryDto
 import id.nerp.shared.dto.JournalEntryDto
 import id.nerp.shared.dto.LeaveRequestDto
@@ -87,7 +104,10 @@ import id.nerp.shared.dto.ProductDto
 import id.nerp.shared.dto.ProductPriceDto
 import id.nerp.shared.dto.ProfitAndLossReportDto
 import id.nerp.shared.dto.PromoGroupDto
+import id.nerp.shared.dto.PurchaseInvoiceDto
 import id.nerp.shared.dto.PurchaseOrderDto
+import id.nerp.shared.dto.PurchaseRequisitionDto
+import id.nerp.shared.dto.PurchaseReturnDto
 import id.nerp.shared.dto.RecordAttendanceRequest
 import id.nerp.shared.dto.RefreshTokenRequest
 import id.nerp.shared.dto.ReportExecutionLogDto
@@ -99,14 +119,19 @@ import id.nerp.shared.dto.RestoreBackupResultDto
 import id.nerp.shared.dto.ReverseJournalRequest
 import id.nerp.shared.dto.RevokeLicenseResponse
 import id.nerp.shared.dto.RoleDto
+import id.nerp.shared.dto.SalesInvoiceDto
 import id.nerp.shared.dto.SalesKpiDashboardDto
 import id.nerp.shared.dto.SalesOrderDto
+import id.nerp.shared.dto.SalesReturnDto
 import id.nerp.shared.dto.SalesTargetDto
 import id.nerp.shared.dto.SalesVisitLogDto
 import id.nerp.shared.dto.SalesmanDto
 import id.nerp.shared.dto.ScheduledReportDto
+import id.nerp.shared.dto.StockAdjustmentDto
 import id.nerp.shared.dto.StockBatchDto
+import id.nerp.shared.dto.StockTransferDto
 import id.nerp.shared.dto.SupplierDto
+import id.nerp.shared.dto.SupplierPaymentDto
 import id.nerp.shared.dto.SystemConfigDto
 import id.nerp.shared.dto.TabularReportDto
 import id.nerp.shared.dto.TaxInvoiceDto
@@ -1109,6 +1134,171 @@ class NerpApiClient(
     suspend fun triggerScheduledReportNow(scheduleId: String): ReportExecutionLogDto = authenticated { token ->
         val resp = client.post("$baseUrl/api/v1/reports/schedules/$scheduleId/run") {
             header(HttpHeaders.Authorization, "Bearer $token")
+        }
+        resp.status to resp.body()
+    }
+
+    // --- Wave 4: Complete Core Operational Transactions (M03-M07) ---
+
+    suspend fun getStockCard(
+        warehouseId: String,
+        productId: String,
+        page: Int = 1,
+        size: Int = 50,
+    ): ApiResponse<List<InventoryLedgerDto>> = authenticatedEnvelope { token ->
+        val resp = client.get("$baseUrl/api/v1/inventory/stock-card") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            parameter("warehouseId", warehouseId)
+            parameter("productId", productId)
+            parameter("page", page)
+            parameter("size", size)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun createStockTransfer(req: CreateStockTransferRequest): StockTransferDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/inventory/transfers") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun createStockAdjustment(req: CreateStockAdjustmentRequest): StockAdjustmentDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/inventory/adjustments") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun createPurchaseRequisition(req: CreatePurchaseRequisitionRequest): PurchaseRequisitionDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/purchasing/requisitions") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun approvePurchaseRequisition(prId: String): PurchaseRequisitionDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/purchasing/requisitions/$prId/approve") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun createPurchaseOrder(req: CreatePurchaseOrderRequest): PurchaseOrderDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/purchasing/orders") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun createGoodsReceipt(req: CreateGoodsReceiptRequest): GoodsReceiptDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/purchasing/goods-receipts") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun createPurchaseInvoice(req: CreatePurchaseInvoiceRequest): PurchaseInvoiceDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/purchasing/invoices") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun createPurchaseReturn(req: CreatePurchaseReturnRequest): PurchaseReturnDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/purchasing/returns") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun createSalesOrder(req: CreateSalesOrderRequest): SalesOrderDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/sales/orders") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun createDeliveryOrder(req: CreateDeliveryOrderRequest): DeliveryOrderDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/sales/deliveries") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun createSalesInvoice(req: CreateSalesInvoiceRequest): SalesInvoiceDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/sales/invoices") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun createSalesReturn(req: CreateSalesReturnRequest): SalesReturnDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/sales/returns") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun createCustomerPayment(
+        req: CreateCustomerPaymentRequest,
+        idempotencyKey: String,
+    ): CustomerPaymentDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/ar/payments") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            header("Idempotency-Key", idempotencyKey)
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun clearGiro(giroId: String): Map<String, String> = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/ar/giros/$giroId/clear") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun bounceGiro(giroId: String, reason: String? = null): Map<String, String> = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/ar/giros/$giroId/bounce") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            if (!reason.isNullOrBlank()) parameter("reason", reason)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun createSupplierPayment(
+        req: CreateSupplierPaymentRequest,
+        idempotencyKey: String,
+    ): SupplierPaymentDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/ap/payments") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            header("Idempotency-Key", idempotencyKey)
+            contentType(ContentType.Application.Json)
+            setBody(req)
         }
         resp.status to resp.body()
     }

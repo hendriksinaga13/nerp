@@ -47,11 +47,14 @@ import id.nerp.shared.dto.CreateCashBankAccountRequest
 import id.nerp.shared.dto.CreateCashBankTxRequest
 import id.nerp.shared.dto.CreateCategoryRequest
 import id.nerp.shared.dto.CreateChartOfAccountRequest
+import id.nerp.shared.dto.CreateCustomerPaymentRequest
 import id.nerp.shared.dto.CreateCustomerRequest
+import id.nerp.shared.dto.CreateDeliveryOrderRequest
 import id.nerp.shared.dto.CreateDepartmentRequest
 import id.nerp.shared.dto.CreateDistributionRouteRequest
 import id.nerp.shared.dto.CreateDivisionRequest
 import id.nerp.shared.dto.CreateEmployeeRequest
+import id.nerp.shared.dto.CreateGoodsReceiptRequest
 import id.nerp.shared.dto.CreateJournalEntryRequest
 import id.nerp.shared.dto.CreateLeaveRequest
 import id.nerp.shared.dto.CreatePaymentMethodRequest
@@ -61,17 +64,30 @@ import id.nerp.shared.dto.CreatePositionRequest
 import id.nerp.shared.dto.CreateProductPriceRequest
 import id.nerp.shared.dto.CreateProductRequest
 import id.nerp.shared.dto.CreatePromoGroupRequest
+import id.nerp.shared.dto.CreatePurchaseInvoiceRequest
+import id.nerp.shared.dto.CreatePurchaseOrderRequest
+import id.nerp.shared.dto.CreatePurchaseRequisitionRequest
+import id.nerp.shared.dto.CreatePurchaseReturnRequest
+import id.nerp.shared.dto.CreateSalesInvoiceRequest
+import id.nerp.shared.dto.CreateSalesOrderRequest
+import id.nerp.shared.dto.CreateSalesReturnRequest
 import id.nerp.shared.dto.CreateSalesTargetRequest
 import id.nerp.shared.dto.CreateSalesVisitLogRequest
 import id.nerp.shared.dto.CreateSalesmanRequest
 import id.nerp.shared.dto.CreateScheduledReportRequest
+import id.nerp.shared.dto.CreateStockAdjustmentRequest
+import id.nerp.shared.dto.CreateStockTransferRequest
+import id.nerp.shared.dto.CreateSupplierPaymentRequest
 import id.nerp.shared.dto.CreateSupplierRequest
 import id.nerp.shared.dto.CreateTaxInvoiceRequest
 import id.nerp.shared.dto.CreateUserRequest
 import id.nerp.shared.dto.CreateWarehouseRequest
 import id.nerp.shared.dto.CustomerDto
 import id.nerp.shared.dto.CustomerGroupDto
+import id.nerp.shared.dto.CustomerPaymentDto
 import id.nerp.shared.dto.DashboardGranularity
+import id.nerp.shared.dto.DeliveryOrderDto
+import id.nerp.shared.dto.DeliveryOrderItemRequest
 import id.nerp.shared.dto.DepartmentDto
 import id.nerp.shared.dto.DistributionRouteDto
 import id.nerp.shared.dto.DivisionDto
@@ -79,7 +95,11 @@ import id.nerp.shared.dto.EmployeeDto
 import id.nerp.shared.dto.EmploymentStatus
 import id.nerp.shared.dto.ExecutiveDashboardDto
 import id.nerp.shared.dto.GeneralLedgerReportDto
+import id.nerp.shared.dto.GiroStatus
+import id.nerp.shared.dto.GoodsReceiptDto
+import id.nerp.shared.dto.GoodsReceiptItemRequest
 import id.nerp.shared.dto.HealthResponse
+import id.nerp.shared.dto.InventoryLedgerDto
 import id.nerp.shared.dto.InventoryValuationSummaryDto
 import id.nerp.shared.dto.JournalEntryDto
 import id.nerp.shared.dto.JournalLineRequest
@@ -91,6 +111,7 @@ import id.nerp.shared.dto.NormalBalance
 import id.nerp.shared.dto.NotificationItemDto
 import id.nerp.shared.dto.OfflineSyncEventDto
 import id.nerp.shared.dto.OrgBranchNodeDto
+import id.nerp.shared.dto.PaymentAllocationRequest
 import id.nerp.shared.dto.PaymentMethodDto
 import id.nerp.shared.dto.PaymentMethodType
 import id.nerp.shared.dto.PayrollRunDto
@@ -103,17 +124,30 @@ import id.nerp.shared.dto.ProductUomDto
 import id.nerp.shared.dto.ProfitAndLossReportDto
 import id.nerp.shared.dto.PromoGroupDto
 import id.nerp.shared.dto.PromoType
+import id.nerp.shared.dto.PurchaseInvoiceDto
+import id.nerp.shared.dto.PurchaseInvoiceItemRequest
 import id.nerp.shared.dto.PurchaseOrderDto
+import id.nerp.shared.dto.PurchaseOrderItemRequest
+import id.nerp.shared.dto.PurchaseRequisitionDto
+import id.nerp.shared.dto.PurchaseRequisitionItemRequest
+import id.nerp.shared.dto.PurchaseReturnItemRequest
 import id.nerp.shared.dto.RecordAttendanceRequest
 import id.nerp.shared.dto.ReportExportFormat
 import id.nerp.shared.dto.ReportType
 import id.nerp.shared.dto.ReverseJournalRequest
 import id.nerp.shared.dto.RoleDto
+import id.nerp.shared.dto.SalesInvoiceDto
 import id.nerp.shared.dto.SalesKpiDashboardDto
 import id.nerp.shared.dto.SalesOrderDto
+import id.nerp.shared.dto.SalesOrderItemRequest
+import id.nerp.shared.dto.SalesOrderType
+import id.nerp.shared.dto.SalesReturnItemRequest
 import id.nerp.shared.dto.SalesmanDto
 import id.nerp.shared.dto.ScheduledReportDto
+import id.nerp.shared.dto.StockAdjustmentItemRequest
 import id.nerp.shared.dto.StockBatchDto
+import id.nerp.shared.dto.StockTransferItemRequest
+import id.nerp.shared.dto.StockValuationStrategy
 import id.nerp.shared.dto.SupplierDto
 import id.nerp.shared.dto.SystemConfigDto
 import id.nerp.shared.dto.TabularReportDto
@@ -351,6 +385,19 @@ data class WorkspaceState(
     val activeKpiModal: String? = null,
     val showCreateScheduleDialog: Boolean = false,
     val scheduleStatusMessage: String? = null,
+    // Wave 4 Operational Transaction State (M03-M07)
+    val activeOperationalModal: String? = null,
+    val operationalStatusMessage: String? = null,
+    val stockCardTitle: String? = null,
+    val stockCardEntries: List<InventoryLedgerDto> = emptyList(),
+    val selectedPoForAction: PurchaseOrderDto? = null,
+    val selectedSoForAction: SalesOrderDto? = null,
+    val recentPurchaseRequisitions: List<PurchaseRequisitionDto> = emptyList(),
+    val recentGoodsReceipts: List<GoodsReceiptDto> = emptyList(),
+    val recentPurchaseInvoices: List<PurchaseInvoiceDto> = emptyList(),
+    val recentDeliveryOrders: List<DeliveryOrderDto> = emptyList(),
+    val recentSalesInvoices: List<SalesInvoiceDto> = emptyList(),
+    val recentCustomerPayments: List<CustomerPaymentDto> = emptyList(),
 ) {
     /** Mengembalikan cabang terpilih di TopBar, atau cabang pertama yang dimiliki user bila mode Semua Cabang aktif. */
     fun effectiveBranchId(): String = activeBranchId ?: user.branches.firstOrNull()?.id.orEmpty()
@@ -811,6 +858,7 @@ class RootComponent(
     }
 
     fun refreshOperationalModule(module: SidebarModule) {
+        val state = _workspaceState.value ?: return
         scope.launch {
             _workspaceState.update { it?.copy(loadingData = true, errorMessage = null) }
             runCatching {
@@ -818,25 +866,90 @@ class RootComponent(
                     SidebarModule.Inventory -> {
                         val batches = apiClient.listStockBatches()
                         val summary = apiClient.getInventoryValuation()
-                        _workspaceState.update { it?.copy(online = true, loadingData = false, stockBatches = batches, inventorySummary = summary) }
+                        val whs = runCatching { apiClient.listWarehouses(size = 200).data.orEmpty() }.getOrDefault(state.warehouses)
+                        val prods = runCatching { apiClient.listProducts(size = 200).data.orEmpty() }.getOrDefault(state.products)
+                        _workspaceState.update {
+                            it?.copy(
+                                online = true,
+                                loadingData = false,
+                                stockBatches = batches,
+                                inventorySummary = summary,
+                                warehouses = whs,
+                                products = prods,
+                            )
+                        }
                     }
                     SidebarModule.Purchasing -> {
                         val pos = apiClient.listPurchaseOrders()
-                        _workspaceState.update { it?.copy(online = true, loadingData = false, purchaseOrders = pos) }
+                        val whs = runCatching { apiClient.listWarehouses(size = 200).data.orEmpty() }.getOrDefault(state.warehouses)
+                        val prods = runCatching { apiClient.listProducts(size = 200).data.orEmpty() }.getOrDefault(state.products)
+                        val sups = runCatching { apiClient.listSuppliers(size = 200).data.orEmpty() }.getOrDefault(state.suppliers)
+                        val aps = runCatching { apiClient.listApLedgers() }.getOrDefault(state.apLedgers)
+                        _workspaceState.update {
+                            it?.copy(
+                                online = true,
+                                loadingData = false,
+                                purchaseOrders = pos,
+                                warehouses = whs,
+                                products = prods,
+                                suppliers = sups,
+                                apLedgers = aps,
+                            )
+                        }
                     }
                     SidebarModule.Sales -> {
                         val sos = apiClient.listSalesOrders()
-                        _workspaceState.update { it?.copy(online = true, loadingData = false, salesOrders = sos) }
+                        val whs = runCatching { apiClient.listWarehouses(size = 200).data.orEmpty() }.getOrDefault(state.warehouses)
+                        val prods = runCatching { apiClient.listProducts(size = 200).data.orEmpty() }.getOrDefault(state.products)
+                        val custs = runCatching { apiClient.listCustomers(size = 200).data.orEmpty() }.getOrDefault(state.customers)
+                        val sales = runCatching { apiClient.listSalesmen().data.orEmpty() }.getOrDefault(state.salesmen)
+                        val ars = runCatching { apiClient.listArLedgers() }.getOrDefault(state.arLedgers)
+                        _workspaceState.update {
+                            it?.copy(
+                                online = true,
+                                loadingData = false,
+                                salesOrders = sos,
+                                warehouses = whs,
+                                products = prods,
+                                customers = custs,
+                                salesmen = sales,
+                                arLedgers = ars,
+                            )
+                        }
                     }
                     SidebarModule.Receivable -> {
                         val ledgers = apiClient.listArLedgers()
                         val aging = apiClient.getArAging()
-                        _workspaceState.update { it?.copy(online = true, loadingData = false, arLedgers = ledgers, arAging = aging) }
+                        val custs = runCatching { apiClient.listCustomers(size = 200).data.orEmpty() }.getOrDefault(state.customers)
+                        val sales = runCatching { apiClient.listSalesmen().data.orEmpty() }.getOrDefault(state.salesmen)
+                        val methods = runCatching { apiClient.listPaymentMethods() }.getOrDefault(state.paymentMethods)
+                        _workspaceState.update {
+                            it?.copy(
+                                online = true,
+                                loadingData = false,
+                                arLedgers = ledgers,
+                                arAging = aging,
+                                customers = custs,
+                                salesmen = sales,
+                                paymentMethods = methods,
+                            )
+                        }
                     }
                     SidebarModule.Payable -> {
                         val ledgers = apiClient.listApLedgers()
                         val aging = apiClient.getApAging()
-                        _workspaceState.update { it?.copy(online = true, loadingData = false, apLedgers = ledgers, apAging = aging) }
+                        val sups = runCatching { apiClient.listSuppliers(size = 200).data.orEmpty() }.getOrDefault(state.suppliers)
+                        val methods = runCatching { apiClient.listPaymentMethods() }.getOrDefault(state.paymentMethods)
+                        _workspaceState.update {
+                            it?.copy(
+                                online = true,
+                                loadingData = false,
+                                apLedgers = ledgers,
+                                apAging = aging,
+                                suppliers = sups,
+                                paymentMethods = methods,
+                            )
+                        }
                     }
                     else -> _workspaceState.update { it?.copy(loadingData = false) }
                 }
@@ -2310,6 +2423,597 @@ class RootComponent(
                 }.onFailure { err ->
                     _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal menjalankan jadwal laporan.") }
                 }
+        }
+    }
+
+    // =========================================================================
+    // Wave 4 Actions: Complete Operational Transactions (M03-M07)
+    // =========================================================================
+
+    fun setActiveOperationalModal(modal: String?) {
+        _workspaceState.update { it?.copy(activeOperationalModal = modal, errorMessage = null) }
+    }
+
+    fun openPoForAction(po: PurchaseOrderDto?, modal: String?) {
+        _workspaceState.update { it?.copy(selectedPoForAction = po, activeOperationalModal = modal, errorMessage = null) }
+    }
+
+    fun openSoForAction(so: SalesOrderDto?, modal: String?) {
+        _workspaceState.update { it?.copy(selectedSoForAction = so, activeOperationalModal = modal, errorMessage = null) }
+    }
+
+    fun openStockCard(warehouseId: String, productId: String, title: String) {
+        scope.launch {
+            _workspaceState.update { it?.copy(loadingData = true, errorMessage = null, stockCardTitle = title, stockCardEntries = emptyList()) }
+            runCatching { apiClient.getStockCard(warehouseId, productId, page = 1, size = 100) }
+                .onSuccess { resp ->
+                    _workspaceState.update { it?.copy(loadingData = false, stockCardEntries = resp.data.orEmpty()) }
+                }.onFailure { err ->
+                    _workspaceState.update { it?.copy(loadingData = false, stockCardTitle = null, errorMessage = err.message ?: "Gagal memuat kartu stok.") }
+                }
+        }
+    }
+
+    fun closeStockCard() {
+        _workspaceState.update { it?.copy(stockCardTitle = null, stockCardEntries = emptyList()) }
+    }
+
+    fun createStockTransfer(
+        sourceWarehouseId: String,
+        destinationWarehouseId: String,
+        transferDate: String,
+        strategy: StockValuationStrategy,
+        productId: String,
+        uomId: String,
+        qty: String,
+        notes: String,
+    ) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Memproses transfer stok antar gudang...", errorMessage = null) }
+            runCatching {
+                apiClient.createStockTransfer(
+                    CreateStockTransferRequest(
+                        sourceWarehouseId = sourceWarehouseId,
+                        destinationWarehouseId = destinationWarehouseId,
+                        transferDate = transferDate.trim().ifBlank { LocalDate.now().toString() },
+                        strategy = strategy,
+                        notes = notes.trim().ifBlank { null },
+                        items = listOf(StockTransferItemRequest(productId = productId, uomId = uomId, qty = qty.trim())),
+                    ),
+                )
+            }.onSuccess { tr ->
+                _workspaceState.update {
+                    it?.copy(
+                        activeOperationalModal = null,
+                        blockingOverlayMessage = null,
+                        operationalStatusMessage = "Transfer stok ${tr.transferNo} berhasil diposting (nilai HPP Rp ${tr.totalCost.toPlainDecimalString()}).",
+                    )
+                }
+                refreshOperationalModule(SidebarModule.Inventory)
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal membuat transfer stok.") }
+            }
+        }
+    }
+
+    fun createStockAdjustment(
+        warehouseId: String,
+        adjustmentDate: String,
+        adjustmentKind: String,
+        productId: String,
+        uomId: String,
+        batchNo: String,
+        expiredDate: String,
+        qtyDelta: String,
+        unitCost: String,
+        notes: String,
+    ) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Memposting penyesuaian / stock opname...", errorMessage = null) }
+            runCatching {
+                apiClient.createStockAdjustment(
+                    CreateStockAdjustmentRequest(
+                        warehouseId = warehouseId,
+                        adjustmentDate = adjustmentDate.trim().ifBlank { LocalDate.now().toString() },
+                        adjustmentKind = adjustmentKind,
+                        notes = notes.trim().ifBlank { null },
+                        items = listOf(
+                            StockAdjustmentItemRequest(
+                                productId = productId,
+                                uomId = uomId,
+                                batchNo = batchNo.trim(),
+                                expiredDate = expiredDate.trim().ifBlank { null },
+                                qtyDelta = qtyDelta.trim(),
+                                unitCost = Money.of(unitCost.trim().ifBlank { "0" }),
+                            ),
+                        ),
+                    ),
+                )
+            }.onSuccess { adj ->
+                _workspaceState.update {
+                    it?.copy(
+                        activeOperationalModal = null,
+                        blockingOverlayMessage = null,
+                        operationalStatusMessage = "Penyesuaian stok ${adj.adjustmentNo} (${adj.adjustmentKind}) berhasil diposting.",
+                    )
+                }
+                refreshOperationalModule(SidebarModule.Inventory)
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal memposting adjustment stok.") }
+            }
+        }
+    }
+
+    fun createPurchaseRequisition(reqDate: String, notes: String, items: List<PurchaseRequisitionItemRequest>) {
+        val state = _workspaceState.value ?: return
+        val branchId = state.effectiveBranchId().ifEmpty { return }
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Membuat Purchase Requisition (PR)...", errorMessage = null) }
+            runCatching {
+                apiClient.createPurchaseRequisition(
+                    CreatePurchaseRequisitionRequest(
+                        branchId = branchId,
+                        reqDate = reqDate.trim().ifBlank { LocalDate.now().toString() },
+                        notes = notes.trim().ifBlank { null },
+                        items = items,
+                    ),
+                )
+            }.onSuccess { pr ->
+                _workspaceState.update {
+                    it?.copy(
+                        activeOperationalModal = null,
+                        blockingOverlayMessage = null,
+                        recentPurchaseRequisitions = listOf(pr) + it.recentPurchaseRequisitions,
+                        operationalStatusMessage = "PR ${pr.prNo} berhasil dibuat (${pr.status.name}).",
+                    )
+                }
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal membuat PR.") }
+            }
+        }
+    }
+
+    fun approvePurchaseRequisition(prId: String) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Menyetujui Purchase Requisition...", errorMessage = null) }
+            runCatching { apiClient.approvePurchaseRequisition(prId) }
+                .onSuccess { pr ->
+                    _workspaceState.update { st ->
+                        st?.copy(
+                            blockingOverlayMessage = null,
+                            recentPurchaseRequisitions = st.recentPurchaseRequisitions.map { if (it.id == pr.id) pr else it },
+                            operationalStatusMessage = "PR ${pr.prNo} telah disetujui dan siap dikonversi menjadi PO.",
+                        )
+                    }
+                }.onFailure { err ->
+                    _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal menyetujui PR.") }
+                }
+        }
+    }
+
+    fun createPurchaseOrder(
+        warehouseId: String,
+        supplierId: String,
+        prId: String?,
+        orderDate: String,
+        notes: String,
+        items: List<PurchaseOrderItemRequest>,
+    ) {
+        val state = _workspaceState.value ?: return
+        val branchId = state.effectiveBranchId().ifEmpty { return }
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Membuat Purchase Order (PO)...", errorMessage = null) }
+            runCatching {
+                apiClient.createPurchaseOrder(
+                    CreatePurchaseOrderRequest(
+                        branchId = branchId,
+                        warehouseId = warehouseId,
+                        supplierId = supplierId,
+                        prId = prId?.takeIf { it.isNotBlank() },
+                        orderDate = orderDate.trim().ifBlank { LocalDate.now().toString() },
+                        notes = notes.trim().ifBlank { null },
+                        items = items,
+                    ),
+                )
+            }.onSuccess { po ->
+                _workspaceState.update {
+                    it?.copy(
+                        activeOperationalModal = null,
+                        blockingOverlayMessage = null,
+                        operationalStatusMessage = "Purchase Order ${po.poNo} berhasil dibuat (${po.status.name}).",
+                    )
+                }
+                refreshOperationalModule(SidebarModule.Purchasing)
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal membuat PO.") }
+            }
+        }
+    }
+
+    fun createGoodsReceipt(
+        purchaseOrderId: String,
+        receiptDate: String,
+        supplierDeliveryNo: String,
+        notes: String,
+        items: List<GoodsReceiptItemRequest>,
+    ) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Menerima barang (Goods Receipt) & menambah batch stok...", errorMessage = null) }
+            runCatching {
+                apiClient.createGoodsReceipt(
+                    CreateGoodsReceiptRequest(
+                        purchaseOrderId = purchaseOrderId,
+                        receiptDate = receiptDate.trim().ifBlank { LocalDate.now().toString() },
+                        supplierDeliveryNo = supplierDeliveryNo.trim().ifBlank { null },
+                        notes = notes.trim().ifBlank { null },
+                        items = items,
+                    ),
+                )
+            }.onSuccess { gr ->
+                _workspaceState.update {
+                    it?.copy(
+                        activeOperationalModal = null,
+                        selectedPoForAction = null,
+                        blockingOverlayMessage = null,
+                        recentGoodsReceipts = listOf(gr) + it.recentGoodsReceipts,
+                        operationalStatusMessage = "Goods Receipt ${gr.grNo} berhasil diposting ke Inventory Ledger & Jurnal Otomatis.",
+                    )
+                }
+                refreshOperationalModule(SidebarModule.Purchasing)
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal memposting Goods Receipt.") }
+            }
+        }
+    }
+
+    fun createPurchaseInvoice(
+        purchaseOrderId: String,
+        goodsReceiptId: String,
+        supplierInvoiceNo: String,
+        invoiceDate: String,
+        notes: String,
+        items: List<PurchaseInvoiceItemRequest>,
+    ) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Memposting Faktur Pembelian (Three-Way Matching)...", errorMessage = null) }
+            runCatching {
+                apiClient.createPurchaseInvoice(
+                    CreatePurchaseInvoiceRequest(
+                        purchaseOrderId = purchaseOrderId,
+                        goodsReceiptId = goodsReceiptId.trim(),
+                        supplierInvoiceNo = supplierInvoiceNo.trim(),
+                        invoiceDate = invoiceDate.trim().ifBlank { LocalDate.now().toString() },
+                        notes = notes.trim().ifBlank { null },
+                        items = items,
+                    ),
+                )
+            }.onSuccess { pi ->
+                _workspaceState.update {
+                    it?.copy(
+                        activeOperationalModal = null,
+                        selectedPoForAction = null,
+                        blockingOverlayMessage = null,
+                        recentPurchaseInvoices = listOf(pi) + it.recentPurchaseInvoices,
+                        operationalStatusMessage = "Purchase Invoice ${pi.piNo} lolos 3-Way Matching & Hutang AP otomatis tercatat.",
+                    )
+                }
+                refreshOperationalModule(SidebarModule.Purchasing)
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal memposting Faktur Pembelian.") }
+            }
+        }
+    }
+
+    fun createPurchaseReturn(
+        purchaseInvoiceId: String,
+        warehouseId: String,
+        returnDate: String,
+        reason: String,
+        items: List<PurchaseReturnItemRequest>,
+    ) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Memposting Retur Pembelian...", errorMessage = null) }
+            runCatching {
+                apiClient.createPurchaseReturn(
+                    CreatePurchaseReturnRequest(
+                        purchaseInvoiceId = purchaseInvoiceId,
+                        warehouseId = warehouseId,
+                        returnDate = returnDate.trim().ifBlank { LocalDate.now().toString() },
+                        reason = reason.trim(),
+                        items = items,
+                    ),
+                )
+            }.onSuccess { ret ->
+                _workspaceState.update {
+                    it?.copy(
+                        activeOperationalModal = null,
+                        blockingOverlayMessage = null,
+                        operationalStatusMessage = "Retur Pembelian ${ret.returnNo} berhasil diposting (stok & hutang AP dikoreksi).",
+                    )
+                }
+                refreshOperationalModule(SidebarModule.Purchasing)
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal memposting Retur Pembelian.") }
+            }
+        }
+    }
+
+    fun createSalesOrder(
+        warehouseId: String,
+        customerId: String,
+        salesmanId: String?,
+        orderType: SalesOrderType,
+        orderDate: String,
+        strategy: StockValuationStrategy,
+        notes: String,
+        items: List<SalesOrderItemRequest>,
+    ) {
+        val state = _workspaceState.value ?: return
+        val branchId = state.effectiveBranchId().ifEmpty { return }
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Membuat Sales Order & memeriksa kredit/stok FEFO...", errorMessage = null) }
+            runCatching {
+                apiClient.createSalesOrder(
+                    CreateSalesOrderRequest(
+                        branchId = branchId,
+                        warehouseId = warehouseId,
+                        customerId = customerId,
+                        salesmanId = salesmanId?.takeIf { it.isNotBlank() },
+                        orderType = orderType,
+                        orderDate = orderDate.trim().ifBlank { LocalDate.now().toString() },
+                        strategy = strategy,
+                        notes = notes.trim().ifBlank { null },
+                        items = items,
+                    ),
+                )
+            }.onSuccess { so ->
+                _workspaceState.update {
+                    it?.copy(
+                        activeOperationalModal = null,
+                        blockingOverlayMessage = null,
+                        operationalStatusMessage = "Sales Order ${so.soNo} berhasil dibuat (${so.status.name}).",
+                    )
+                }
+                refreshOperationalModule(SidebarModule.Sales)
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal membuat Sales Order.") }
+            }
+        }
+    }
+
+    fun createDeliveryOrder(
+        salesOrderId: String,
+        deliveryDate: String,
+        driverName: String,
+        vehicleNo: String,
+        notes: String,
+        items: List<DeliveryOrderItemRequest>,
+    ) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Membuat Surat Jalan (DO) & memotong stok FEFO...", errorMessage = null) }
+            runCatching {
+                apiClient.createDeliveryOrder(
+                    CreateDeliveryOrderRequest(
+                        salesOrderId = salesOrderId,
+                        deliveryDate = deliveryDate.trim().ifBlank { LocalDate.now().toString() },
+                        driverName = driverName.trim().ifBlank { null },
+                        vehicleNo = vehicleNo.trim().ifBlank { null },
+                        notes = notes.trim().ifBlank { null },
+                        items = items,
+                    ),
+                )
+            }.onSuccess { doDto ->
+                _workspaceState.update {
+                    it?.copy(
+                        activeOperationalModal = null,
+                        selectedSoForAction = null,
+                        blockingOverlayMessage = null,
+                        recentDeliveryOrders = listOf(doDto) + it.recentDeliveryOrders,
+                        operationalStatusMessage = "Surat Jalan ${doDto.doNo} berhasil diposting (COGS & Jurnal HPP otomatis).",
+                    )
+                }
+                refreshOperationalModule(SidebarModule.Sales)
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal membuat Surat Jalan.") }
+            }
+        }
+    }
+
+    fun createSalesInvoice(salesOrderId: String, deliveryOrderId: String, invoiceDate: String, notes: String) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Memposting Sales Invoice & menerbitkan Piutang AR...", errorMessage = null) }
+            runCatching {
+                apiClient.createSalesInvoice(
+                    CreateSalesInvoiceRequest(
+                        salesOrderId = salesOrderId,
+                        deliveryOrderId = deliveryOrderId.trim(),
+                        invoiceDate = invoiceDate.trim().ifBlank { LocalDate.now().toString() },
+                        notes = notes.trim().ifBlank { null },
+                    ),
+                )
+            }.onSuccess { si ->
+                _workspaceState.update {
+                    it?.copy(
+                        activeOperationalModal = null,
+                        selectedSoForAction = null,
+                        blockingOverlayMessage = null,
+                        recentSalesInvoices = listOf(si) + it.recentSalesInvoices,
+                        operationalStatusMessage = "Sales Invoice ${si.siNo} berhasil diposting (Piutang AR, PPN Keluaran, & Jurnal Otomatis).",
+                    )
+                }
+                refreshOperationalModule(SidebarModule.Sales)
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal membuat Sales Invoice.") }
+            }
+        }
+    }
+
+    fun createSalesReturn(
+        salesInvoiceId: String,
+        warehouseId: String,
+        returnDate: String,
+        reason: String,
+        items: List<SalesReturnItemRequest>,
+    ) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Memposting Retur Penjualan...", errorMessage = null) }
+            runCatching {
+                apiClient.createSalesReturn(
+                    CreateSalesReturnRequest(
+                        salesInvoiceId = salesInvoiceId,
+                        warehouseId = warehouseId,
+                        returnDate = returnDate.trim().ifBlank { LocalDate.now().toString() },
+                        reason = reason.trim(),
+                        items = items,
+                    ),
+                )
+            }.onSuccess { ret ->
+                _workspaceState.update {
+                    it?.copy(
+                        activeOperationalModal = null,
+                        blockingOverlayMessage = null,
+                        operationalStatusMessage = "Retur Penjualan ${ret.returnNo} berhasil diposting (stok & piutang AR dikoreksi).",
+                    )
+                }
+                refreshOperationalModule(SidebarModule.Sales)
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal memposting Retur Penjualan.") }
+            }
+        }
+    }
+
+    fun createCustomerPayment(
+        customerId: String,
+        salesmanId: String?,
+        paymentMethodId: String,
+        paymentDate: String,
+        totalAmount: String,
+        referenceNo: String,
+        giroNo: String,
+        giroDueDate: String,
+        bankName: String,
+        notes: String,
+        allocations: List<PaymentAllocationRequest>,
+    ) {
+        val state = _workspaceState.value ?: return
+        val branchId = state.effectiveBranchId().ifEmpty { return }
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Memposting penerimaan pembayaran piutang (AR)...", errorMessage = null) }
+            runCatching {
+                apiClient.createCustomerPayment(
+                    CreateCustomerPaymentRequest(
+                        branchId = branchId,
+                        customerId = customerId,
+                        salesmanId = salesmanId?.takeIf { it.isNotBlank() },
+                        paymentMethodId = paymentMethodId,
+                        paymentDate = paymentDate.trim().ifBlank { LocalDate.now().toString() },
+                        totalAmount = Money.of(totalAmount.trim()),
+                        referenceNo = referenceNo.trim().ifBlank { null },
+                        giroNo = giroNo.trim().ifBlank { null },
+                        giroDueDate = giroDueDate.trim().ifBlank { null },
+                        bankName = bankName.trim().ifBlank { null },
+                        notes = notes.trim().ifBlank { null },
+                        allocations = allocations,
+                    ),
+                    idempotencyKey = "arpay-${UUID.randomUUID()}",
+                )
+            }.onSuccess { pay ->
+                _workspaceState.update {
+                    it?.copy(
+                        activeOperationalModal = null,
+                        blockingOverlayMessage = null,
+                        recentCustomerPayments = listOf(pay) + it.recentCustomerPayments,
+                        operationalStatusMessage = "Pembayaran AR ${pay.paymentNo} berhasil diposting${pay.giroStatus?.let { g -> " (Giro: $g)" } ?: ""}.",
+                    )
+                }
+                refreshOperationalModule(SidebarModule.Receivable)
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal memposting pembayaran AR.") }
+            }
+        }
+    }
+
+    fun clearGiro(giroId: String) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Mencairkan giro (Clearing)...", errorMessage = null) }
+            runCatching { apiClient.clearGiro(giroId.trim()) }
+                .onSuccess {
+                    _workspaceState.update { st ->
+                        st?.copy(
+                            blockingOverlayMessage = null,
+                            recentCustomerPayments = st.recentCustomerPayments.map { p ->
+                                if (p.giroId == giroId.trim()) p.copy(giroStatus = GiroStatus.CLEARED) else p
+                            },
+                            operationalStatusMessage = "Giro $giroId berhasil dicairkan (CLEARED) & jurnal kliring diposting.",
+                        )
+                    }
+                    refreshOperationalModule(SidebarModule.Receivable)
+                }.onFailure { err ->
+                    _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal mencairkan giro.") }
+                }
+        }
+    }
+
+    fun bounceGiro(giroId: String, reason: String) {
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Memproses giro tolak (BOUNCED)...", errorMessage = null) }
+            runCatching { apiClient.bounceGiro(giroId.trim(), reason.trim().ifBlank { null }) }
+                .onSuccess {
+                    _workspaceState.update { st ->
+                        st?.copy(
+                            blockingOverlayMessage = null,
+                            recentCustomerPayments = st.recentCustomerPayments.map { p ->
+                                if (p.giroId == giroId.trim()) p.copy(giroStatus = GiroStatus.BOUNCED) else p
+                            },
+                            operationalStatusMessage = "Giro $giroId ditandai TOLAK (BOUNCED) & saldo piutang dikembalikan.",
+                        )
+                    }
+                    refreshOperationalModule(SidebarModule.Receivable)
+                }.onFailure { err ->
+                    _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal memproses giro tolak.") }
+                }
+        }
+    }
+
+    fun createSupplierPayment(
+        supplierId: String,
+        paymentMethodId: String,
+        paymentDate: String,
+        totalAmount: String,
+        referenceNo: String,
+        notes: String,
+        allocations: List<PaymentAllocationRequest>,
+    ) {
+        val state = _workspaceState.value ?: return
+        val branchId = state.effectiveBranchId().ifEmpty { return }
+        scope.launch {
+            _workspaceState.update { it?.copy(blockingOverlayMessage = "Memposting pembayaran hutang supplier (AP)...", errorMessage = null) }
+            runCatching {
+                apiClient.createSupplierPayment(
+                    CreateSupplierPaymentRequest(
+                        branchId = branchId,
+                        supplierId = supplierId,
+                        paymentMethodId = paymentMethodId,
+                        paymentDate = paymentDate.trim().ifBlank { LocalDate.now().toString() },
+                        totalAmount = Money.of(totalAmount.trim()),
+                        referenceNo = referenceNo.trim().ifBlank { null },
+                        notes = notes.trim().ifBlank { null },
+                        allocations = allocations,
+                    ),
+                    idempotencyKey = "appay-${UUID.randomUUID()}",
+                )
+            }.onSuccess { pay ->
+                _workspaceState.update {
+                    it?.copy(
+                        activeOperationalModal = null,
+                        blockingOverlayMessage = null,
+                        operationalStatusMessage = "Pembayaran AP ${pay.paymentNo} berhasil diposting & jurnal otomatis terbentuk.",
+                    )
+                }
+                refreshOperationalModule(SidebarModule.Payable)
+            }.onFailure { err ->
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal memposting pembayaran AP.") }
+            }
         }
     }
 
