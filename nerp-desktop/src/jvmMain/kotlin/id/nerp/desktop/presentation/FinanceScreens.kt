@@ -185,7 +185,7 @@ private fun JournalsSubTab(state: WorkspaceState, root: RootComponent, canPost: 
             Text("Sumber & Deskripsi", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
             Text("Debit / Kredit", Modifier.width(150.dp), style = MaterialTheme.typography.labelLarge)
             Text("Status", Modifier.width(105.dp), style = MaterialTheme.typography.labelLarge)
-            Text("Aksi", Modifier.width(170.dp), style = MaterialTheme.typography.labelLarge)
+            Text("Aksi", Modifier.width(235.dp), style = MaterialTheme.typography.labelLarge)
         },
         rowContent = { j ->
             Column(Modifier.width(190.dp)) {
@@ -207,11 +207,17 @@ private fun JournalsSubTab(state: WorkspaceState, root: RootComponent, canPost: 
                     if (j.status == JournalStatus.POSTED) BadgeTone.Success else BadgeTone.Warning,
                 )
             }
-            Row(Modifier.width(170.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.width(235.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 NerpButton(
                     text = "Detail",
                     onClick = { root.openJournalDetail(j.id) },
                     kind = ButtonKind.Secondary,
+                    size = ButtonSize.Small,
+                )
+                NerpButton(
+                    text = "Timeline",
+                    onClick = { root.openDocumentTimeline("JOURNAL_ENTRY", j.id, "${j.journalNo} — ${j.description}") },
+                    kind = ButtonKind.Ghost,
                     size = ButtonSize.Small,
                 )
                 if (canPost && j.status == JournalStatus.POSTED) {

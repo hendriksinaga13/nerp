@@ -4,7 +4,9 @@ import id.nerp.server.application.AccountingService
 import id.nerp.server.application.AdminService
 import id.nerp.server.application.AuthService
 import id.nerp.server.application.BackupRestoreService
+import id.nerp.server.application.BulkImportService
 import id.nerp.server.application.DashboardKpiService
+import id.nerp.server.application.DeskProductivityService
 import id.nerp.server.application.FinanceTreasuryReportService
 import id.nerp.server.application.HardeningAdminService
 import id.nerp.server.application.HrmService
@@ -164,6 +166,8 @@ fun Application.nerpModule(
                 single { BackupRestoreService(get(), get(), get(), get(), get()) }
                 single { OfflineSyncService(get(), get(), get(), get(), get(), get()) }
                 single { HardeningAdminService(get(), get(), get(), get(), get(), get()) }
+                single { DeskProductivityService(get(), get()) }
+                single { BulkImportService(get(), get(), get(), get(), get(), get()) }
             },
         )
     }

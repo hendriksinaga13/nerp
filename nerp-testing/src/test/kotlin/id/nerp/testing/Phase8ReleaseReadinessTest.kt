@@ -175,13 +175,13 @@ class Phase8ReleaseReadinessTest : FunSpec({
             health.version shouldBe "1.0.0"
             health.apiVersion shouldBe "v1"
             health.databaseStatus shouldBe "CONNECTED"
-            health.schemaVersion shouldBe "009"
+            health.schemaVersion shouldBe "010"
 
             val compatCurrent = client.get("/api/v1/system/compatibility?clientVersion=$DESKTOP_APP_VERSION")
                 .body<ApiResponse<CompatibilityResponse>>().data!!
             compatCurrent.compatible.shouldBeTrue()
             compatCurrent.serverVersion shouldBe "1.0.0"
-            compatCurrent.schemaVersion shouldBe "009"
+            compatCurrent.schemaVersion shouldBe "010"
 
             val compatLegacy = client.get("/api/v1/system/compatibility?clientVersion=0.1.0")
                 .body<ApiResponse<CompatibilityResponse>>().data!!

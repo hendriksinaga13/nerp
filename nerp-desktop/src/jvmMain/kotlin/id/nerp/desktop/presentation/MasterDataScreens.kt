@@ -32,6 +32,7 @@ import id.nerp.desktop.application.RootComponent
 import id.nerp.desktop.application.WorkspaceState
 import id.nerp.shared.domain.Permission
 import id.nerp.shared.dto.AccountType
+import id.nerp.shared.dto.BulkImportEntity
 import id.nerp.shared.dto.NormalBalance
 import id.nerp.shared.dto.PaymentMethodType
 import id.nerp.shared.dto.PriceType
@@ -76,16 +77,23 @@ fun MasterDataView(state: WorkspaceState, root: RootComponent) {
             when (state.activeMasterTab) {
                 MasterTab.Products -> if (state.hasPermission(Permission.MASTER_PRODUCT_CREATE)) {
                     Row(horizontalArrangement = Arrangement.spacedBy(NerpSpace.xs)) {
+                        NerpButton("Impor Excel/CSV", onClick = { root.openBulkImportWizard(BulkImportEntity.PRODUCTS) }, kind = ButtonKind.Ghost, size = ButtonSize.Small)
                         NerpButton("Tambah Kategori", onClick = { root.setActiveMasterModal("CATEGORY") }, kind = ButtonKind.Secondary, size = ButtonSize.Small, icon = NerpIcon.Tambah.painter())
                         NerpButton("Tambah Brand", onClick = { root.setActiveMasterModal("BRAND") }, kind = ButtonKind.Secondary, size = ButtonSize.Small, icon = NerpIcon.Tambah.painter())
                         NerpButton("Tambah Produk", onClick = { root.setActiveMasterModal("PRODUCT") }, icon = NerpIcon.Tambah.painter())
                     }
                 }
                 MasterTab.Customers -> if (state.hasPermission(Permission.MASTER_CUSTOMER_MANAGE)) {
-                    NerpButton("Tambah Pelanggan", onClick = { root.setActiveMasterModal("CUSTOMER") }, icon = NerpIcon.Tambah.painter())
+                    Row(horizontalArrangement = Arrangement.spacedBy(NerpSpace.xs)) {
+                        NerpButton("Impor Excel/CSV", onClick = { root.openBulkImportWizard(BulkImportEntity.CUSTOMERS) }, kind = ButtonKind.Secondary, size = ButtonSize.Small)
+                        NerpButton("Tambah Pelanggan", onClick = { root.setActiveMasterModal("CUSTOMER") }, icon = NerpIcon.Tambah.painter())
+                    }
                 }
                 MasterTab.Suppliers -> if (state.hasPermission(Permission.MASTER_SUPPLIER_MANAGE)) {
-                    NerpButton("Tambah Supplier", onClick = { root.setActiveMasterModal("SUPPLIER") }, icon = NerpIcon.Tambah.painter())
+                    Row(horizontalArrangement = Arrangement.spacedBy(NerpSpace.xs)) {
+                        NerpButton("Impor Excel/CSV", onClick = { root.openBulkImportWizard(BulkImportEntity.SUPPLIERS) }, kind = ButtonKind.Secondary, size = ButtonSize.Small)
+                        NerpButton("Tambah Supplier", onClick = { root.setActiveMasterModal("SUPPLIER") }, icon = NerpIcon.Tambah.painter())
+                    }
                 }
                 MasterTab.Warehouses -> if (state.hasPermission(Permission.ADMIN_BRANCH_EDIT)) {
                     NerpButton("Tambah Gudang", onClick = { root.setActiveMasterModal("WAREHOUSE") }, icon = NerpIcon.Tambah.painter())
@@ -113,7 +121,10 @@ fun MasterDataView(state: WorkspaceState, root: RootComponent) {
                     }
                 }
                 MasterTab.ChartOfAccounts -> if (state.hasPermission(Permission.MASTER_COA_MANAGE)) {
-                    NerpButton("Tambah Akun CoA", onClick = { root.setActiveMasterModal("COA") }, icon = NerpIcon.Tambah.painter())
+                    Row(horizontalArrangement = Arrangement.spacedBy(NerpSpace.xs)) {
+                        NerpButton("Impor Excel/CSV", onClick = { root.openBulkImportWizard(BulkImportEntity.CHART_OF_ACCOUNTS) }, kind = ButtonKind.Secondary, size = ButtonSize.Small)
+                        NerpButton("Tambah Akun CoA", onClick = { root.setActiveMasterModal("COA") }, icon = NerpIcon.Tambah.painter())
+                    }
                 }
             }
         }

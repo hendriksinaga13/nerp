@@ -34,6 +34,9 @@ import id.nerp.shared.dto.BalanceSheetReportDto
 import id.nerp.shared.dto.BankReconciliationDto
 import id.nerp.shared.dto.BranchDto
 import id.nerp.shared.dto.BrandDto
+import id.nerp.shared.dto.BulkImportEntity
+import id.nerp.shared.dto.BulkImportResultDto
+import id.nerp.shared.dto.BulkImportUploadRequest
 import id.nerp.shared.dto.CashBankAccountDto
 import id.nerp.shared.dto.CashBankAccountType
 import id.nerp.shared.dto.CashBankTransactionDto
@@ -43,6 +46,12 @@ import id.nerp.shared.dto.CashFlowStatementDto
 import id.nerp.shared.dto.CategoryDto
 import id.nerp.shared.dto.ChartOfAccountDto
 import id.nerp.shared.dto.CloseAccountingPeriodRequest
+import id.nerp.shared.dto.CompanyPrintProfileDto
+import id.nerp.shared.dto.CreateDocumentCommentRequest
+import id.nerp.shared.dto.DeskSearchResultDto
+import id.nerp.shared.dto.DocumentTimelineEntryDto
+import id.nerp.shared.dto.PrintableDocType
+import id.nerp.shared.dto.UpsertPrintProfileRequest
 import id.nerp.shared.dto.CompatibilityResponse
 import id.nerp.shared.dto.ConflictResolutionAction
 import id.nerp.shared.dto.CreateAccountingPeriodRequest
@@ -430,6 +439,33 @@ data class DockerControlState(
     val showLogs: Boolean = false,
 )
 
+data class DeskProductivityState(
+    // Awesome Bar (Ctrl+K)
+    val awesomeBarOpen: Boolean = false,
+    val awesomeQuery: String = "",
+    val searching: Boolean = false,
+    val searchResults: List<DeskSearchResultDto> = emptyList(),
+    // Activity Timeline & Comments
+    val timelineOpen: Boolean = false,
+    val timelineEntityType: String = "",
+    val timelineEntityId: String = "",
+    val timelineTitle: String = "",
+    val timelineLoading: Boolean = false,
+    val timelineEntries: List<DocumentTimelineEntryDto> = emptyList(),
+    val timelineError: String? = null,
+    val submittingComment: Boolean = false,
+    // Bulk Import Wizard (CSV / Excel .xlsx)
+    val importDialogOpen: Boolean = false,
+    val importEntity: BulkImportEntity = BulkImportEntity.PRODUCTS,
+    val importFileName: String = "",
+    val importFileBase64: String = "",
+    val importBusy: Boolean = false,
+    val importResult: BulkImportResultDto? = null,
+    val importStatusMessage: String? = null,
+    // Print PDF & Print Profile status
+    val printStatusMessage: String? = null,
+)
+
 class RootComponent(
     componentContext: ComponentContext,
     private val apiClient: NerpApiClient,
@@ -474,6 +510,10 @@ class RootComponent(
 
     private val _dockerControlState = MutableStateFlow(DockerControlState())
     val dockerControlState: StateFlow<DockerControlState> = _dockerControlState.asStateFlow()
+
+    private val _deskState = MutableStateFlow(DeskProductivityState())
+    val deskState: StateFlow<DeskProductivityState> = _deskState.asStateFlow()
+    private var awesomeSearchJob: kotlinx.coroutines.Job? = null
 
     init {
         runStartupChecks()
@@ -3274,6 +3314,251 @@ class RootComponent(
                 refreshOperationalModule(SidebarModule.Payable)
             }.onFailure { err ->
                 _workspaceState.update { it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal memposting pembayaran AP.") }
+            }
+        }
+    }
+
+    // =========================================================================
+    // Phase B: Frappe Desk Productivity (Awesome Bar, Timeline, PDF Print, Bulk Import)
+    // =========================================================================
+
+    fun openAwesomeBar(visible: Boolean) {
+        awesomeSearchJob?.cancel()
+        _deskState.update {
+            if (visible) it.copy(awesomeBarOpen = true, awesomeQuery = "", searchResults = emptyList(), searching = false)
+            else it.copy(awesomeBarOpen = false, searching = false)
+        }
+    }
+
+    fun updateAwesomeQuery(query: String) {
+        _deskState.update { it.copy(awesomeQuery = query) }
+        awesomeSearchJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.length < 2) {
+            _deskState.update { it.copy(searching = false, searchResults = emptyList()) }
+            return
+        }
+        awesomeSearchJob = scope.launch {
+            kotlinx.coroutines.delay(220L)
+            _deskState.update { it.copy(searching = true) }
+            runCatching { apiClient.deskSearch(trimmed) }
+                .onSuccess { list ->
+                    _deskState.update { it.copy(searching = false, searchResults = list) }
+                }
+                .onFailure {
+                    _deskState.update { it.copy(searching = false) }
+                }
+        }
+    }
+
+    fun navigateFromSearchResult(res: DeskSearchResultDto) {
+        openAwesomeBar(false)
+        val parts = res.moduleHint.split(":")
+        val mod = SidebarModule.entries.firstOrNull { it.name.equals(parts.first(), ignoreCase = true) }
+        if (mod != null) {
+            selectModule(mod)
+            if (parts.size > 1) {
+                val sub = parts[1]
+                when (mod) {
+                    SidebarModule.MasterData -> MasterTab.entries.firstOrNull { it.name.equals(sub, ignoreCase = true) }?.let(::selectMasterTab)
+                    SidebarModule.Finance -> FinanceTab.entries.firstOrNull { it.name.equals(sub, ignoreCase = true) }?.let(::selectFinanceTab)
+                    SidebarModule.Hrm -> HrmTab.entries.firstOrNull { it.name.equals(sub, ignoreCase = true) }?.let(::selectHrmTab)
+                    SidebarModule.SystemAdmin -> AdminTab.entries.firstOrNull { it.name.equals(sub, ignoreCase = true) }?.let(::selectAdminTab)
+                    else -> Unit
+                }
+            }
+            updateSearchQuery(res.code)
+        }
+    }
+
+    fun openDocumentTimeline(entityType: String, entityId: String, title: String) {
+        _deskState.update {
+            it.copy(
+                timelineOpen = true,
+                timelineEntityType = entityType,
+                timelineEntityId = entityId,
+                timelineTitle = title,
+                timelineLoading = true,
+                timelineEntries = emptyList(),
+                timelineError = null,
+            )
+        }
+        scope.launch {
+            runCatching { apiClient.getDocumentTimeline(entityType, entityId) }
+                .onSuccess { list ->
+                    _deskState.update { it.copy(timelineLoading = false, timelineEntries = list) }
+                }
+                .onFailure { err ->
+                    _deskState.update { it.copy(timelineLoading = false, timelineError = err.message ?: "Gagal memuat timeline.") }
+                }
+        }
+    }
+
+    fun closeDocumentTimeline() {
+        _deskState.update { it.copy(timelineOpen = false, timelineError = null) }
+    }
+
+    fun submitDocumentComment(commentText: String, isInternal: Boolean = true) {
+        val st = _deskState.value
+        if (st.submittingComment || st.timelineEntityId.isBlank()) return
+        scope.launch {
+            _deskState.update { it.copy(submittingComment = true, timelineError = null) }
+            runCatching {
+                apiClient.addDocumentComment(
+                    CreateDocumentCommentRequest(
+                        entityType = st.timelineEntityType,
+                        entityId = st.timelineEntityId,
+                        commentText = commentText,
+                        isInternal = isInternal,
+                    ),
+                )
+                apiClient.getDocumentTimeline(st.timelineEntityType, st.timelineEntityId)
+            }.onSuccess { updated ->
+                _deskState.update { it.copy(submittingComment = false, timelineEntries = updated) }
+            }.onFailure { err ->
+                _deskState.update { it.copy(submittingComment = false, timelineError = err.message ?: "Gagal mengirim komentar.") }
+            }
+        }
+    }
+
+    fun printBusinessDocument(docType: PrintableDocType, docId: String, docNo: String) {
+        scope.launch {
+            _workspaceState.update {
+                it?.copy(blockingOverlayMessage = "Menyiapkan PDF ${docType.label} ($docNo)...", errorMessage = null)
+            }
+            runCatching {
+                val bytes = apiClient.downloadDocumentPdfBytes(docType, docId)
+                val outDir = File(System.getProperty("user.home"), "NERP-Exports/Documents").apply { mkdirs() }
+                val safeNo = docNo.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                val outFile = File(outDir, "NERP_${docType.filePrefix}_$safeNo.pdf")
+                outFile.writeBytes(bytes)
+                runCatching {
+                    if (java.awt.Desktop.isDesktopSupported()) {
+                        java.awt.Desktop.getDesktop().open(outFile)
+                    }
+                }
+                outFile
+            }.onSuccess { file ->
+                val msg = "PDF ${docType.label} berhasil dibuat: ${file.absolutePath}"
+                _deskState.update { it.copy(printStatusMessage = msg) }
+                _workspaceState.update { it?.copy(blockingOverlayMessage = null, operationalStatusMessage = msg) }
+            }.onFailure { err ->
+                _workspaceState.update {
+                    it?.copy(blockingOverlayMessage = null, errorMessage = err.message ?: "Gagal mencetak PDF dokumen.")
+                }
+            }
+        }
+    }
+
+    fun openBulkImportWizard(entity: BulkImportEntity = BulkImportEntity.PRODUCTS) {
+        _deskState.update {
+            it.copy(
+                importDialogOpen = true,
+                importEntity = entity,
+                importResult = null,
+                importStatusMessage = null,
+            )
+        }
+    }
+
+    fun closeBulkImportWizard() {
+        _deskState.update { it.copy(importDialogOpen = false) }
+    }
+
+    fun selectBulkImportEntity(entity: BulkImportEntity) {
+        _deskState.update {
+            it.copy(importEntity = entity, importResult = null, importStatusMessage = null)
+        }
+    }
+
+    fun downloadBulkImportTemplate() {
+        val entity = _deskState.value.importEntity
+        scope.launch {
+            _deskState.update { it.copy(importBusy = true, importStatusMessage = "Mengunduh template ${entity.label}...") }
+            runCatching {
+                val bytes = apiClient.downloadImportTemplateBytes(entity)
+                val outDir = File(System.getProperty("user.home"), "NERP-Exports/Templates").apply { mkdirs() }
+                val outFile = File(outDir, "NERP_Template_${entity.name}.xlsx")
+                outFile.writeBytes(bytes)
+                runCatching {
+                    if (java.awt.Desktop.isDesktopSupported()) java.awt.Desktop.getDesktop().open(outFile)
+                }
+                outFile
+            }.onSuccess { f ->
+                _deskState.update {
+                    it.copy(importBusy = false, importStatusMessage = "Template tersimpan di: ${f.absolutePath}")
+                }
+            }.onFailure { err ->
+                _deskState.update {
+                    it.copy(importBusy = false, importStatusMessage = "Gagal mengunduh template: ${err.message}")
+                }
+            }
+        }
+    }
+
+    fun loadBulkImportFile(file: File) {
+        scope.launch {
+            if (!file.isFile) {
+                _deskState.update { it.copy(importStatusMessage = "File tidak ditemukan: ${file.absolutePath}") }
+                return@launch
+            }
+            runCatching {
+                val bytes = file.readBytes()
+                val encoded = java.util.Base64.getEncoder().encodeToString(bytes)
+                file.name to encoded
+            }.onSuccess { (name, encoded) ->
+                _deskState.update {
+                    it.copy(
+                        importFileName = name,
+                        importFileBase64 = encoded,
+                        importResult = null,
+                        importStatusMessage = "File '$name' siap divalidasi (Dry-Run) atau diimpor.",
+                    )
+                }
+            }.onFailure { err ->
+                _deskState.update { it.copy(importStatusMessage = "Gagal membaca file: ${err.message}") }
+            }
+        }
+    }
+
+    fun runBulkImport(dryRun: Boolean) {
+        val st = _deskState.value
+        val ws = _workspaceState.value ?: return
+        if (st.importFileBase64.isBlank()) return
+        scope.launch {
+            _deskState.update {
+                it.copy(
+                    importBusy = true,
+                    importStatusMessage = if (dryRun) "Memvalidasi seluruh baris (Dry-Run)..." else "Mengimpor data secara atomik ke PostgreSQL...",
+                )
+            }
+            runCatching {
+                apiClient.uploadBulkImport(
+                    entity = st.importEntity,
+                    req = BulkImportUploadRequest(
+                        fileName = st.importFileName.ifBlank { "import.xlsx" },
+                        contentBase64 = st.importFileBase64,
+                        dryRun = dryRun,
+                        defaultBranchId = ws.effectiveBranchId().takeIf { it.isNotBlank() },
+                    ),
+                )
+            }.onSuccess { res ->
+                val summary = when {
+                    dryRun && res.failedRows == 0 -> "Validasi LULUS! ${res.validRows}/${res.totalRows} baris siap diimpor. Klik 'Impor Sekarang'."
+                    dryRun -> "Validasi selesai: ${res.validRows} valid, ${res.failedRows} galat. Perbaiki baris yang salah sebelum impor."
+                    res.importedRows > 0 -> "Impor SUKSES! ${res.importedRows} data ${st.importEntity.label} berhasil ditambahkan ke database."
+                    else -> "Impor dibatalkan karena terdapat ${res.failedRows} baris galat."
+                }
+                _deskState.update {
+                    it.copy(importBusy = false, importResult = res, importStatusMessage = summary)
+                }
+                if (!dryRun && res.importedRows > 0) {
+                    refreshActiveScreen()
+                }
+            }.onFailure { err ->
+                _deskState.update {
+                    it.copy(importBusy = false, importStatusMessage = "Gagal impor: ${err.message ?: "error"}")
+                }
             }
         }
     }

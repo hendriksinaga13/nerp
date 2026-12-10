@@ -166,6 +166,8 @@ class BackupRestoreService(
             "payroll_runs",
             "payroll_items",
             "offline_sync_events",
+            "company_print_profiles",
+            "document_comments",
         )
 
         private val SELF_REF_COLUMNS: Map<String, List<String>> = mapOf(

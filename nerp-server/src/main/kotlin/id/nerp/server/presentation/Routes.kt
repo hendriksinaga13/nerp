@@ -4,7 +4,9 @@ import id.nerp.server.application.AccountingService
 import id.nerp.server.application.AdminService
 import id.nerp.server.application.AuthService
 import id.nerp.server.application.BackupRestoreService
+import id.nerp.server.application.BulkImportService
 import id.nerp.server.application.DashboardKpiService
+import id.nerp.server.application.DeskProductivityService
 import id.nerp.server.application.FinanceTreasuryReportService
 import id.nerp.server.application.HardeningAdminService
 import id.nerp.server.application.HrmService
@@ -64,6 +66,8 @@ fun Application.configureNerpRoutes() {
     val backupService by inject<BackupRestoreService>()
     val syncService by inject<OfflineSyncService>()
     val hardeningAdminService by inject<HardeningAdminService>()
+    val deskProductivityService by inject<DeskProductivityService>()
+    val bulkImportService by inject<BulkImportService>()
 
     routing {
         route("/api/v1") {
@@ -103,6 +107,7 @@ fun Application.configureNerpRoutes() {
                 financeRoutes(accountingService, treasuryReportService)
                 analyticsRoutes(dashboardKpiService, reportingBiService)
                 hrmHardeningRoutes(hrmService, backupService, syncService, hardeningAdminService)
+                deskProductivityRoutes(deskProductivityService, bulkImportService)
                 route("/auth") {
                     get("/me") {
                         val principal = call.requirePrincipal()

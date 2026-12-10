@@ -16,12 +16,16 @@ import id.nerp.shared.dto.BalanceSheetReportDto
 import id.nerp.shared.dto.BankReconciliationDto
 import id.nerp.shared.dto.BranchDto
 import id.nerp.shared.dto.BrandDto
+import id.nerp.shared.dto.BulkImportEntity
+import id.nerp.shared.dto.BulkImportResultDto
+import id.nerp.shared.dto.BulkImportUploadRequest
 import id.nerp.shared.dto.CashBankAccountDto
 import id.nerp.shared.dto.CashBankTransactionDto
 import id.nerp.shared.dto.CashFlowStatementDto
 import id.nerp.shared.dto.CategoryDto
 import id.nerp.shared.dto.ChartOfAccountDto
 import id.nerp.shared.dto.CloseAccountingPeriodRequest
+import id.nerp.shared.dto.CompanyPrintProfileDto
 import id.nerp.shared.dto.CompatibilityResponse
 import id.nerp.shared.dto.ConflictResolutionAction
 import id.nerp.shared.dto.CreateAccountingPeriodRequest
@@ -39,6 +43,11 @@ import id.nerp.shared.dto.CreateDeliveryOrderRequest
 import id.nerp.shared.dto.CreateDepartmentRequest
 import id.nerp.shared.dto.CreateDistributionRouteRequest
 import id.nerp.shared.dto.CreateDivisionRequest
+import id.nerp.shared.dto.CreateDocumentCommentRequest
+import id.nerp.shared.dto.DeskSearchResultDto
+import id.nerp.shared.dto.DocumentTimelineEntryDto
+import id.nerp.shared.dto.PrintableDocType
+import id.nerp.shared.dto.UpsertPrintProfileRequest
 import id.nerp.shared.dto.CreateEmployeeRequest
 import id.nerp.shared.dto.CreateGoodsReceiptRequest
 import id.nerp.shared.dto.CreateJournalEntryRequest
@@ -1325,6 +1334,90 @@ class NerpApiClient(
             setBody(req)
         }
         resp.status to resp.body()
+    }
+
+    // --- Phase B: Frappe Desk Productivity APIs ---
+
+    suspend fun deskSearch(query: String, limit: Int = 24): List<DeskSearchResultDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/desk/search") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            parameter("q", query)
+            parameter("limit", limit)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun getDocumentTimeline(entityType: String, entityId: String): List<DocumentTimelineEntryDto> = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/desk/timeline/$entityType/$entityId") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun addDocumentComment(req: CreateDocumentCommentRequest): DocumentTimelineEntryDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/desk/comments") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun getPrintProfile(branchId: String? = null): CompanyPrintProfileDto = authenticated { token ->
+        val resp = client.get("$baseUrl/api/v1/desk/print-profile") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            if (!branchId.isNullOrBlank()) parameter("branchId", branchId)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun upsertPrintProfile(req: UpsertPrintProfileRequest): CompanyPrintProfileDto = authenticated { token ->
+        val resp = client.put("$baseUrl/api/v1/desk/print-profile") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }
+        resp.status to resp.body()
+    }
+
+    suspend fun downloadDocumentPdfBytes(docType: PrintableDocType, id: String): ByteArray =
+        authenticatedBytes("PDF_FAILED") { token ->
+            client.get("$baseUrl/api/v1/documents/${docType.name}/$id/pdf") {
+                header(HttpHeaders.Authorization, "Bearer $token")
+            }
+        }
+
+    suspend fun downloadImportTemplateBytes(entity: BulkImportEntity): ByteArray =
+        authenticatedBytes("TEMPLATE_FAILED") { token ->
+            client.get("$baseUrl/api/v1/import/${entity.name}/template") {
+                header(HttpHeaders.Authorization, "Bearer $token")
+            }
+        }
+
+    suspend fun uploadBulkImport(entity: BulkImportEntity, req: BulkImportUploadRequest): BulkImportResultDto = authenticated { token ->
+        val resp = client.post("$baseUrl/api/v1/import/${entity.name}") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody(req)
+        }
+        resp.status to resp.body()
+    }
+
+    private suspend fun authenticatedBytes(
+        errorCode: String,
+        call: suspend (String) -> io.ktor.client.statement.HttpResponse,
+    ): ByteArray {
+        val token = accessToken ?: throw ApiClientException("AUTH_REQUIRED", "Sesi tidak aktif.", 401)
+        var resp = call(token)
+        if (resp.status == HttpStatusCode.Unauthorized && refreshToken != null) {
+            rotateRefreshToken()
+            val refreshed = accessToken ?: throw ApiClientException("AUTH_REQUIRED", "Sesi berakhir.", 401)
+            resp = call(refreshed)
+        }
+        if (resp.status != HttpStatusCode.OK) {
+            throw ApiClientException(errorCode, "Gagal mengunduh file dari server (${resp.status}).", resp.status.value)
+        }
+        return resp.readRawBytes()
     }
 
     private suspend fun <T> authenticated(call: suspend (String) -> Pair<HttpStatusCode, ApiResponse<T>>): T {

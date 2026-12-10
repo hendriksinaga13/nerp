@@ -39,6 +39,7 @@ import id.nerp.shared.dto.GiroStatus
 import id.nerp.shared.dto.GoodsReceiptItemRequest
 import id.nerp.shared.dto.LedgerStatus
 import id.nerp.shared.dto.PaymentAllocationRequest
+import id.nerp.shared.dto.PrintableDocType
 import id.nerp.shared.dto.PurchaseInvoiceItemRequest
 import id.nerp.shared.dto.PurchaseOrderDto
 import id.nerp.shared.dto.PurchaseOrderItemRequest
@@ -402,8 +403,8 @@ fun PurchasingView(state: WorkspaceState, root: RootComponent) {
                 Text("No PO / Tanggal", Modifier.width(185.dp), style = MaterialTheme.typography.labelLarge)
                 Text("Supplier", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
                 Text("Total", Modifier.width(145.dp), style = MaterialTheme.typography.labelLarge)
-                Text("Status", Modifier.width(130.dp), style = MaterialTheme.typography.labelLarge)
-                Text("Aksi P2P", Modifier.width(220.dp), style = MaterialTheme.typography.labelLarge)
+                Text("Status", Modifier.width(120.dp), style = MaterialTheme.typography.labelLarge)
+                Text("Aksi P2P / PDF", Modifier.width(300.dp), style = MaterialTheme.typography.labelLarge)
             },
             rowContent = { po ->
                 Column(Modifier.width(185.dp)) {
@@ -412,17 +413,19 @@ fun PurchasingView(state: WorkspaceState, root: RootComponent) {
                 }
                 Text("${po.supplierName} (${po.items.size} item)", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                 Text(formatRupiah(po.grandTotal), Modifier.width(145.dp), style = NerpNumberStyle)
-                Box(Modifier.width(130.dp)) { NerpStatusBadge(po.status.name, docStatusTone(po.status)) }
-                Row(Modifier.width(220.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(Modifier.width(120.dp)) { NerpStatusBadge(po.status.name, docStatusTone(po.status)) }
+                Row(Modifier.width(300.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (po.status == DocumentStatus.PENDING_APPROVAL && canApprove) {
                         NerpButton("Setujui", onClick = { root.approvePurchaseOrder(po.id) }, kind = ButtonKind.Accent, size = ButtonSize.Small)
                     }
                     if ((po.status == DocumentStatus.APPROVED || po.status == DocumentStatus.PARTIAL) && canGr) {
-                        NerpButton("Terima (GR)", onClick = { root.openPoForAction(po, "CREATE_GR") }, kind = ButtonKind.Primary, size = ButtonSize.Small)
+                        NerpButton("GR", onClick = { root.openPoForAction(po, "CREATE_GR") }, kind = ButtonKind.Primary, size = ButtonSize.Small)
                     }
                     if ((po.status == DocumentStatus.PARTIAL || po.status == DocumentStatus.POSTED) && canInvoice) {
-                        NerpButton("Faktur (PI)", onClick = { root.openPoForAction(po, "CREATE_PI") }, kind = ButtonKind.Secondary, size = ButtonSize.Small)
+                        NerpButton("PI", onClick = { root.openPoForAction(po, "CREATE_PI") }, kind = ButtonKind.Secondary, size = ButtonSize.Small)
                     }
+                    NerpButton("PDF", onClick = { root.printBusinessDocument(PrintableDocType.PURCHASE_ORDER, po.id, po.poNo) }, kind = ButtonKind.Secondary, size = ButtonSize.Small)
+                    NerpButton("Timeline", onClick = { root.openDocumentTimeline("PURCHASE_ORDER", po.id, "${po.poNo} — ${po.supplierName}") }, kind = ButtonKind.Ghost, size = ButtonSize.Small)
                 }
             },
         )
@@ -842,8 +845,11 @@ fun SalesView(state: WorkspaceState, root: RootComponent) {
                         val matchingSo = state.salesOrders.find { it.id == doDto.salesOrderId }
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text("${doDto.doNo} • ${doDto.deliveryDate} • HPP/COGS ${formatRupiah(doDto.totalCogs)}", style = MaterialTheme.typography.bodySmall)
-                            if (matchingSo != null && canInvoice) {
-                                NerpButton("Buat Faktur Jual (SI)", onClick = { root.openSoForAction(matchingSo, "CREATE_SI") }, kind = ButtonKind.Accent, size = ButtonSize.Small)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                NerpButton("Cetak SJ", onClick = { root.printBusinessDocument(PrintableDocType.DELIVERY_ORDER, doDto.id, doDto.doNo) }, kind = ButtonKind.Secondary, size = ButtonSize.Small)
+                                if (matchingSo != null && canInvoice) {
+                                    NerpButton("Buat Faktur Jual (SI)", onClick = { root.openSoForAction(matchingSo, "CREATE_SI") }, kind = ButtonKind.Accent, size = ButtonSize.Small)
+                                }
                             }
                         }
                     }
@@ -868,8 +874,8 @@ fun SalesView(state: WorkspaceState, root: RootComponent) {
                 Text("No SO / Tipe", Modifier.width(185.dp), style = MaterialTheme.typography.labelLarge)
                 Text("Pelanggan", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
                 Text("Grand Total", Modifier.width(145.dp), style = MaterialTheme.typography.labelLarge)
-                Text("Status", Modifier.width(130.dp), style = MaterialTheme.typography.labelLarge)
-                Text("Aksi O2C", Modifier.width(220.dp), style = MaterialTheme.typography.labelLarge)
+                Text("Status", Modifier.width(120.dp), style = MaterialTheme.typography.labelLarge)
+                Text("Aksi O2C / PDF", Modifier.width(300.dp), style = MaterialTheme.typography.labelLarge)
             },
             rowContent = { so ->
                 Column(Modifier.width(185.dp)) {
@@ -883,17 +889,19 @@ fun SalesView(state: WorkspaceState, root: RootComponent) {
                     }
                 }
                 Text(formatRupiah(so.grandTotal), Modifier.width(145.dp), style = NerpNumberStyle)
-                Box(Modifier.width(130.dp)) { NerpStatusBadge(so.status.name, docStatusTone(so.status)) }
-                Row(Modifier.width(220.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Box(Modifier.width(120.dp)) { NerpStatusBadge(so.status.name, docStatusTone(so.status)) }
+                Row(Modifier.width(300.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (so.status == DocumentStatus.PENDING_APPROVAL && canApprove) {
                         NerpButton("Approve", onClick = { root.approveSalesOrder(so.id) }, kind = ButtonKind.Accent, size = ButtonSize.Small)
                     }
                     if ((so.status == DocumentStatus.APPROVED || so.status == DocumentStatus.PARTIAL) && canDeliver) {
-                        NerpButton("Kirim (DO)", onClick = { root.openSoForAction(so, "CREATE_DO") }, kind = ButtonKind.Primary, size = ButtonSize.Small)
+                        NerpButton("DO", onClick = { root.openSoForAction(so, "CREATE_DO") }, kind = ButtonKind.Primary, size = ButtonSize.Small)
                     }
                     if ((so.status == DocumentStatus.PARTIAL || so.status == DocumentStatus.POSTED) && canInvoice) {
-                        NerpButton("Faktur (SI)", onClick = { root.openSoForAction(so, "CREATE_SI") }, kind = ButtonKind.Secondary, size = ButtonSize.Small)
+                        NerpButton("SI", onClick = { root.openSoForAction(so, "CREATE_SI") }, kind = ButtonKind.Secondary, size = ButtonSize.Small)
                     }
+                    NerpButton("PDF", onClick = { root.printBusinessDocument(PrintableDocType.SALES_ORDER, so.id, so.soNo) }, kind = ButtonKind.Secondary, size = ButtonSize.Small)
+                    NerpButton("Timeline", onClick = { root.openDocumentTimeline("SALES_ORDER", so.id, "${so.soNo} — ${so.customerName}") }, kind = ButtonKind.Ghost, size = ButtonSize.Small)
                 }
             },
         )
@@ -1223,6 +1231,7 @@ fun ReceivableView(state: WorkspaceState, root: RootComponent) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text("${pay.paymentNo} • Giro ID: ${pay.giroId} • ${formatRupiah(pay.totalAmount)}", style = MaterialTheme.typography.bodySmall)
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                NerpButton("Kwitansi", onClick = { root.printBusinessDocument(PrintableDocType.CUSTOMER_PAYMENT, pay.id, pay.paymentNo) }, kind = ButtonKind.Secondary, size = ButtonSize.Small)
                                 NerpButton("Cairkan (Clear)", onClick = { pay.giroId?.let { root.clearGiro(it) } }, kind = ButtonKind.Primary, size = ButtonSize.Small)
                                 NerpButton("Tolak (Bounce)", onClick = { pay.giroId?.let { root.bounceGiro(it, "Dana tidak cukup") } }, kind = ButtonKind.Danger, size = ButtonSize.Small)
                             }
@@ -1248,9 +1257,10 @@ fun ReceivableView(state: WorkspaceState, root: RootComponent) {
             header = {
                 Text("Invoice / Jatuh Tempo", Modifier.width(190.dp), style = MaterialTheme.typography.labelLarge)
                 Text("Pelanggan", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-                Text("Tagihan / Terbayar", Modifier.width(210.dp), style = MaterialTheme.typography.labelLarge)
-                Text("Sisa Piutang", Modifier.width(150.dp), style = MaterialTheme.typography.labelLarge)
-                Text("Status", Modifier.width(100.dp), style = MaterialTheme.typography.labelLarge)
+                Text("Tagihan / Terbayar", Modifier.width(200.dp), style = MaterialTheme.typography.labelLarge)
+                Text("Sisa Piutang", Modifier.width(145.dp), style = MaterialTheme.typography.labelLarge)
+                Text("Status", Modifier.width(95.dp), style = MaterialTheme.typography.labelLarge)
+                Text("Cetak", Modifier.width(80.dp), style = MaterialTheme.typography.labelLarge)
             },
             rowContent = { ar ->
                 Column(Modifier.width(190.dp)) {
@@ -1258,9 +1268,12 @@ fun ReceivableView(state: WorkspaceState, root: RootComponent) {
                     Text("JT: ${ar.dueDate}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Text(ar.customerName, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                Text("${formatRupiah(ar.originalAmount)} / ${formatRupiah(ar.paidAmount)}", Modifier.width(210.dp), style = NerpNumberStyle)
-                Text(formatRupiah(ar.balanceAmount), Modifier.width(150.dp), style = NerpNumberStyle, fontWeight = FontWeight.SemiBold)
-                Box(Modifier.width(100.dp)) { NerpStatusBadge(ar.status.name, ledgerTone(ar.status)) }
+                Text("${formatRupiah(ar.originalAmount)} / ${formatRupiah(ar.paidAmount)}", Modifier.width(200.dp), style = NerpNumberStyle)
+                Text(formatRupiah(ar.balanceAmount), Modifier.width(145.dp), style = NerpNumberStyle, fontWeight = FontWeight.SemiBold)
+                Box(Modifier.width(95.dp)) { NerpStatusBadge(ar.status.name, ledgerTone(ar.status)) }
+                Box(Modifier.width(80.dp)) {
+                    NerpButton("PDF SI", onClick = { root.printBusinessDocument(PrintableDocType.SALES_INVOICE, ar.salesInvoiceId, ar.invoiceNo) }, kind = ButtonKind.Secondary, size = ButtonSize.Small)
+                }
             },
         )
     }
@@ -1447,9 +1460,10 @@ fun PayableView(state: WorkspaceState, root: RootComponent) {
             header = {
                 Text("Invoice / Jatuh Tempo", Modifier.width(190.dp), style = MaterialTheme.typography.labelLarge)
                 Text("Supplier", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-                Text("Tagihan / Terbayar", Modifier.width(210.dp), style = MaterialTheme.typography.labelLarge)
-                Text("Sisa Hutang", Modifier.width(150.dp), style = MaterialTheme.typography.labelLarge)
-                Text("Status", Modifier.width(100.dp), style = MaterialTheme.typography.labelLarge)
+                Text("Tagihan / Terbayar", Modifier.width(200.dp), style = MaterialTheme.typography.labelLarge)
+                Text("Sisa Hutang", Modifier.width(145.dp), style = MaterialTheme.typography.labelLarge)
+                Text("Status", Modifier.width(95.dp), style = MaterialTheme.typography.labelLarge)
+                Text("Cetak", Modifier.width(80.dp), style = MaterialTheme.typography.labelLarge)
             },
             rowContent = { ap ->
                 Column(Modifier.width(190.dp)) {
@@ -1457,9 +1471,12 @@ fun PayableView(state: WorkspaceState, root: RootComponent) {
                     Text("JT: ${ap.dueDate}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 Text(ap.supplierName, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                Text("${formatRupiah(ap.originalAmount)} / ${formatRupiah(ap.paidAmount)}", Modifier.width(210.dp), style = NerpNumberStyle)
-                Text(formatRupiah(ap.balanceAmount), Modifier.width(150.dp), style = NerpNumberStyle, fontWeight = FontWeight.SemiBold)
-                Box(Modifier.width(100.dp)) { NerpStatusBadge(ap.status.name, ledgerTone(ap.status)) }
+                Text("${formatRupiah(ap.originalAmount)} / ${formatRupiah(ap.paidAmount)}", Modifier.width(200.dp), style = NerpNumberStyle)
+                Text(formatRupiah(ap.balanceAmount), Modifier.width(145.dp), style = NerpNumberStyle, fontWeight = FontWeight.SemiBold)
+                Box(Modifier.width(95.dp)) { NerpStatusBadge(ap.status.name, ledgerTone(ap.status)) }
+                Box(Modifier.width(80.dp)) {
+                    NerpButton("PDF PI", onClick = { root.printBusinessDocument(PrintableDocType.PURCHASE_INVOICE, ap.purchaseInvoiceId, ap.invoiceNo) }, kind = ButtonKind.Secondary, size = ButtonSize.Small)
+                }
             },
         )
     }

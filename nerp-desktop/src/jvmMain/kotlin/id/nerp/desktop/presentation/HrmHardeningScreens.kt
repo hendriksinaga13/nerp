@@ -46,6 +46,7 @@ import id.nerp.shared.dto.LeaveType
 import id.nerp.shared.dto.PayrollRunDto
 import id.nerp.shared.dto.PayrollStatus
 import id.nerp.shared.dto.PositionDto
+import id.nerp.shared.dto.PrintableDocType
 import id.nerp.shared.dto.SyncEventStatus
 import id.nerp.shared.dto.SystemConfigDto
 import id.nerp.ui.components.BadgeTone
@@ -196,8 +197,8 @@ fun HrmModuleView(state: WorkspaceState, root: RootComponent) {
                                 Text("Nama Lengkap", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
                                 Text("Cabang / Jabatan", Modifier.weight(0.95f), style = MaterialTheme.typography.labelLarge)
                                 Text("Gaji Pokok", Modifier.width(135.dp), style = MaterialTheme.typography.labelLarge)
-                                Text("Status", Modifier.width(105.dp), style = MaterialTheme.typography.labelLarge)
-                                if (canManage) Text("Aksi", Modifier.width(85.dp), style = MaterialTheme.typography.labelLarge)
+                                Text("Status", Modifier.width(100.dp), style = MaterialTheme.typography.labelLarge)
+                                Text("Aksi", Modifier.width(160.dp), style = MaterialTheme.typography.labelLarge)
                             },
                             rowContent = { emp ->
                                 Text(emp.employeeNo, Modifier.width(105.dp), style = NerpNumberStyle, fontWeight = FontWeight.SemiBold)
@@ -207,16 +208,22 @@ fun HrmModuleView(state: WorkspaceState, root: RootComponent) {
                                 }
                                 Text("${emp.branchCode} • ${emp.positionName}", Modifier.weight(0.95f), style = MaterialTheme.typography.bodySmall)
                                 Text(formatRupiah(emp.baseSalary), Modifier.width(135.dp), style = NerpNumberStyle)
-                                Box(Modifier.width(105.dp)) {
+                                Box(Modifier.width(100.dp)) {
                                     NerpStatusBadge(
                                         label = emp.employmentStatus.name,
                                         tone = if (emp.employmentStatus == EmploymentStatus.ACTIVE) BadgeTone.Success else BadgeTone.Neutral,
                                     )
                                 }
-                                if (canManage) {
-                                    Box(Modifier.width(85.dp)) {
+                                Row(Modifier.width(160.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    if (canManage) {
                                         NerpButton("Edit", onClick = { root.openEditEmployee(emp) }, kind = ButtonKind.Secondary, size = ButtonSize.Small)
                                     }
+                                    NerpButton(
+                                        "Timeline",
+                                        onClick = { root.openDocumentTimeline("EMPLOYEE", emp.id, "${emp.employeeNo} — ${emp.fullName}") },
+                                        kind = ButtonKind.Ghost,
+                                        size = ButtonSize.Small,
+                                    )
                                 }
                             },
                         )
@@ -381,7 +388,7 @@ fun HrmModuleView(state: WorkspaceState, root: RootComponent) {
                         Text("Bruto", Modifier.width(130.dp), style = MaterialTheme.typography.labelLarge)
                         Text("PPh 21", Modifier.width(115.dp), style = MaterialTheme.typography.labelLarge)
                         Text("Net (THP)", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
-                        Text("Status / Aksi", Modifier.width(160.dp), style = MaterialTheme.typography.labelLarge)
+                        Text("Status / Aksi", Modifier.width(235.dp), style = MaterialTheme.typography.labelLarge)
                     },
                     rowContent = { run ->
                         Text(run.payrollNo, Modifier.width(175.dp), style = NerpNumberStyle, fontWeight = FontWeight.SemiBold)
@@ -389,7 +396,7 @@ fun HrmModuleView(state: WorkspaceState, root: RootComponent) {
                         Text(formatRupiah(run.totalGross), Modifier.width(130.dp), style = NerpNumberStyle)
                         Text(formatRupiah(run.totalTax), Modifier.width(115.dp), style = NerpNumberStyle)
                         Text(formatRupiah(run.totalNet), Modifier.weight(1f), style = NerpNumberStyle, fontWeight = FontWeight.SemiBold, color = NerpThemeTokens.colors.success)
-                        Box(Modifier.width(160.dp)) {
+                        Row(Modifier.width(235.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                             when {
                                 run.status == PayrollStatus.DRAFT && canManage -> {
                                     NerpButton(
@@ -406,6 +413,12 @@ fun HrmModuleView(state: WorkspaceState, root: RootComponent) {
                                     NerpStatusBadge("POSTED (GL)", BadgeTone.Success)
                                 }
                             }
+                            NerpButton(
+                                text = "Slip PDF",
+                                onClick = { root.printBusinessDocument(PrintableDocType.PAYROLL_RUN, run.id, run.payrollNo) },
+                                kind = ButtonKind.Secondary,
+                                size = ButtonSize.Small,
+                            )
                         }
                     },
                 )

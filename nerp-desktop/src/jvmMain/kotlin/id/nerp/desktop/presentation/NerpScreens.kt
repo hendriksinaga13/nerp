@@ -284,6 +284,10 @@ private fun WorkspaceScreen(root: RootComponent) {
                 if (state.blockingOverlayMessage != null) return@onPreviewKeyEvent true
                 if (evt.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when {
+                    evt.isCtrlPressed && evt.key == Key.K -> {
+                        root.openAwesomeBar(!root.deskState.value.awesomeBarOpen)
+                        true
+                    }
                     evt.key == Key.F2 -> {
                         runCatching { searchFocusRequester.requestFocus() }
                         true
@@ -299,9 +303,18 @@ private fun WorkspaceScreen(root: RootComponent) {
                         root.setCreateBranchDialog(true)
                         true
                     }
-                    evt.key == Key.Escape && (state.showCreateBranchDialog || state.activeMasterModal != null) -> {
+                    evt.key == Key.Escape && (
+                        state.showCreateBranchDialog ||
+                            state.activeMasterModal != null ||
+                            root.deskState.value.awesomeBarOpen ||
+                            root.deskState.value.timelineOpen ||
+                            root.deskState.value.importDialogOpen
+                        ) -> {
                         root.setCreateBranchDialog(false)
                         root.setActiveMasterModal(null)
+                        root.openAwesomeBar(false)
+                        root.closeDocumentTimeline()
+                        root.closeBulkImportWizard()
                         true
                     }
                     else -> false
@@ -368,6 +381,10 @@ private fun WorkspaceScreen(root: RootComponent) {
                 onSubmit = root::createBranch,
             )
         }
+
+        AwesomeBarModal(state = state, root = root)
+        DocumentTimelineModal(root = root)
+        BulkImportWizardModal(root = root)
 
         NerpLoadingOverlay(
             visible = state.blockingOverlayMessage != null,
@@ -525,6 +542,12 @@ private fun TopBar(
                     },
             )
 
+            NerpButton(
+                text = "Awesome Bar (Ctrl+K)",
+                onClick = { root.openAwesomeBar(true) },
+                kind = ButtonKind.Secondary,
+                size = ButtonSize.Small,
+            )
             NerpIconButton(
                 icon = NerpIcon.Refresh.painter(),
                 description = "Muat ulang data",
