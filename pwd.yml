@@ -1,0 +1,73 @@
+# =============================================================================
+# NERP 1-Klik Lokal Stack (diadaptasi dari pola pwd.yml frappe_docker)
+# Menjalankan PostgreSQL 16 + NERP API Server siap pakai di PC Pelanggan
+# tanpa perlu instalasi manual PostgreSQL maupun Java SDK.
+#
+# Penggunaan cepat:
+#   docker compose -f pwd.yml up -d
+#   docker compose -f pwd.yml logs -f nerp-server
+#   docker compose -f pwd.yml down
+# =============================================================================
+
+name: nerp-local
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: nerp-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-nerp}
+      POSTGRES_USER: ${NERP_DB_USER:-nerp_app}
+      POSTGRES_PASSWORD: ${NERP_DB_PASSWORD:-nerp_local_password}
+      TZ: ${TZ:-Asia/Jakarta}
+    ports:
+      - "127.0.0.1:${NERP_PG_LOCAL_PORT:-5432}:5432"
+    volumes:
+      - nerp_local_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 10s
+
+  nerp-server:
+    image: ${NERP_IMAGE:-nerp-server:local}
+    build:
+      context: .
+      dockerfile: nerp-server/Dockerfile
+    container_name: nerp-server
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NERP_SERVER_HOST: 0.0.0.0
+      NERP_SERVER_PORT: 8080
+      NERP_DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-nerp}
+      NERP_DB_USER: ${NERP_DB_USER:-nerp_app}
+      NERP_DB_PASSWORD: ${NERP_DB_PASSWORD:-nerp_local_password}
+      NERP_DB_POOL_SIZE: ${NERP_DB_POOL_SIZE:-16}
+      NERP_JWT_SECRET: ${NERP_JWT_SECRET:-nerp-local-default-jwt-secret-please-replace-in-production-32bytes!}
+      NERP_JWT_ISSUER: ${NERP_JWT_ISSUER:-nerp-server}
+      NERP_JWT_AUDIENCE: ${NERP_JWT_AUDIENCE:-nerp-desktop}
+      NERP_SEED_ADMIN_PASSWORD: ${NERP_SEED_ADMIN_PASSWORD:-AdminNerp#2026}
+      NERP_BACKUP_MASTER_KEY: ${NERP_BACKUP_MASTER_KEY:-nerp-local-default-aes256-backup-key-replace-in-production!}
+      NERP_BACKUP_DIR: /var/lib/nerp/backups
+      NERP_LICENSE_PUBLIC_KEY: ${NERP_LICENSE_PUBLIC_KEY:-}
+      TZ: ${TZ:-Asia/Jakarta}
+    ports:
+      - "${NERP_HTTP_PUBLISH_IP:-127.0.0.1}:${NERP_SERVER_PORT:-8080}:8080"
+    volumes:
+      - nerp_local_backups:/var/lib/nerp/backups
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/api/v1/system/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+volumes:
+  nerp_local_pgdata:
+  nerp_local_backups:

@@ -11,11 +11,15 @@ import io.ktor.server.application.ApplicationCall
 import io.ktor.server.auth.principal
 import io.ktor.server.plugins.callid.callId
 import io.ktor.server.plugins.origin
+import io.ktor.server.request.header
 import io.ktor.server.response.respond
+import io.ktor.util.AttributeKey
+
+internal val TrustProxyHeadersKey = AttributeKey<Boolean>("nerp.trustProxyHeaders")
 
 /**
  * Helper tunggal untuk seluruh Route Ktor (`Routes`, `MasterRoutes`, `OperationalRoutes`,
- * `FinanceRoutes`, `AnalyticsRoutes`, `HrmHardeningRoutes`) guna menghilangkan duplikasi
+ * `FinanceRoutes`, `AnalyticsRoutes`, `HrmHardeningRoutes`, `DeskRoutes`) guna menghilangkan duplikasi
  * autentikasi RBAC, pembuatan RequestContext, parsing parameter pagination, dan respons berhalaman.
  */
 internal fun ApplicationCall.requirePrincipal(): AuthPrincipal =
@@ -31,9 +35,25 @@ internal fun AuthPrincipal.requirePermission(permission: Permission) {
 internal fun ApplicationCall.requirePermission(permission: Permission): AuthPrincipal =
     requirePrincipal().also { it.requirePermission(permission) }
 
+internal fun ApplicationCall.resolveClientIp(
+    trustProxy: Boolean = application.attributes.getOrNull(TrustProxyHeadersKey) == true,
+): String {
+    if (trustProxy) {
+        val xff = request.header("X-Forwarded-For")
+            ?.split(',')
+            ?.firstOrNull()
+            ?.trim()
+            ?.takeIf { it.isNotEmpty() }
+        if (xff != null) return xff
+        val realIp = request.header("X-Real-IP")?.trim()?.takeIf { it.isNotEmpty() }
+        if (realIp != null) return realIp
+    }
+    return request.origin.remoteAddress
+}
+
 internal fun ApplicationCall.toRequestContext(principal: AuthPrincipal?): RequestContext = RequestContext(
     principal = principal,
-    ipAddress = request.origin.remoteAddress,
+    ipAddress = resolveClientIp(),
     requestId = callId ?: "unknown",
 )
 

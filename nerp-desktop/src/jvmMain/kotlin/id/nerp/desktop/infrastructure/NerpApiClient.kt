@@ -175,8 +175,11 @@ class ApiClientException(
  * Mengelola JWT access token + rotasi refresh token secara otomatis di memori sesi.
  */
 class NerpApiClient(
-    private val baseUrl: String = System.getenv("NERP_API_BASE_URL") ?: "http://localhost:8080",
+    initialBaseUrl: String = System.getenv("NERP_API_BASE_URL") ?: "http://localhost:8080",
 ) : AutoCloseable {
+
+    @Volatile
+    private var baseUrl: String = initialBaseUrl.trim().trimEnd('/')
 
     private val jsonConfig = Json {
         ignoreUnknownKeys = true
@@ -197,9 +200,30 @@ class NerpApiClient(
     @Volatile
     private var refreshToken: String? = null
 
+    fun currentBaseUrl(): String = baseUrl
+
+    fun updateBaseUrl(newUrl: String) {
+        val normalized = ServerUrlValidator.normalizeAndValidate(newUrl).getOrThrow()
+        if (normalized != baseUrl) {
+            baseUrl = normalized
+            clearSession()
+        }
+    }
+
     fun clearSession() {
         accessToken = null
         refreshToken = null
+    }
+
+    suspend fun probeServer(candidateUrl: String, clientVersion: String): Pair<HealthResponse, CompatibilityResponse> {
+        val normalized = ServerUrlValidator.normalizeAndValidate(candidateUrl).getOrThrow()
+        val healthResp: HealthResponse = unwrap(client.get("$normalized/api/v1/system/health").body())
+        val compatResp: CompatibilityResponse = unwrap(
+            client.get("$normalized/api/v1/system/compatibility") {
+                parameter("clientVersion", clientVersion)
+            }.body(),
+        )
+        return healthResp to compatResp
     }
 
     suspend fun health(): HealthResponse =

@@ -22,6 +22,8 @@ vendor-keys/
 *.sqlite
 *.log
 logs/
+data/
+deploy/secrets/
 
 # OS
 .DS_Store

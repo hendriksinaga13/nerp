@@ -206,11 +206,18 @@ class LocalCacheStore(
 
     fun countPendingSync(): Long = queries.countPendingOutbox().executeAsOne()
 
+    fun getPreference(key: String): String? =
+        queries.getPreference(key).executeAsOneOrNull()
+
+    fun setPreference(key: String, value: String) {
+        queries.setPreference(key, value)
+    }
+
     fun isDarkThemePreferred(): Boolean =
-        queries.getPreference("dark_theme").executeAsOneOrNull() == "true"
+        getPreference("dark_theme") == "true"
 
     fun setDarkThemePreferred(dark: Boolean) {
-        queries.setPreference("dark_theme", dark.toString())
+        setPreference("dark_theme", dark.toString())
     }
 
     override fun close() {

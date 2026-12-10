@@ -1,0 +1,23 @@
+# Override: Penjadwal Backup Terenkripsi AES-256-GCM Otomatis menggunakan Ofelia
+# Menjalankan `/opt/nerp/bin/nerp-server --backup-now` di dalam container `nerp-server`
+# sesuai jadwal NERP_BACKUP_CRON (format 6-kolom Ofelia: detik menit jam tgl bln hari).
+# Default: setiap hari pukul 02:00 waktu container (`0 0 2 * * *`).
+
+services:
+  nerp-server:
+    labels:
+      - "ofelia.enabled=true"
+      - "ofelia.job-exec.nerp-nightly-backup.schedule=${NERP_BACKUP_CRON:-0 0 2 * * *}"
+      - "ofelia.job-exec.nerp-nightly-backup.command=/opt/nerp/bin/nerp-server --backup-now"
+
+  backup-cron:
+    image: mcuadros/ofelia:v0.3.13
+    restart: unless-stopped
+    depends_on:
+      nerp-server:
+        condition: service_healthy
+    command: daemon --docker
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - nerp-net

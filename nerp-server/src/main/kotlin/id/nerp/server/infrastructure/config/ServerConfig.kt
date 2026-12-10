@@ -23,6 +23,7 @@ data class ServerConfig(
     val backupMasterKey: String = "dev-only-change-in-production-nerp-aes256-backup-master-key!",
     val backupStorageDir: String = System.getProperty("java.io.tmpdir") + "/nerp-backups",
     val licensePublicKeySource: String = "custom",
+    val trustProxyHeaders: Boolean = false,
 ) {
     companion object {
         fun fromEnv(
@@ -50,15 +51,31 @@ data class ServerConfig(
                 }
             }
 
+            fun readSecretFile(pathRaw: String?): String? {
+                val p = pathRaw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+                val f = File(p).let { if (it.isAbsolute) it else File(baseDir, p) }
+                if (!f.isFile) return null
+                return runCatching { f.readText(Charsets.UTF_8).trim() }.getOrNull()?.takeIf { it.isNotEmpty() }
+            }
+
             fun get(key: String): String? =
-                env[key]?.trim()?.takeIf { it.isNotEmpty() } ?: mergedFromFiles[key]
+                env[key]?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: readSecretFile(env["${key}_FILE"])
+                    ?: mergedFromFiles[key]
+                    ?: readSecretFile(mergedFromFiles["${key}_FILE"])
 
             val defaultKeyPair by lazy { LicenseCrypto.generateKeyPair() }
             val envPub = env["NERP_LICENSE_PUBLIC_KEY"]?.trim()?.takeIf { it.isNotEmpty() }
+            val envFilePubPath = env["NERP_LICENSE_PUBLIC_KEY_FILE"]?.trim()?.takeIf { it.isNotEmpty() }
+            val envFilePub = readSecretFile(envFilePubPath)
             val filePub = mergedFromFiles["NERP_LICENSE_PUBLIC_KEY"]
+            val dotenvFilePubPath = mergedFromFiles["NERP_LICENSE_PUBLIC_KEY_FILE"]
+            val dotenvFilePub = readSecretFile(dotenvFilePubPath)
             val (licensePub, licensePubSource) = when {
                 envPub != null -> envPub to "ENV (NERP_LICENSE_PUBLIC_KEY)"
+                envFilePub != null -> envFilePub to "SECRET_FILE ($envFilePubPath)"
                 filePub != null -> filePub to (keySources["NERP_LICENSE_PUBLIC_KEY"] ?: "env-file")
+                dotenvFilePub != null -> dotenvFilePub to "SECRET_FILE ($dotenvFilePubPath)"
                 else -> defaultKeyPair.publicKeyBase64 to "EPHEMERAL_DEV_KEY (belum terhubung ke License Generator)"
             }
 
@@ -83,6 +100,7 @@ data class ServerConfig(
                 backupStorageDir = get("NERP_BACKUP_DIR")
                     ?: (System.getProperty("java.io.tmpdir") + "/nerp-backups"),
                 licensePublicKeySource = licensePubSource,
+                trustProxyHeaders = get("NERP_TRUST_PROXY_HEADERS")?.equals("true", ignoreCase = true) == true,
             )
         }
 

@@ -8,8 +8,10 @@ import com.arkivanov.decompose.DefaultComponentContext
 import com.arkivanov.essenty.lifecycle.LifecycleRegistry
 import id.nerp.desktop.application.DESKTOP_APP_VERSION
 import id.nerp.desktop.application.RootComponent
+import id.nerp.desktop.infrastructure.DockerStackManager
 import id.nerp.desktop.infrastructure.LocalCacheStore
 import id.nerp.desktop.infrastructure.NerpApiClient
+import id.nerp.desktop.infrastructure.ServerConnectionStore
 import id.nerp.desktop.presentation.NerpAppRoot
 import id.nerp.desktop.resources.Res
 import id.nerp.desktop.resources.logo_nerp_mark
@@ -21,8 +23,13 @@ fun main() {
     val koinApp = startKoin {
         modules(
             module {
-                single { NerpApiClient() }
                 single { LocalCacheStore.openDefault() }
+                single { ServerConnectionStore(get()) }
+                single { DockerStackManager() }
+                single {
+                    val savedProfile = get<ServerConnectionStore>().load()
+                    NerpApiClient(initialBaseUrl = savedProfile.baseUrl)
+                }
             },
         )
     }
@@ -30,10 +37,14 @@ fun main() {
     val lifecycle = LifecycleRegistry()
     val apiClient = koinApp.koin.get<NerpApiClient>()
     val cacheStore = koinApp.koin.get<LocalCacheStore>()
+    val serverStore = koinApp.koin.get<ServerConnectionStore>()
+    val dockerManager = koinApp.koin.get<DockerStackManager>()
     val root = RootComponent(
         componentContext = DefaultComponentContext(lifecycle),
         apiClient = apiClient,
         cacheStore = cacheStore,
+        serverStore = serverStore,
+        dockerManager = dockerManager,
     )
 
     application {

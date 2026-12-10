@@ -117,9 +117,12 @@ fun Application.nerpModule(
         )
     }
 
+    attributes.put(TrustProxyHeadersKey, config.trustProxyHeaders)
+
     install(RateLimit) {
         register(LOGIN_RATE_LIMIT) {
             rateLimiter(limit = config.loginRateLimitPerMinute, refillPeriod = 1.minutes)
+            requestKey { call -> call.resolveClientIp(config.trustProxyHeaders) }
         }
     }
 

@@ -1,0 +1,88 @@
+# =============================================================================
+# NERP Production Base Compose (pola modular compose.yaml frappe_docker)
+# Tidak mengekspos port secara langsung; gabungkan dengan override di deploy/overrides/:
+#   - LAN (HTTP langsung):   -f compose.yaml -f deploy/overrides/compose.noproxy.yaml
+#   - VPS (HTTPS Traefik):   -f compose.yaml -f deploy/overrides/compose.https.yaml
+#   - Backup Terjadwal:      -f deploy/overrides/compose.backup-cron.yaml
+#   - Bind-Mount Data Host:  -f deploy/overrides/compose.bind-mount-data.yaml
+#   - Docker Secrets File:   -f deploy/overrides/compose.secrets.yaml
+#   - One-Shot Migrator:     -f deploy/overrides/compose.migrator.yaml
+# =============================================================================
+
+name: ${COMPOSE_PROJECT_NAME:-nerp-prod}
+
+x-default-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-nerp}
+      POSTGRES_USER: ${NERP_DB_USER:-nerp_app}
+      POSTGRES_PASSWORD: ${NERP_DB_PASSWORD:-CHANGE_ME_STRONG_DB_PASSWORD}
+      TZ: ${TZ:-Asia/Jakarta}
+    volumes:
+      - nerp_pgdata:/var/lib/postgresql/data
+    networks:
+      - nerp-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  nerp-server:
+    image: ${NERP_IMAGE:-nerp-server:1.0.0}
+    build:
+      context: .
+      dockerfile: nerp-server/Dockerfile
+    restart: unless-stopped
+    logging: *default-logging
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NERP_SERVER_HOST: 0.0.0.0
+      NERP_SERVER_PORT: 8080
+      NERP_DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB:-nerp}
+      NERP_DB_USER: ${NERP_DB_USER:-nerp_app}
+      NERP_DB_PASSWORD: ${NERP_DB_PASSWORD:-CHANGE_ME_STRONG_DB_PASSWORD}
+      NERP_DB_POOL_SIZE: ${NERP_DB_POOL_SIZE:-24}
+      NERP_JWT_SECRET: ${NERP_JWT_SECRET:-CHANGE_ME_64_CHAR_RANDOM_JWT_SIGNING_SECRET_FOR_PRODUCTION_ONLY!}
+      NERP_JWT_ISSUER: ${NERP_JWT_ISSUER:-nerp-server}
+      NERP_JWT_AUDIENCE: ${NERP_JWT_AUDIENCE:-nerp-desktop}
+      NERP_ACCESS_TTL_SEC: ${NERP_ACCESS_TTL_SEC:-900}
+      NERP_REFRESH_TTL_DAYS: ${NERP_REFRESH_TTL_DAYS:-14}
+      NERP_LOGIN_RATE_LIMIT: ${NERP_LOGIN_RATE_LIMIT:-30}
+      NERP_SEED_ADMIN_PASSWORD: ${NERP_SEED_ADMIN_PASSWORD:-AdminNerp#2026}
+      NERP_BACKUP_MASTER_KEY: ${NERP_BACKUP_MASTER_KEY:-CHANGE_ME_STRONG_BACKUP_ENCRYPTION_MASTER_KEY_KEEP_OFFSITE!}
+      NERP_BACKUP_DIR: /var/lib/nerp/backups
+      NERP_LICENSE_PUBLIC_KEY: ${NERP_LICENSE_PUBLIC_KEY:-}
+      NERP_TRUST_PROXY_HEADERS: ${NERP_TRUST_PROXY_HEADERS:-false}
+      JAVA_OPTS: ${NERP_JAVA_OPTS:--XX:+UseG1GC -XX:MaxRAMPercentage=75.0}
+      TZ: ${TZ:-Asia/Jakarta}
+    volumes:
+      - nerp_backups:/var/lib/nerp/backups
+    networks:
+      - nerp-net
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/api/v1/system/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 8
+      start_period: 25s
+
+networks:
+  nerp-net:
+    driver: bridge
+
+volumes:
+  nerp_pgdata:
+  nerp_backups:

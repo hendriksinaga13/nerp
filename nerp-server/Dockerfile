@@ -15,8 +15,11 @@ RUN chmod +x gradlew && ./gradlew :nerp-server:installDist --no-daemon -x test
 
 FROM eclipse-temurin:21-jre-jammy AS runtime
 
-# Non-root enterprise runtime user
-RUN groupadd --system nerp && useradd --system --gid nerp --home-dir /opt/nerp nerp \
+# Non-root enterprise runtime user + curl untuk HEALTHCHECK container
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --system nerp && useradd --system --gid nerp --home-dir /opt/nerp nerp \
     && mkdir -p /opt/nerp /var/lib/nerp/backups \
     && chown -R nerp:nerp /opt/nerp /var/lib/nerp
 

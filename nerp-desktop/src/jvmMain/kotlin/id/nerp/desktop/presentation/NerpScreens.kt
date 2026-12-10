@@ -90,6 +90,7 @@ fun NerpAppRoot(root: RootComponent) {
                 RootComponent.Child.Workspace -> WorkspaceScreen(root)
             }
         }
+        ServerSettingsAndDockerModal(root)
     }
 }
 
@@ -113,10 +114,16 @@ private fun SplashScreen(root: RootComponent) {
             },
         )
         if (state.error != null) {
-            Box(
-                Modifier.align(Alignment.BottomCenter).padding(bottom = 68.dp),
+            Row(
+                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 68.dp),
+                horizontalArrangement = Arrangement.spacedBy(NerpSpace.sm),
             ) {
                 NerpButton("Coba Periksa Ulang", onClick = root::runStartupChecks, kind = ButtonKind.Accent)
+                NerpButton(
+                    "Atur Server & Docker 1-Klik",
+                    onClick = { root.openServerSettingsDialog(true) },
+                    kind = ButtonKind.Secondary,
+                )
             }
         }
     }
@@ -126,6 +133,7 @@ private fun SplashScreen(root: RootComponent) {
 private fun LoginScreen(root: RootComponent) {
     val state by root.loginState.collectAsState()
     val darkTheme by root.darkTheme.collectAsState()
+    val serverSettings by root.serverSettingsState.collectAsState()
 
     Box(
         modifier = Modifier
@@ -166,6 +174,29 @@ private fun LoginScreen(root: RootComponent) {
                         label = if (state.serverOnline) "API Server Online" else "API Server Tidak Terjangkau",
                         tone = if (state.serverOnline) BadgeTone.Success else BadgeTone.Warning,
                     )
+                    Spacer(Modifier.height(NerpSpace.sm))
+                    Text(
+                        "${serverSettings.activeProfile.mode.label} • ${serverSettings.activeProfile.baseUrl}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = NerpPalette.Navy200,
+                    )
+                    Spacer(Modifier.height(NerpSpace.md))
+                    Row(horizontalArrangement = Arrangement.spacedBy(NerpSpace.xs)) {
+                        NerpButton(
+                            text = "Atur Server / Docker",
+                            onClick = { root.openServerSettingsDialog(true) },
+                            kind = if (state.serverOnline) ButtonKind.Secondary else ButtonKind.Accent,
+                            size = ButtonSize.Small,
+                        )
+                        if (!state.serverOnline) {
+                            NerpButton(
+                                text = "Periksa Ulang",
+                                onClick = root::runStartupChecks,
+                                kind = ButtonKind.Secondary,
+                                size = ButtonSize.Small,
+                            )
+                        }
+                    }
                 }
             }
 
@@ -305,6 +336,7 @@ private fun WorkspaceScreen(root: RootComponent) {
                 }
 
                 // Bottom Status Bar
+                val serverProfile = root.serverSettingsState.collectAsState().value.activeProfile
                 HorizontalDivider(color = tokens.border)
                 Row(
                     modifier = Modifier
@@ -315,12 +347,12 @@ private fun WorkspaceScreen(root: RootComponent) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "NERP v$DESKTOP_APP_VERSION • ${if (state.online) "Terhubung ke API v1" else "Mode Offline Terkontrol"} • Antrean Sinkron: ${state.pendingSyncCount}",
+                        text = "NERP v$DESKTOP_APP_VERSION • ${if (state.online) "Terhubung" else "Mode Offline Terkontrol"} (${serverProfile.baseUrl}) • Antrean Sinkron: ${state.pendingSyncCount}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = "Shortcut: F2 Cari • F5 Muat Ulang • Ctrl+N Baru • Esc Tutup",
+                        text = "Shortcut: Ctrl+K Awesome Bar • F2 Cari • F5 Muat Ulang • Esc Tutup",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -689,15 +721,40 @@ private fun SystemAdminView(state: WorkspaceState, root: RootComponent) {
             AdminTab.SecurityConfig -> SecurityConfigAdminView(state = state, root = root)
 
             AdminTab.SystemHealth -> {
-                NerpCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(NerpSpace.xl), verticalArrangement = Arrangement.spacedBy(NerpSpace.sm)) {
-                        Text("Status Infrastruktur & Sinkronisasi", style = MaterialTheme.typography.titleMedium)
-                        val h = state.health
-                        Text("Server Status: ${h?.status ?: "Memuat..."}", style = MaterialTheme.typography.bodyMedium)
-                        Text("Versi Server / API: ${h?.version ?: "-"} (${h?.apiVersion ?: "-"})", style = MaterialTheme.typography.bodyMedium)
-                        Text("Database PostgreSQL: ${h?.databaseStatus ?: "-"} (Flyway Schema V${h?.schemaVersion ?: "-"})", style = MaterialTheme.typography.bodyMedium)
-                        Text("Antrean Outbox Lokal SQLite: ${state.pendingSyncCount} item", style = NerpNumberStyle)
+                val serverSettings by root.serverSettingsState.collectAsState()
+                Column(
+                    modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(NerpSpace.md),
+                ) {
+                    NerpCard(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(NerpSpace.xl), verticalArrangement = Arrangement.spacedBy(NerpSpace.sm)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("Status Infrastruktur, Server & Sinkronisasi", style = MaterialTheme.typography.titleMedium)
+                                NerpButton(
+                                    text = "Ganti Alamat Server (Lokal / LAN / VPS)",
+                                    onClick = { root.openServerSettingsDialog(true) },
+                                    kind = ButtonKind.Secondary,
+                                    size = ButtonSize.Small,
+                                )
+                            }
+                            val h = state.health
+                            Text(
+                                "Profil Koneksi Aktif: ${serverSettings.activeProfile.mode.label} (${serverSettings.activeProfile.baseUrl})",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text("Server Status: ${h?.status ?: "Memuat..."}", style = MaterialTheme.typography.bodyMedium)
+                            Text("Versi Server / API: ${h?.version ?: "-"} (${h?.apiVersion ?: "-"})", style = MaterialTheme.typography.bodyMedium)
+                            Text("Database PostgreSQL: ${h?.databaseStatus ?: "-"} (Flyway Schema V${h?.schemaVersion ?: "-"})", style = MaterialTheme.typography.bodyMedium)
+                            Text("Antrean Outbox Lokal SQLite: ${state.pendingSyncCount} item", style = NerpNumberStyle)
+                        }
                     }
+
+                    DockerStackManagerCard(root = root, compact = false)
                 }
             }
         }

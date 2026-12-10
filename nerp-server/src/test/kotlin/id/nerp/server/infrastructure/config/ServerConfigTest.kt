@@ -49,4 +49,33 @@ class ServerConfigTest : FunSpec({
             tempDir.deleteRecursively()
         }
     }
+
+    test("ServerConfig mendukung Docker Secrets berbasis file (*_FILE) dan NERP_TRUST_PROXY_HEADERS") {
+        val tempDir = Files.createTempDirectory("nerp-docker-secrets-test").toFile()
+        try {
+            val secretsDir = File(tempDir, "secrets").apply { mkdirs() }
+            val dbPassFile = File(secretsDir, "db_password.txt").apply { writeText("SuperSecretDbPass!2026\n") }
+            val jwtFile = File(secretsDir, "jwt_secret.txt").apply { writeText("ultra-strong-jwt-signing-secret-min-32-chars-2026\n") }
+            val backupKeyFile = File(secretsDir, "backup_key.txt").apply { writeText("aes256-master-backup-key-from-docker-secret!\n") }
+
+            val cfg = ServerConfig.fromEnv(
+                env = mapOf(
+                    "NERP_DB_PASSWORD" to "",
+                    "NERP_DB_PASSWORD_FILE" to dbPassFile.absolutePath,
+                    "NERP_JWT_SECRET_FILE" to jwtFile.absolutePath,
+                    "NERP_BACKUP_MASTER_KEY_FILE" to backupKeyFile.absolutePath,
+                    "NERP_TRUST_PROXY_HEADERS" to "true",
+                ),
+                baseDir = tempDir,
+            )
+
+            cfg.dbPassword shouldBe "SuperSecretDbPass!2026"
+            cfg.jwtSecret shouldBe "ultra-strong-jwt-signing-secret-min-32-chars-2026"
+            cfg.backupMasterKey shouldBe "aes256-master-backup-key-from-docker-secret!"
+            cfg.trustProxyHeaders shouldBe true
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 })
+

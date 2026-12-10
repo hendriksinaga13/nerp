@@ -7,8 +7,14 @@ import com.arkivanov.decompose.router.stack.childStack
 import com.arkivanov.decompose.router.stack.replaceAll
 import com.arkivanov.decompose.value.Value
 import id.nerp.desktop.infrastructure.ApiClientException
+import id.nerp.desktop.infrastructure.DockerStackManager
+import id.nerp.desktop.infrastructure.DockerStackStatus
 import id.nerp.desktop.infrastructure.LocalCacheStore
 import id.nerp.desktop.infrastructure.NerpApiClient
+import id.nerp.desktop.infrastructure.SavedServerProfile
+import id.nerp.desktop.infrastructure.ServerConnectionStore
+import id.nerp.desktop.infrastructure.ServerProfileMode
+import id.nerp.desktop.infrastructure.ServerUrlValidator
 import id.nerp.license.HardwareFingerprintProvider
 import id.nerp.shared.domain.Money
 import id.nerp.shared.domain.Permission
@@ -403,10 +409,33 @@ data class WorkspaceState(
     fun effectiveBranchId(): String = activeBranchId ?: user.branches.firstOrNull()?.id.orEmpty()
 }
 
+data class ServerSettingsState(
+    val dialogOpen: Boolean = false,
+    val activeProfile: SavedServerProfile = SavedServerProfile(),
+    val draftMode: ServerProfileMode = ServerProfileMode.LOCAL_DOCKER,
+    val draftUrl: String = ServerProfileMode.LOCAL_DOCKER.defaultUrl,
+    val draftComposeDir: String = "",
+    val testing: Boolean = false,
+    val testStatusMessage: String? = null,
+    val testSuccess: Boolean? = null,
+)
+
+data class DockerControlState(
+    val loading: Boolean = false,
+    val busyActionLabel: String? = null,
+    val status: DockerStackStatus = DockerStackStatus(),
+    val lastActionMessage: String? = null,
+    val lastActionSuccess: Boolean? = null,
+    val logsText: String = "",
+    val showLogs: Boolean = false,
+)
+
 class RootComponent(
     componentContext: ComponentContext,
     private val apiClient: NerpApiClient,
     private val cacheStore: LocalCacheStore,
+    private val serverStore: ServerConnectionStore = ServerConnectionStore(cacheStore),
+    private val dockerManager: DockerStackManager = DockerStackManager(),
 ) : ComponentContext by componentContext {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -432,15 +461,30 @@ class RootComponent(
     private val _workspaceState = MutableStateFlow<WorkspaceState?>(null)
     val workspaceState: StateFlow<WorkspaceState?> = _workspaceState.asStateFlow()
 
+    private val initialProfile = serverStore.load()
+    private val _serverSettingsState = MutableStateFlow(
+        ServerSettingsState(
+            activeProfile = initialProfile.copy(baseUrl = apiClient.currentBaseUrl()),
+            draftMode = initialProfile.mode,
+            draftUrl = apiClient.currentBaseUrl(),
+            draftComposeDir = initialProfile.composeProjectDir,
+        ),
+    )
+    val serverSettingsState: StateFlow<ServerSettingsState> = _serverSettingsState.asStateFlow()
+
+    private val _dockerControlState = MutableStateFlow(DockerControlState())
+    val dockerControlState: StateFlow<DockerControlState> = _dockerControlState.asStateFlow()
+
     init {
         runStartupChecks()
     }
 
     fun runStartupChecks() {
         scope.launch {
+            val activeUrl = apiClient.currentBaseUrl()
             _splashState.value = SplashState(progress = 0.25f, status = "Memuat cache lokal SQLite...")
             val pending = cacheStore.countPendingSync()
-            _splashState.value = SplashState(progress = 0.55f, status = "Memeriksa kompatibilitas API & database...")
+            _splashState.value = SplashState(progress = 0.55f, status = "Menghubungi server $activeUrl...")
 
             runCatching {
                 val compat = apiClient.checkCompatibility(DESKTOP_APP_VERSION)
@@ -454,16 +498,232 @@ class RootComponent(
                     return@launch
                 }
                 _splashState.value = SplashState(progress = 1f, status = "Siap digunakan ($pending pending sync)")
-                _loginState.update { it.copy(serverOnline = true) }
+                _loginState.update { it.copy(serverOnline = true, error = null) }
                 navigation.replaceAll(Config.Login)
             }.onFailure { err ->
                 _loginState.update {
                     it.copy(
                         serverOnline = false,
-                        error = "Server belum terjangkau (${err.message ?: "offline"}). Periksa koneksi atau mulai nerp-server.",
+                        error = "Server $activeUrl belum terjangkau (${err.message ?: "offline"}). Nyalakan Docker Lokal 1-Klik atau ubah alamat server LAN/VPS.",
                     )
                 }
                 navigation.replaceAll(Config.Login)
+            }
+        }
+    }
+
+    fun openServerSettingsDialog(visible: Boolean) {
+        val current = _serverSettingsState.value
+        _serverSettingsState.value = current.copy(
+            dialogOpen = visible,
+            draftMode = current.activeProfile.mode,
+            draftUrl = current.activeProfile.baseUrl,
+            draftComposeDir = current.activeProfile.composeProjectDir,
+            testStatusMessage = null,
+            testSuccess = null,
+        )
+        if (visible) {
+            refreshDockerStatus()
+        }
+    }
+
+    fun updateDraftServerMode(mode: ServerProfileMode) {
+        _serverSettingsState.update { st ->
+            val nextUrl = when (mode) {
+                ServerProfileMode.LOCAL_DOCKER -> ServerProfileMode.LOCAL_DOCKER.defaultUrl
+                ServerProfileMode.LAN_SERVER ->
+                    if (st.draftUrl.contains("localhost") || st.draftUrl.contains("127.0.0.1") || st.draftUrl.startsWith("https://")) {
+                        ServerProfileMode.LAN_SERVER.defaultUrl
+                    } else st.draftUrl
+                ServerProfileMode.VPS_HTTPS ->
+                    if (!st.draftUrl.startsWith("https://")) ServerProfileMode.VPS_HTTPS.defaultUrl else st.draftUrl
+            }
+            st.copy(draftMode = mode, draftUrl = nextUrl, testStatusMessage = null, testSuccess = null)
+        }
+    }
+
+    fun updateDraftServerUrl(url: String) {
+        _serverSettingsState.update {
+            it.copy(draftUrl = url, testStatusMessage = null, testSuccess = null)
+        }
+    }
+
+    fun updateDraftComposeDir(dir: String) {
+        _serverSettingsState.update { it.copy(draftComposeDir = dir) }
+    }
+
+    fun testDraftServerConnection() {
+        val candidate = _serverSettingsState.value.draftUrl
+        scope.launch {
+            _serverSettingsState.update { it.copy(testing = true, testStatusMessage = "Menguji koneksi ke $candidate...", testSuccess = null) }
+            runCatching {
+                val (health, compat) = apiClient.probeServer(candidate, DESKTOP_APP_VERSION)
+                "Terhubung! Server v${health.version} (${health.apiVersion}) • DB ${health.databaseStatus} • Schema V${health.schemaVersion} • Kompatibel: ${if (compat.compatible) "YA" else "TIDAK"}"
+            }.onSuccess { msg ->
+                _serverSettingsState.update { it.copy(testing = false, testStatusMessage = msg, testSuccess = true) }
+            }.onFailure { err ->
+                _serverSettingsState.update {
+                    it.copy(
+                        testing = false,
+                        testStatusMessage = "Gagal terhubung: ${err.message ?: "Server tidak merespons"}",
+                        testSuccess = false,
+                    )
+                }
+            }
+        }
+    }
+
+    fun applyServerConnectionAndReconnect() {
+        val draft = _serverSettingsState.value
+        val saved = serverStore.save(draft.draftMode, draft.draftUrl, draft.draftComposeDir).getOrElse { err ->
+            _serverSettingsState.update {
+                it.copy(testStatusMessage = err.message ?: "URL tidak valid.", testSuccess = false)
+            }
+            return
+        }
+        val wasChanged = saved.baseUrl != apiClient.currentBaseUrl()
+        apiClient.updateBaseUrl(saved.baseUrl)
+        _serverSettingsState.update {
+            it.copy(
+                dialogOpen = false,
+                activeProfile = saved,
+                draftMode = saved.mode,
+                draftUrl = saved.baseUrl,
+                draftComposeDir = saved.composeProjectDir,
+                testStatusMessage = null,
+                testSuccess = null,
+            )
+        }
+        if (_workspaceState.value != null && wasChanged) {
+            _workspaceState.value = null
+            _loginState.value = LoginState(serverOnline = false)
+            navigation.replaceAll(Config.Splash)
+            runStartupChecks()
+        } else if (_workspaceState.value == null) {
+            navigation.replaceAll(Config.Splash)
+            runStartupChecks()
+        } else {
+            refreshDockerStatus()
+        }
+    }
+
+    fun refreshDockerStatus() {
+        val composeDir = _serverSettingsState.value.draftComposeDir.ifBlank {
+            _serverSettingsState.value.activeProfile.composeProjectDir
+        }
+        scope.launch {
+            _dockerControlState.update { it.copy(loading = true) }
+            val status = dockerManager.inspectStatus(composeDir)
+            _dockerControlState.update { it.copy(loading = false, status = status) }
+        }
+    }
+
+    fun startLocalDockerStack(buildIfNeeded: Boolean = false) {
+        val composeDir = _serverSettingsState.value.draftComposeDir.ifBlank {
+            _serverSettingsState.value.activeProfile.composeProjectDir
+        }
+        scope.launch {
+            _dockerControlState.update {
+                it.copy(
+                    loading = true,
+                    busyActionLabel = if (buildIfNeeded) "Membangun & Menyalakan Stack Lokal (pwd.yml)..." else "Menyalakan Stack Lokal Docker (pwd.yml)...",
+                    lastActionMessage = null,
+                )
+            }
+            var res = dockerManager.startLocalStack(composeDir, build = buildIfNeeded)
+            if (!res.success && !buildIfNeeded && (res.output.contains("pull access denied", true) || res.output.contains("not found", true))) {
+                _dockerControlState.update { it.copy(busyActionLabel = "Image lokal belum ada, membangun nerp-server pertama kali...") }
+                res = dockerManager.startLocalStack(composeDir, build = true)
+            }
+            val status = dockerManager.inspectStatus(composeDir)
+            _dockerControlState.update {
+                it.copy(
+                    loading = false,
+                    busyActionLabel = null,
+                    status = status,
+                    lastActionSuccess = res.success,
+                    lastActionMessage = if (res.success) {
+                        "Stack Docker Lokal berhasil dijalankan. Memeriksa kesiapan API Server..."
+                    } else {
+                        "Gagal menjalankan Docker: ${res.output.take(400)}"
+                    },
+                )
+            }
+            if (res.success) {
+                val localUrl = ServerProfileMode.LOCAL_DOCKER.defaultUrl
+                val saved = serverStore.save(ServerProfileMode.LOCAL_DOCKER, localUrl, composeDir).getOrNull()
+                if (saved != null) {
+                    apiClient.updateBaseUrl(saved.baseUrl)
+                    _serverSettingsState.update {
+                        it.copy(activeProfile = saved, draftMode = saved.mode, draftUrl = saved.baseUrl)
+                    }
+                }
+                // Tunggu singkat hingga healthcheck API siap lalu periksa konektivitas
+                var healthy = false
+                repeat(10) {
+                    if (healthy) return@repeat
+                    runCatching {
+                        apiClient.health()
+                        healthy = true
+                    }
+                    if (!healthy) kotlinx.coroutines.delay(1500L)
+                }
+                if (healthy) {
+                    _loginState.update { it.copy(serverOnline = true, error = null) }
+                    _dockerControlState.update {
+                        it.copy(lastActionSuccess = true, lastActionMessage = "Server NERP Lokal siap digunakan di $localUrl!")
+                    }
+                }
+            }
+        }
+    }
+
+    fun stopLocalDockerStack() {
+        val composeDir = _serverSettingsState.value.activeProfile.composeProjectDir
+        scope.launch {
+            _dockerControlState.update { it.copy(loading = true, busyActionLabel = "Menghentikan Container Lokal...") }
+            val res = dockerManager.stopLocalStack(composeDir)
+            val status = dockerManager.inspectStatus(composeDir)
+            _dockerControlState.update {
+                it.copy(
+                    loading = false,
+                    busyActionLabel = null,
+                    status = status,
+                    lastActionSuccess = res.success,
+                    lastActionMessage = if (res.success) "Stack Docker Lokal dihentikan." else res.output.take(300),
+                )
+            }
+        }
+    }
+
+    fun restartLocalDockerStack() {
+        val composeDir = _serverSettingsState.value.activeProfile.composeProjectDir
+        scope.launch {
+            _dockerControlState.update { it.copy(loading = true, busyActionLabel = "Me-restart Stack Lokal...") }
+            val res = dockerManager.restartLocalStack(composeDir)
+            val status = dockerManager.inspectStatus(composeDir)
+            _dockerControlState.update {
+                it.copy(
+                    loading = false,
+                    busyActionLabel = null,
+                    status = status,
+                    lastActionSuccess = res.success,
+                    lastActionMessage = if (res.success) "Stack Docker Lokal berhasil di-restart." else res.output.take(300),
+                )
+            }
+        }
+    }
+
+    fun refreshDockerLogs(togglePanel: Boolean = false) {
+        val composeDir = _serverSettingsState.value.activeProfile.composeProjectDir
+        scope.launch {
+            val nextShow = if (togglePanel) !_dockerControlState.value.showLogs else true
+            _dockerControlState.update { it.copy(showLogs = nextShow) }
+            if (nextShow) {
+                val res = dockerManager.fetchLogs(composeDir, tailLines = 80)
+                _dockerControlState.update {
+                    it.copy(logsText = res.output.ifBlank { "(Belum ada output log container)" })
+                }
             }
         }
     }
@@ -1415,6 +1675,7 @@ class RootComponent(
                     }
 
                     AdminTab.SystemHealth -> {
+                        refreshDockerStatus()
                         val h = apiClient.health()
                         val pending = cacheStore.countPendingSync()
                         _workspaceState.update {
