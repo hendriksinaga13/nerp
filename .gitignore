@@ -9,6 +9,13 @@ build/
 .idea/
 *.iml
 .vscode/
+.vs/
+*.user
+
+# .NET Build
+**/bin/
+**/obj/
+TestResults/
 
 # Local runtime & secrets
 .env

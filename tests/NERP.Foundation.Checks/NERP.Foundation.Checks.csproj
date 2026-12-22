@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>NERP.Foundation.Checks</RootNamespace>
+    <AssemblyName>NERP.Foundation.Checks</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\..\src\NERP.Domain.Shared\NERP.Domain.Shared.csproj" />
+    <ProjectReference Include="..\..\src\NERP.BuildingBlocks.Application\NERP.BuildingBlocks.Application.csproj" />
+    <ProjectReference Include="..\..\src\NERP.Api\NERP.Api.csproj" />
+    <ProjectReference Include="..\..\src\NERP.Worker\NERP.Worker.csproj" />
+  </ItemGroup>
+</Project>

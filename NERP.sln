@@ -1,0 +1,57 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{D77717BB-81EB-4B77-812E-B28D4FD90D14}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NERP.Domain.Shared", "src\NERP.Domain.Shared\NERP.Domain.Shared.csproj", "{F70F31F1-CD62-4543-A994-789A7857320D}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NERP.BuildingBlocks.Application", "src\NERP.BuildingBlocks.Application\NERP.BuildingBlocks.Application.csproj", "{66C24240-83C4-4A98-9097-7E4C6FF0AB2B}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NERP.Api", "src\NERP.Api\NERP.Api.csproj", "{9C497297-C1EB-4F83-BCCC-E470176078DC}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NERP.Worker", "src\NERP.Worker\NERP.Worker.csproj", "{25860563-3D02-46D3-BF00-92238B142CFE}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{834B1F6E-B536-4A29-9E0F-7FAE4FF9FA8E}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "NERP.Foundation.Checks", "tests\NERP.Foundation.Checks\NERP.Foundation.Checks.csproj", "{DB05CAF9-0106-459E-B624-7EF3A81A0642}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{F70F31F1-CD62-4543-A994-789A7857320D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F70F31F1-CD62-4543-A994-789A7857320D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F70F31F1-CD62-4543-A994-789A7857320D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F70F31F1-CD62-4543-A994-789A7857320D}.Release|Any CPU.Build.0 = Release|Any CPU
+		{66C24240-83C4-4A98-9097-7E4C6FF0AB2B}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{66C24240-83C4-4A98-9097-7E4C6FF0AB2B}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{66C24240-83C4-4A98-9097-7E4C6FF0AB2B}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{66C24240-83C4-4A98-9097-7E4C6FF0AB2B}.Release|Any CPU.Build.0 = Release|Any CPU
+		{9C497297-C1EB-4F83-BCCC-E470176078DC}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{9C497297-C1EB-4F83-BCCC-E470176078DC}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{9C497297-C1EB-4F83-BCCC-E470176078DC}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{9C497297-C1EB-4F83-BCCC-E470176078DC}.Release|Any CPU.Build.0 = Release|Any CPU
+		{25860563-3D02-46D3-BF00-92238B142CFE}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{25860563-3D02-46D3-BF00-92238B142CFE}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{25860563-3D02-46D3-BF00-92238B142CFE}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{25860563-3D02-46D3-BF00-92238B142CFE}.Release|Any CPU.Build.0 = Release|Any CPU
+		{DB05CAF9-0106-459E-B624-7EF3A81A0642}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{DB05CAF9-0106-459E-B624-7EF3A81A0642}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{DB05CAF9-0106-459E-B624-7EF3A81A0642}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{DB05CAF9-0106-459E-B624-7EF3A81A0642}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{F70F31F1-CD62-4543-A994-789A7857320D} = {D77717BB-81EB-4B77-812E-B28D4FD90D14}
+		{66C24240-83C4-4A98-9097-7E4C6FF0AB2B} = {D77717BB-81EB-4B77-812E-B28D4FD90D14}
+		{9C497297-C1EB-4F83-BCCC-E470176078DC} = {D77717BB-81EB-4B77-812E-B28D4FD90D14}
+		{25860563-3D02-46D3-BF00-92238B142CFE} = {D77717BB-81EB-4B77-812E-B28D4FD90D14}
+		{DB05CAF9-0106-459E-B624-7EF3A81A0642} = {834B1F6E-B536-4A29-9E0F-7FAE4FF9FA8E}
+	EndGlobalSection
+EndGlobal
