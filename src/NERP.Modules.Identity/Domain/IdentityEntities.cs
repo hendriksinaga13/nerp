@@ -1,0 +1,90 @@
+using NERP.Domain.Shared;
+
+namespace NERP.Modules.Identity.Domain;
+
+public static class PermissionCodes
+{
+    public const string PlatformOrgRead = "platform:org:read";
+    public const string PlatformOrgWrite = "platform:org:write";
+    public const string PlatformAuditRead = "platform:audit:read";
+    public const string IamUserRead = "iam:user:read";
+    public const string IamUserWrite = "iam:user:write";
+    public const string IamRoleAssign = "iam:role:assign";
+    public const string IamDeviceRevoke = "iam:device:revoke";
+
+    public static readonly IReadOnlyList<string> TenantAdminDefaults =
+    [
+        PlatformOrgRead,
+        PlatformOrgWrite,
+        PlatformAuditRead,
+        IamUserRead,
+        IamUserWrite,
+        IamRoleAssign,
+        IamDeviceRevoke
+    ];
+}
+
+public sealed record UserRecord(
+    Guid Id,
+    Guid TenantId,
+    string Username,
+    string Email,
+    string PasswordHash,
+    bool MustChangePassword,
+    bool IsActive,
+    long Version,
+    DateTimeOffset CreatedAtUtc,
+    string CreatedBy) : ITenantScoped;
+
+public sealed record RoleRecord(
+    Guid Id,
+    Guid TenantId,
+    string Code,
+    string Name,
+    bool IsSystem,
+    IReadOnlySet<string> Permissions) : ITenantScoped;
+
+public sealed record UserScopeAssignment(
+    Guid Id,
+    Guid TenantId,
+    Guid UserId,
+    Guid RoleId,
+    Guid? LegalEntityId,
+    Guid? BranchId,
+    Guid? WarehouseId) : ITenantScoped;
+
+public sealed record DeviceSessionRecord(
+    Guid Id,
+    Guid TenantId,
+    Guid UserId,
+    string DeviceKey,
+    string DeviceName,
+    string? Fingerprint,
+    bool IsRevoked,
+    DateTimeOffset? RevokedAtUtc,
+    string? RevokedReason,
+    DateTimeOffset LastSeenUtc,
+    DateTimeOffset CreatedAtUtc) : ITenantScoped;
+
+public sealed record RefreshTokenRecord(
+    Guid Id,
+    Guid TenantId,
+    Guid UserId,
+    Guid DeviceId,
+    Guid TokenFamilyId,
+    string TokenHash,
+    DateTimeOffset ExpiresAtUtc,
+    DateTimeOffset? UsedAtUtc,
+    Guid? ReplacedByTokenId,
+    DateTimeOffset? RevokedAtUtc,
+    string? RevokedReason,
+    DateTimeOffset CreatedAtUtc) : ITenantScoped;
+
+public sealed record AuthenticatedPrincipal(
+    Guid TenantId,
+    Guid UserId,
+    string Username,
+    Guid DeviceId,
+    bool MustChangePassword,
+    IReadOnlySet<string> Permissions,
+    IReadOnlyList<UserScopeAssignment> Scopes);

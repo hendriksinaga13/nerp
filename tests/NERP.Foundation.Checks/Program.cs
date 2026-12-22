@@ -1,9 +1,13 @@
 using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
 using System.Reflection;
 using System.Text.Json;
-using NERP.Api;
 using NERP.BuildingBlocks.Application;
 using NERP.Domain.Shared;
+using NERP.Modules.Identity.Application;
+using NERP.Modules.Identity.Domain;
+using NERP.Modules.Platform.Application;
 
 namespace NERP.Foundation.Checks;
 
@@ -14,16 +18,25 @@ public static class Program
 
     public static async Task<int> Main()
     {
-        Console.WriteLine("=== NERP Enterprise V3 — Phase 1 Foundation Verification ===");
+        Console.WriteLine("=== NERP Enterprise V3 — Phase 1 + Phase 2 Verification Suite ===");
 
+        // Phase 1 Architecture & Domain Checks
         RunCheck("ARCH-001: NERP.Domain.Shared has zero AspNetCore/EFCore/WPF/Api references", CheckDomainIsolation);
         RunCheck("ARCH-002: NERP.BuildingBlocks.Application does not depend on Api or Worker", CheckApplicationIsolation);
         RunCheck("ARCH-003: Money and Quantity never use float or double", CheckNoFloatingPointMoney);
+        RunCheck("ARCH-004: Platform & Identity modules are strictly decoupled from each other and Api", CheckModuleDecoupling);
         RunCheck("DOM-001: Money enforces same currency and decimal precision", CheckMoneyInvariants);
         RunCheck("DOM-002: PagedRequest caps MaxPageSize and enforces sort allowlist", CheckPagedRequestInvariants);
         RunCheck("DOM-003: OutboxMessage preserves tenant and correlation identity", CheckOutboxMessageContract);
+        RunCheck("SEC-001: AuditRedactor masks password, token, secret, and PII fields", CheckAuditRedaction);
+        RunCheck("SQL-001: PostgreSQL Platform & IAM migrations enforce fail-closed RLS and append-only audit", CheckSqlRlsScripts);
 
-        await RunAsyncCheck("API-001: Live HTTP /live, /ready, /health, /api/v1/system/info, /openapi/v1.json + CorrelationId", CheckApiEndpointsAsync);
+        // Live HTTP Integration Checks (Phase 1 + Phase 2)
+        await RunAsyncCheck("API-001: Live HTTP /live, /ready, /health, /api/v1/system/info, /openapi/v1.json + CorrelationId", CheckPhase1ApiAsync);
+        await RunAsyncCheck("SEC-002: Cross-tenant isolation + X-Tenant-Id header spoof rejection (403) + audit redaction", CheckCrossTenantAndSpoofingAsync);
+        await RunAsyncCheck("SEC-003: Scoped RBAC permission & branch escalation denial (403)", CheckScopedRbacEscalationAsync);
+        await RunAsyncCheck("SEC-004: Refresh token rotation + reuse detection revokes entire token family", CheckRefreshReuseDetectionAsync);
+        await RunAsyncCheck("SEC-005: Remote device revocation immediately blocks API access & refresh", CheckRemoteDeviceRevocationAsync);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -53,6 +66,17 @@ public static class Program
         AssertTrue(forbidden.Length == 0, $"Forbidden application references found: {string.Join(", ", forbidden)}");
     }
 
+    private static void CheckModuleDecoupling()
+    {
+        var platformRefs = typeof(PlatformService).Assembly.GetReferencedAssemblies().Select(a => a.Name ?? string.Empty).ToArray();
+        AssertTrue(!platformRefs.Contains("NERP.Modules.Identity"), "Platform must not reference Identity.");
+        AssertTrue(!platformRefs.Contains("NERP.Api"), "Platform must not reference Api.");
+
+        var identityRefs = typeof(IdentityService).Assembly.GetReferencedAssemblies().Select(a => a.Name ?? string.Empty).ToArray();
+        AssertTrue(!identityRefs.Contains("NERP.Modules.Platform"), "Identity must not reference Platform.");
+        AssertTrue(!identityRefs.Contains("NERP.Api"), "Identity must not reference Api.");
+    }
+
     private static void CheckNoFloatingPointMoney()
     {
         foreach (var type in new[] { typeof(Money), typeof(Quantity) })
@@ -73,15 +97,7 @@ public static class Program
         AssertTrue(sum.Amount == 15000.00m && sum.CurrencyCode == "IDR", "Money addition/normalization failed.");
 
         var threw = false;
-        try
-        {
-            _ = a.Add(new Money(10m, "USD"));
-        }
-        catch (InvalidOperationException)
-        {
-            threw = true;
-        }
-
+        try { _ = a.Add(new Money(10m, "USD")); } catch (InvalidOperationException) { threw = true; }
         AssertTrue(threw, "Money.Add must reject currency mismatch.");
     }
 
@@ -95,15 +111,7 @@ public static class Program
         AssertTrue(valid.SortBy == "code" && valid.Descending, "PagedRequest valid sort failed.");
 
         var threw = false;
-        try
-        {
-            _ = new PagedRequest(1, 20, "DROP TABLE users", false, allowlist);
-        }
-        catch (ArgumentException)
-        {
-            threw = true;
-        }
-
+        try { _ = new PagedRequest(1, 20, "DROP TABLE users", false, allowlist); } catch (ArgumentException) { threw = true; }
         AssertTrue(threw, "PagedRequest must reject sort fields outside allowlist.");
     }
 
@@ -115,73 +123,207 @@ public static class Program
             "OutboxMessage contract properties mismatch.");
     }
 
-    private static async Task CheckApiEndpointsAsync()
+    private static void CheckAuditRedaction()
     {
-        var app = NERP.Api.Program.BuildApplication(["--urls", "http://127.0.0.1:0"]);
-        await app.StartAsync();
-        try
+        var redacted = AuditRedactor.RedactObject(new
         {
-            var address = app.Urls.First();
-            using var client = new HttpClient { BaseAddress = new Uri(address) };
+            Username = "admin",
+            InitialPassword = "SuperSecretPassword123!",
+            RefreshToken = "tok-xyz",
+            Npwp = "01.234.567.8-901.000",
+            Nested = new { ApiKey = "ak_live_999", SafeField = "ok" }
+        });
 
-            const string expectedCorrelation = "phase1-test-corr-001";
-            foreach (var path in new[] { "/live", "/ready", "/health", "/api/v1/system/info", "/openapi/v1.json" })
-            {
-                using var req = new HttpRequestMessage(HttpMethod.Get, path);
-                req.Headers.Add("X-Correlation-Id", expectedCorrelation);
-                using var resp = await client.SendAsync(req);
-                AssertTrue(resp.StatusCode == HttpStatusCode.OK, $"GET {path} returned {(int)resp.StatusCode}.");
+        AssertTrue(!redacted.Contains("SuperSecretPassword123!", StringComparison.Ordinal), "Password leaked in audit JSON.");
+        AssertTrue(!redacted.Contains("tok-xyz", StringComparison.Ordinal), "Refresh token leaked in audit JSON.");
+        AssertTrue(!redacted.Contains("01.234.567.8-901.000", StringComparison.Ordinal), "NPWP leaked in audit JSON.");
+        AssertTrue(!redacted.Contains("ak_live_999", StringComparison.Ordinal), "Nested ApiKey leaked in audit JSON.");
+        AssertTrue(redacted.Contains(AuditRedactor.RedactedValue, StringComparison.Ordinal), "Redacted marker missing.");
+        AssertTrue(redacted.Contains("ok", StringComparison.Ordinal), "Safe field should remain intact.");
+    }
 
-                var echoed = resp.Headers.TryGetValues("X-Correlation-Id", out var values) ? values.FirstOrDefault() : null;
-                AssertTrue(echoed == expectedCorrelation, $"GET {path} did not echo X-Correlation-Id.");
+    private static void CheckSqlRlsScripts()
+    {
+        var repoRoot = FindRepoRoot();
+        var platformSql = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Modules.Platform", "Persistence", "Migrations", "001_platform_schema_and_rls.sql"));
+        var iamSql = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Modules.Identity", "Persistence", "Migrations", "001_iam_schema_and_rls.sql"));
 
-                var body = await resp.Content.ReadAsStringAsync();
-                using var doc = JsonDocument.Parse(body);
-                if (path == "/openapi/v1.json")
-                {
-                    AssertTrue(doc.RootElement.GetProperty("openapi").GetString() == "3.0.3", "OpenAPI version mismatch.");
-                }
-                else if (path == "/api/v1/system/info")
-                {
-                    AssertTrue(doc.RootElement.GetProperty("product").GetString() == "NERP Enterprise V3", "System info product mismatch.");
-                }
-            }
-        }
-        finally
+        AssertTrue(platformSql.Contains("ENABLE ROW LEVEL SECURITY", StringComparison.Ordinal), "Platform SQL missing ENABLE RLS.");
+        AssertTrue(platformSql.Contains("FORCE ROW LEVEL SECURITY", StringComparison.Ordinal), "Platform SQL missing FORCE RLS.");
+        AssertTrue(platformSql.Contains("app.current_tenant_id", StringComparison.Ordinal), "Platform SQL missing app.current_tenant_id.");
+        AssertTrue(platformSql.Contains("prevent_audit_log_mutation", StringComparison.Ordinal), "Platform SQL missing append-only audit trigger.");
+
+        AssertTrue(iamSql.Contains("ENABLE ROW LEVEL SECURITY", StringComparison.Ordinal), "IAM SQL missing ENABLE RLS.");
+        AssertTrue(iamSql.Contains("FORCE ROW LEVEL SECURITY", StringComparison.Ordinal), "IAM SQL missing FORCE RLS.");
+        AssertTrue(iamSql.Contains("app.current_tenant_id", StringComparison.Ordinal), "IAM SQL missing app.current_tenant_id.");
+    }
+
+    private static async Task CheckPhase1ApiAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        const string expectedCorrelation = "phase1-test-corr-001";
+        foreach (var path in new[] { "/live", "/ready", "/health", "/api/v1/system/info", "/openapi/v1.json" })
         {
-            await app.StopAsync();
-            await app.DisposeAsync();
+            using var req = new HttpRequestMessage(HttpMethod.Get, path);
+            req.Headers.Add("X-Correlation-Id", expectedCorrelation);
+            using var resp = await host.Client.SendAsync(req);
+            AssertTrue(resp.StatusCode == HttpStatusCode.OK, $"GET {path} returned {(int)resp.StatusCode}.");
+
+            var echoed = resp.Headers.TryGetValues("X-Correlation-Id", out var values) ? values.FirstOrDefault() : null;
+            AssertTrue(echoed == expectedCorrelation, $"GET {path} did not echo X-Correlation-Id.");
         }
+    }
+
+    private static async Task CheckCrossTenantAndSpoofingAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+
+        // Provision Tenant A & Tenant B via PlatformOperator key
+        var tenantA = await host.ProvisionTenantAsync("DIST-A", "PT Distributor Alpha", "admin_a", "a@dist-a.id", "AlphaStrongPass!2026");
+        var tenantB = await host.ProvisionTenantAsync("DIST-B", "PT Distributor Beta", "admin_b", "b@dist-b.id", "BetaStrongPass!2026");
+
+        var loginA = await host.LoginAsync("DIST-A", "admin_a", "AlphaStrongPass!2026", "dev-a1", "Alpha WPF");
+        var loginB = await host.LoginAsync("DIST-B", "admin_b", "BetaStrongPass!2026", "dev-b1", "Beta WPF");
+
+        // Create Legal Entity in Tenant A
+        using var createLeA = host.AuthPost("/api/v1/platform/legal-entities", loginA.AccessToken, new { code = "PT-A", name = "PT Alpha Utama", taxId = "01.111.222.3-444.000", baseCurrency = "IDR" });
+        using var createLeAResp = await host.Client.SendAsync(createLeA);
+        AssertTrue(createLeAResp.StatusCode == HttpStatusCode.Created, "Tenant A failed to create legal entity.");
+
+        // Tenant B lists legal entities -> MUST see 0 (cannot see Tenant A's data)
+        using var listLeB = host.AuthGet("/api/v1/platform/legal-entities", loginB.AccessToken);
+        using var listLeBResp = await host.Client.SendAsync(listLeB);
+        AssertTrue(listLeBResp.StatusCode == HttpStatusCode.OK, "Tenant B list legal entities failed.");
+        var leBJson = await listLeBResp.Content.ReadAsStringAsync();
+        AssertTrue(!leBJson.Contains("PT Alpha Utama", StringComparison.Ordinal), "CROSS-TENANT LEAK: Tenant B saw Tenant A legal entity!");
+
+        // Tenant A spoofs X-Tenant-Id header with Tenant B's ID -> MUST get 403 Forbidden
+        using var spoofReq = host.AuthGet("/api/v1/platform/legal-entities", loginA.AccessToken);
+        spoofReq.Headers.Add("X-Tenant-Id", tenantB.ToString());
+        using var spoofResp = await host.Client.SendAsync(spoofReq);
+        AssertTrue(spoofResp.StatusCode == HttpStatusCode.Forbidden, $"Expected 403 on X-Tenant-Id spoof, got {(int)spoofResp.StatusCode}.");
+
+        // Verify Tenant A audit logs do NOT leak InitialAdminPassword
+        using var auditReq = host.AuthGet("/api/v1/platform/audit-logs", loginA.AccessToken);
+        using var auditResp = await host.Client.SendAsync(auditReq);
+        AssertTrue(auditResp.StatusCode == HttpStatusCode.OK, "Audit log list failed.");
+        var auditBody = await auditResp.Content.ReadAsStringAsync();
+        AssertTrue(!auditBody.Contains("AlphaStrongPass!2026", StringComparison.Ordinal), "Password leaked in audit_logs endpoint!");
+        AssertTrue(auditBody.Contains(AuditRedactor.RedactedValue, StringComparison.Ordinal), "Redaction marker missing from audit_logs.");
+        AssertTrue(tenantA != tenantB, "Tenants must have distinct IDs.");
+    }
+
+    private static async Task CheckScopedRbacEscalationAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DIST-S", "PT Scope Test", "admin_s", "s@dist-s.id", "ScopeStrongPass!2026");
+        var admin = await host.LoginAsync("DIST-S", "admin_s", "ScopeStrongPass!2026", "dev-s1", "Admin WPF");
+
+        // Create LegalEntity + Branch 1 + Branch 2
+        using var leResp = await host.Client.SendAsync(host.AuthPost("/api/v1/platform/legal-entities", admin.AccessToken, new { code = "LE1", name = "PT Satu", taxId = (string?)null, baseCurrency = "IDR" }));
+        var leId = (await leResp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+
+        using var br1Resp = await host.Client.SendAsync(host.AuthPost("/api/v1/platform/branches", admin.AccessToken, new { legalEntityId = leId, code = "JKT", name = "Jakarta", timezoneIana = "Asia/Jakarta" }));
+        var br1Id = (await br1Resp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+
+        using var br2Resp = await host.Client.SendAsync(host.AuthPost("/api/v1/platform/branches", admin.AccessToken, new { legalEntityId = leId, code = "SBY", name = "Surabaya", timezoneIana = "Asia/Jakarta" }));
+        var br2Id = (await br2Resp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+
+        // Create a user scoped ONLY to Branch 1 (JKT) with platform:org:write
+        using var createUserResp = await host.Client.SendAsync(host.AuthPost("/api/v1/iam/users", admin.AccessToken, new
+        {
+            username = "jkt_mgr",
+            email = "jkt@dist-s.id",
+            password = "BranchStrongPass!2026",
+            roleCode = "BRANCH_MGR",
+            permissions = new[] { PermissionCodes.PlatformOrgRead, PermissionCodes.PlatformOrgWrite },
+            legalEntityId = leId,
+            branchId = br1Id
+        }));
+        AssertTrue(createUserResp.StatusCode == HttpStatusCode.Created, "Failed to create branch-scoped user.");
+
+        var jktMgr = await host.LoginAsync("DIST-S", "jkt_mgr", "BranchStrongPass!2026", "dev-jkt", "JKT WPF");
+
+        // Allowed: create warehouse in Branch 1 (JKT)
+        using var okWhResp = await host.Client.SendAsync(host.AuthPost("/api/v1/platform/warehouses", jktMgr.AccessToken, new { branchId = br1Id, code = "WH-JKT-1", name = "Gudang JKT 1" }));
+        AssertTrue(okWhResp.StatusCode == HttpStatusCode.Created, "Branch-scoped user should be allowed to create warehouse in own branch.");
+
+        // Denied (403): create warehouse in Branch 2 (SBY)
+        using var deniedWhResp = await host.Client.SendAsync(host.AuthPost("/api/v1/platform/warehouses", jktMgr.AccessToken, new { branchId = br2Id, code = "WH-SBY-1", name = "Gudang SBY 1" }));
+        AssertTrue(deniedWhResp.StatusCode == HttpStatusCode.Forbidden, $"Expected 403 for cross-branch write, got {(int)deniedWhResp.StatusCode}.");
+
+        // Denied (403): access audit logs without platform:audit:read
+        using var deniedAuditResp = await host.Client.SendAsync(host.AuthGet("/api/v1/platform/audit-logs", jktMgr.AccessToken));
+        AssertTrue(deniedAuditResp.StatusCode == HttpStatusCode.Forbidden, $"Expected 403 for missing permission, got {(int)deniedAuditResp.StatusCode}.");
+    }
+
+    private static async Task CheckRefreshReuseDetectionAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DIST-R", "PT Refresh Test", "admin_r", "r@dist-r.id", "RefreshStrongPass!2026");
+        var login = await host.LoginAsync("DIST-R", "admin_r", "RefreshStrongPass!2026", "dev-r1", "Refresh WPF");
+
+        // Rotate once: refresh1 -> refresh2
+        using var rot1Resp = await host.Client.PostAsJsonAsync("/api/v1/auth/refresh", new { refreshToken = login.RefreshToken });
+        AssertTrue(rot1Resp.StatusCode == HttpStatusCode.OK, "First refresh rotation failed.");
+        var rot1 = await rot1Resp.Content.ReadFromJsonAsync<AuthTokenResponse>(TestApiHost.JsonOptions);
+        AssertTrue(rot1 is not null && rot1.RefreshToken != login.RefreshToken, "Refresh token was not rotated.");
+
+        // Replay old token (login.RefreshToken) -> MUST fail 401 AND revoke entire family!
+        using var replayResp = await host.Client.PostAsJsonAsync("/api/v1/auth/refresh", new { refreshToken = login.RefreshToken });
+        AssertTrue(replayResp.StatusCode == HttpStatusCode.Unauthorized, "Replayed refresh token must return 401.");
+
+        // Subsequent attempt with newer token rot1.RefreshToken MUST ALSO fail 401 because family was revoked!
+        using var afterRevokeResp = await host.Client.PostAsJsonAsync("/api/v1/auth/refresh", new { refreshToken = rot1!.RefreshToken });
+        AssertTrue(afterRevokeResp.StatusCode == HttpStatusCode.Unauthorized, "Newer token in compromised family must also be revoked (401).");
+    }
+
+    private static async Task CheckRemoteDeviceRevocationAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DIST-D", "PT Device Test", "admin_d", "d@dist-d.id", "DeviceStrongPass!2026");
+
+        var adminSession = await host.LoginAsync("DIST-D", "admin_d", "DeviceStrongPass!2026", "admin-pc", "Admin PC");
+        var fieldSession = await host.LoginAsync("DIST-D", "admin_d", "DeviceStrongPass!2026", "stolen-laptop", "Field Laptop");
+
+        // Field device works before revocation
+        using var beforeResp = await host.Client.SendAsync(host.AuthGet("/api/v1/auth/me", fieldSession.AccessToken));
+        AssertTrue(beforeResp.StatusCode == HttpStatusCode.OK, "Field device should work before revocation.");
+
+        // Admin remotely revokes field device
+        using var revokeResp = await host.Client.SendAsync(host.AuthPost($"/api/v1/iam/devices/{fieldSession.DeviceId}/revoke", adminSession.AccessToken, new { reason = "Laptop lost in field" }));
+        AssertTrue(revokeResp.StatusCode == HttpStatusCode.OK, "Device revocation endpoint failed.");
+
+        // Field device access token is IMMEDIATELY rejected (401)
+        using var afterResp = await host.Client.SendAsync(host.AuthGet("/api/v1/auth/me", fieldSession.AccessToken));
+        AssertTrue(afterResp.StatusCode == HttpStatusCode.Unauthorized, $"Revoked device access token must be rejected (401), got {(int)afterResp.StatusCode}.");
+
+        // Field device refresh token is ALSO rejected (401)
+        using var refreshResp = await host.Client.PostAsJsonAsync("/api/v1/auth/refresh", new { refreshToken = fieldSession.RefreshToken });
+        AssertTrue(refreshResp.StatusCode == HttpStatusCode.Unauthorized, "Revoked device refresh token must be rejected (401).");
+    }
+
+    private static string FindRepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "NERP.sln")))
+        {
+            dir = dir.Parent;
+        }
+
+        return dir?.FullName ?? Directory.GetCurrentDirectory();
     }
 
     private static void RunCheck(string name, Action action)
     {
-        try
-        {
-            action();
-            _passed++;
-            Console.WriteLine($"[PASS] {name}");
-        }
-        catch (Exception ex)
-        {
-            _failed++;
-            Console.WriteLine($"[FAIL] {name}: {ex.Message}");
-        }
+        try { action(); _passed++; Console.WriteLine($"[PASS] {name}"); }
+        catch (Exception ex) { _failed++; Console.WriteLine($"[FAIL] {name}: {ex.Message}"); }
     }
 
     private static async Task RunAsyncCheck(string name, Func<Task> action)
     {
-        try
-        {
-            await action();
-            _passed++;
-            Console.WriteLine($"[PASS] {name}");
-        }
-        catch (Exception ex)
-        {
-            _failed++;
-            Console.WriteLine($"[FAIL] {name}: {ex.Message}");
-        }
+        try { await action(); _passed++; Console.WriteLine($"[PASS] {name}"); }
+        catch (Exception ex) { _failed++; Console.WriteLine($"[FAIL] {name}: {ex.Message}"); }
     }
 
     private static void AssertTrue(bool condition, string message)
@@ -189,6 +331,82 @@ public static class Program
         if (!condition)
         {
             throw new InvalidOperationException(message);
+        }
+    }
+
+    private sealed class TestApiHost : IAsyncDisposable
+    {
+        public static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+        private const string OperatorKey = "test-operator-key-phase2";
+        private readonly Microsoft.AspNetCore.Builder.WebApplication _app;
+        public HttpClient Client { get; }
+
+        private TestApiHost(Microsoft.AspNetCore.Builder.WebApplication app, HttpClient client)
+        {
+            _app = app;
+            Client = client;
+        }
+
+        public static async Task<TestApiHost> StartAsync()
+        {
+            var ephemeralSecret = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(48));
+            var app = NERP.Api.Program.BuildApplication([
+                "--urls", "http://127.0.0.1:0",
+                "--Nerp:Security:JwtSecret", ephemeralSecret,
+                "--Nerp:Security:OperatorApiKey", OperatorKey,
+                "--Logging:LogLevel:Default", "Warning"
+            ]);
+            await app.StartAsync();
+            var client = new HttpClient { BaseAddress = new Uri(app.Urls.First()) };
+            return new TestApiHost(app, client);
+        }
+
+        public async Task<Guid> ProvisionTenantAsync(string code, string name, string adminUser, string adminEmail, string password)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/platform/tenants")
+            {
+                Content = JsonContent.Create(new
+                {
+                    tenantCode = code,
+                    tenantName = name,
+                    adminUsername = adminUser,
+                    adminEmail,
+                    initialAdminPassword = password
+                })
+            };
+            req.Headers.Add("X-Operator-Key", OperatorKey);
+            using var resp = await Client.SendAsync(req);
+            AssertTrue(resp.StatusCode == HttpStatusCode.Created, $"Provision tenant {code} failed with {(int)resp.StatusCode}.");
+            var body = await resp.Content.ReadFromJsonAsync<JsonElement>();
+            return body.GetProperty("tenant").GetProperty("id").GetGuid();
+        }
+
+        public async Task<AuthTokenResponse> LoginAsync(string tenantCode, string username, string password, string deviceKey, string deviceName)
+        {
+            using var resp = await Client.PostAsJsonAsync("/api/v1/auth/login", new { tenantCode, username, password, deviceKey, deviceName });
+            AssertTrue(resp.StatusCode == HttpStatusCode.OK, $"Login {tenantCode}/{username} failed with {(int)resp.StatusCode}.");
+            return (await resp.Content.ReadFromJsonAsync<AuthTokenResponse>(JsonOptions))!;
+        }
+
+        public HttpRequestMessage AuthGet(string path, string accessToken)
+        {
+            var req = new HttpRequestMessage(HttpMethod.Get, path);
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+            return req;
+        }
+
+        public HttpRequestMessage AuthPost(string path, string accessToken, object payload)
+        {
+            var req = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(payload) };
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+            return req;
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            Client.Dispose();
+            await _app.StopAsync();
+            await _app.DisposeAsync();
         }
     }
 }

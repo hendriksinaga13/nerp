@@ -1,7 +1,13 @@
+using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using NERP.Api.Endpoints;
 using NERP.Api.Middleware;
 using NERP.Domain.Shared;
+using NERP.Modules.Identity.Application;
+using NERP.Modules.Identity.Infrastructure;
+using NERP.Modules.Platform.Application;
+using NERP.Modules.Platform.Infrastructure;
 
 namespace NERP.Api;
 
@@ -40,6 +46,30 @@ public static class Program
 
         builder.Services.Configure<NerpServiceOptions>(builder.Configuration.GetSection(NerpServiceOptions.SectionName));
         builder.Services.AddSingleton<IClock, SystemClock>();
+
+        // Security options from configuration/environment — never hardcoded secrets
+        var jwtSecret = builder.Configuration["Nerp:Security:JwtSecret"]
+            ?? builder.Configuration["NERP_JWT_SECRET"]
+            ?? (builder.Environment.IsProduction()
+                ? throw new InvalidOperationException("NERP_JWT_SECRET is required in Production.")
+                : Convert.ToBase64String(RandomNumberGenerator.GetBytes(48)));
+
+        var operatorKey = builder.Configuration["Nerp:Security:OperatorApiKey"]
+            ?? builder.Configuration["NERP_OPERATOR_API_KEY"]
+            ?? string.Empty;
+
+        builder.Services.AddSingleton(new JwtOptions("nerp-v3-api", "nerp-v3-clients", jwtSecret));
+        builder.Services.AddSingleton(new OperatorProvisioningOptions(operatorKey));
+
+        // Phase 2 Modules: Platform & Identity (strictly decoupled via ports)
+        builder.Services.AddSingleton<IPlatformRepository, InMemoryPlatformRepository>();
+        builder.Services.AddSingleton<PlatformService>();
+
+        builder.Services.AddSingleton<IIdentityRepository, InMemoryIdentityRepository>();
+        builder.Services.AddSingleton<IPasswordHasher, Pbkdf2PasswordHasher>();
+        builder.Services.AddSingleton<IJwtTokenService, HmacJwtTokenService>();
+        builder.Services.AddSingleton<IdentityService>();
+
         builder.Services.AddProblemDetails(options =>
         {
             options.CustomizeProblemDetails = ctx =>
@@ -56,7 +86,7 @@ public static class Program
                     builder.Configuration["Nerp:Database:ConnectionString"]
                     ?? builder.Configuration["NERP_DB_CONNECTION_STRING"]);
                 return HealthCheckResult.Healthy(
-                    dbConfigured ? "Database connection string configured." : "Foundation mode (database connection pending Phase 2 EF Core wiring).");
+                    dbConfigured ? "Database connection string configured." : "Phase 2 in-memory RLS-mirror mode (EF Core + Npgsql ready for NuGet restore).");
             }, tags: ["ready"]);
 
         var app = builder.Build();
@@ -64,6 +94,7 @@ public static class Program
         app.UseMiddleware<CorrelationIdMiddleware>();
         app.UseExceptionHandler();
         app.UseStatusCodePages();
+        app.UseMiddleware<JwtTenantAuthMiddleware>();
 
         app.MapGet("/live", async (HealthCheckService checks, CancellationToken ct) =>
         {
@@ -95,7 +126,7 @@ public static class Program
             {
                 status = report.Status.ToString(),
                 service = "NERP.Api",
-                version = "3.0.0-alpha.1",
+                version = "3.0.0-alpha.2",
                 checkedAtUtc = DateTimeOffset.UtcNow,
                 checks = report.Entries.ToDictionary(e => e.Key, e => new { status = e.Value.Status.ToString(), description = e.Value.Description })
             }, statusCode: report.Status == HealthStatus.Healthy ? StatusCodes.Status200OK : StatusCodes.Status503ServiceUnavailable);
@@ -106,18 +137,21 @@ public static class Program
         {
             product = "NERP Enterprise V3",
             service = "NERP.Api",
-            version = "3.0.0-alpha.1",
+            version = "3.0.0-alpha.2",
             architecture = "Modular Monolith",
+            modules = new[] { "NERP.Modules.Platform", "NERP.Modules.Identity" },
             stack = new
             {
                 desktop = "C# WPF (MVVM)",
                 backend = "ASP.NET Core 8",
-                database = "PostgreSQL",
+                database = "PostgreSQL (Shared Schema + RLS)",
                 orm = "EF Core + Npgsql"
             },
             environment = env.EnvironmentName,
             serverTimeUtc = clock.UtcNow
         }));
+
+        v1.MapPhase2Endpoints();
 
         app.MapGet("/openapi/v1.json", () => Results.Text(OpenApiDocumentJson, "application/json"));
 
@@ -131,14 +165,25 @@ public static class Program
         {
             title = "NERP Enterprise V3 API",
             version = "v1",
-            description = "Phase 1 Engineering Foundation API contract for NERP Enterprise V3."
+            description = "Phase 1 + Phase 2 (Platform, Tenant & IAM) API contract for NERP Enterprise V3."
         },
         paths = new Dictionary<string, object>
         {
-            ["/live"] = new { get = new { summary = "Liveness probe", responses = new Dictionary<string, object> { ["200"] = new { description = "Alive" } } } },
-            ["/ready"] = new { get = new { summary = "Readiness probe", responses = new Dictionary<string, object> { ["200"] = new { description = "Ready" } } } },
-            ["/health"] = new { get = new { summary = "Aggregated health status", responses = new Dictionary<string, object> { ["200"] = new { description = "Healthy" } } } },
-            ["/api/v1/system/info"] = new { get = new { summary = "System & stack metadata", responses = new Dictionary<string, object> { ["200"] = new { description = "System info" } } } }
+            ["/live"] = new { get = new { summary = "Liveness probe" } },
+            ["/ready"] = new { get = new { summary = "Readiness probe" } },
+            ["/health"] = new { get = new { summary = "Aggregated health status" } },
+            ["/api/v1/system/info"] = new { get = new { summary = "System & stack metadata" } },
+            ["/api/v1/platform/tenants"] = new { post = new { summary = "Provision tenant & bootstrap admin (PlatformOperator)" } },
+            ["/api/v1/auth/login"] = new { post = new { summary = "Authenticate user with tenantCode and register device" } },
+            ["/api/v1/auth/refresh"] = new { post = new { summary = "Rotate refresh token with family reuse detection" } },
+            ["/api/v1/auth/change-password"] = new { post = new { summary = "Change current user password" } },
+            ["/api/v1/auth/me"] = new { get = new { summary = "Current authenticated principal, permissions, and scopes" } },
+            ["/api/v1/iam/users"] = new { post = new { summary = "Create scoped tenant user" } },
+            ["/api/v1/iam/devices/{deviceId}/revoke"] = new { post = new { summary = "Remote device & session revocation" } },
+            ["/api/v1/platform/legal-entities"] = new { get = new { summary = "List legal entities" }, post = new { summary = "Create legal entity" } },
+            ["/api/v1/platform/branches"] = new { get = new { summary = "List branches" }, post = new { summary = "Create branch" } },
+            ["/api/v1/platform/warehouses"] = new { get = new { summary = "List warehouses" }, post = new { summary = "Create warehouse" } },
+            ["/api/v1/platform/audit-logs"] = new { get = new { summary = "List append-only redacted tenant audit logs" } }
         }
     }, new JsonSerializerOptions { WriteIndented = true });
 }
