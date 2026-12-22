@@ -6,6 +6,8 @@ using NERP.Api.Middleware;
 using NERP.Domain.Shared;
 using NERP.Modules.Identity.Application;
 using NERP.Modules.Identity.Infrastructure;
+using NERP.Modules.MasterData.Application;
+using NERP.Modules.MasterData.Infrastructure;
 using NERP.Modules.Platform.Application;
 using NERP.Modules.Platform.Infrastructure;
 
@@ -69,6 +71,9 @@ public static class Program
         builder.Services.AddSingleton<IPasswordHasher, Pbkdf2PasswordHasher>();
         builder.Services.AddSingleton<IJwtTokenService, HmacJwtTokenService>();
         builder.Services.AddSingleton<IdentityService>();
+
+        builder.Services.AddSingleton<IMasterDataRepository, InMemoryMasterDataRepository>();
+        builder.Services.AddSingleton<MasterDataService>();
 
         builder.Services.AddProblemDetails(options =>
         {
@@ -137,9 +142,9 @@ public static class Program
         {
             product = "NERP Enterprise V3",
             service = "NERP.Api",
-            version = "3.0.0-alpha.2",
+            version = "3.0.0-alpha.3",
             architecture = "Modular Monolith",
-            modules = new[] { "NERP.Modules.Platform", "NERP.Modules.Identity" },
+            modules = new[] { "NERP.Modules.Platform", "NERP.Modules.Identity", "NERP.Modules.MasterData" },
             stack = new
             {
                 desktop = "C# WPF (MVVM)",
@@ -152,6 +157,7 @@ public static class Program
         }));
 
         v1.MapPhase2Endpoints();
+        v1.MapPhase3MasterDataEndpoints();
 
         app.MapGet("/openapi/v1.json", () => Results.Text(OpenApiDocumentJson, "application/json"));
 
@@ -165,7 +171,7 @@ public static class Program
         {
             title = "NERP Enterprise V3 API",
             version = "v1",
-            description = "Phase 1 + Phase 2 (Platform, Tenant & IAM) API contract for NERP Enterprise V3."
+            description = "Phase 1-3 (Foundation, Platform/IAM, Master Data & Product) API contract for NERP Enterprise V3."
         },
         paths = new Dictionary<string, object>
         {
@@ -183,7 +189,20 @@ public static class Program
             ["/api/v1/platform/legal-entities"] = new { get = new { summary = "List legal entities" }, post = new { summary = "Create legal entity" } },
             ["/api/v1/platform/branches"] = new { get = new { summary = "List branches" }, post = new { summary = "Create branch" } },
             ["/api/v1/platform/warehouses"] = new { get = new { summary = "List warehouses" }, post = new { summary = "Create warehouse" } },
-            ["/api/v1/platform/audit-logs"] = new { get = new { summary = "List append-only redacted tenant audit logs" } }
+            ["/api/v1/platform/audit-logs"] = new { get = new { summary = "List append-only redacted tenant audit logs" } },
+            ["/api/v1/masterdata/uoms"] = new { get = new { summary = "List UOMs" }, post = new { summary = "Create UOM" } },
+            ["/api/v1/masterdata/categories"] = new { get = new { summary = "List categories" }, post = new { summary = "Create category" } },
+            ["/api/v1/masterdata/brands"] = new { get = new { summary = "List brands" }, post = new { summary = "Create brand" } },
+            ["/api/v1/masterdata/products"] = new { get = new { summary = "List products" }, post = new { summary = "Create product" } },
+            ["/api/v1/masterdata/products/{productId}"] = new { put = new { summary = "Update product with optimistic concurrency" } },
+            ["/api/v1/masterdata/products/{productId}/conversions"] = new { post = new { summary = "Add UOM conversion" } },
+            ["/api/v1/masterdata/products/{productId}/barcodes"] = new { post = new { summary = "Assign product barcode" } },
+            ["/api/v1/masterdata/products/import-csv"] = new { post = new { summary = "Bulk import products from CSV" } },
+            ["/api/v1/masterdata/customers"] = new { get = new { summary = "List customers" }, post = new { summary = "Create customer" } },
+            ["/api/v1/masterdata/suppliers"] = new { get = new { summary = "List suppliers" }, post = new { summary = "Create supplier" } },
+            ["/api/v1/masterdata/price-lists"] = new { get = new { summary = "List price lists" }, post = new { summary = "Create price list" } },
+            ["/api/v1/masterdata/price-lists/{priceListId}/items"] = new { post = new { summary = "Add effective-dated price list item" } },
+            ["/api/v1/masterdata/price-lists/{priceListId}/resolve"] = new { get = new { summary = "Resolve effective unit price" } }
         }
     }, new JsonSerializerOptions { WriteIndented = true });
 }

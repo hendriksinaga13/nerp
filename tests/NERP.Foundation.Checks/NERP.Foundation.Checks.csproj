@@ -11,6 +11,7 @@
     <ProjectReference Include="..\..\src\NERP.BuildingBlocks.Application\NERP.BuildingBlocks.Application.csproj" />
     <ProjectReference Include="..\..\src\NERP.Modules.Platform\NERP.Modules.Platform.csproj" />
     <ProjectReference Include="..\..\src\NERP.Modules.Identity\NERP.Modules.Identity.csproj" />
+    <ProjectReference Include="..\..\src\NERP.Modules.MasterData\NERP.Modules.MasterData.csproj" />
     <ProjectReference Include="..\..\src\NERP.Api\NERP.Api.csproj" />
     <ProjectReference Include="..\..\src\NERP.Worker\NERP.Worker.csproj" />
   </ItemGroup>

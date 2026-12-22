@@ -11,6 +11,9 @@ public static class PermissionCodes
     public const string IamUserWrite = "iam:user:write";
     public const string IamRoleAssign = "iam:role:assign";
     public const string IamDeviceRevoke = "iam:device:revoke";
+    public const string MasterDataRead = "masterdata:read";
+    public const string MasterDataWrite = "masterdata:write";
+    public const string MasterDataImport = "masterdata:import";
 
     public static readonly IReadOnlyList<string> TenantAdminDefaults =
     [
@@ -20,7 +23,10 @@ public static class PermissionCodes
         IamUserRead,
         IamUserWrite,
         IamRoleAssign,
-        IamDeviceRevoke
+        IamDeviceRevoke,
+        MasterDataRead,
+        MasterDataWrite,
+        MasterDataImport
     ];
 }
 

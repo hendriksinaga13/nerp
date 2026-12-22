@@ -7,6 +7,7 @@ using NERP.BuildingBlocks.Application;
 using NERP.Domain.Shared;
 using NERP.Modules.Identity.Application;
 using NERP.Modules.Identity.Domain;
+using NERP.Modules.MasterData.Application;
 using NERP.Modules.Platform.Application;
 
 namespace NERP.Foundation.Checks;
@@ -18,25 +19,30 @@ public static class Program
 
     public static async Task<int> Main()
     {
-        Console.WriteLine("=== NERP Enterprise V3 — Phase 1 + Phase 2 Verification Suite ===");
+        Console.WriteLine("=== NERP Enterprise V3 — Phase 1 + Phase 2 + Phase 3 Verification Suite ===");
 
         // Phase 1 Architecture & Domain Checks
         RunCheck("ARCH-001: NERP.Domain.Shared has zero AspNetCore/EFCore/WPF/Api references", CheckDomainIsolation);
         RunCheck("ARCH-002: NERP.BuildingBlocks.Application does not depend on Api or Worker", CheckApplicationIsolation);
         RunCheck("ARCH-003: Money and Quantity never use float or double", CheckNoFloatingPointMoney);
         RunCheck("ARCH-004: Platform & Identity modules are strictly decoupled from each other and Api", CheckModuleDecoupling);
+        RunCheck("ARCH-005: MasterData module is strictly decoupled from Platform, Identity, Api, and Worker", CheckMasterDataDecoupling);
         RunCheck("DOM-001: Money enforces same currency and decimal precision", CheckMoneyInvariants);
         RunCheck("DOM-002: PagedRequest caps MaxPageSize and enforces sort allowlist", CheckPagedRequestInvariants);
         RunCheck("DOM-003: OutboxMessage preserves tenant and correlation identity", CheckOutboxMessageContract);
         RunCheck("SEC-001: AuditRedactor masks password, token, secret, and PII fields", CheckAuditRedaction);
         RunCheck("SQL-001: PostgreSQL Platform & IAM migrations enforce fail-closed RLS and append-only audit", CheckSqlRlsScripts);
+        RunCheck("SQL-002: PostgreSQL MasterData migration enforces fail-closed RLS and decimal-only money", CheckMasterDataSqlScript);
 
-        // Live HTTP Integration Checks (Phase 1 + Phase 2)
+        // Live HTTP Integration Checks (Phase 1 + Phase 2 + Phase 3)
         await RunAsyncCheck("API-001: Live HTTP /live, /ready, /health, /api/v1/system/info, /openapi/v1.json + CorrelationId", CheckPhase1ApiAsync);
         await RunAsyncCheck("SEC-002: Cross-tenant isolation + X-Tenant-Id header spoof rejection (403) + audit redaction", CheckCrossTenantAndSpoofingAsync);
         await RunAsyncCheck("SEC-003: Scoped RBAC permission & branch escalation denial (403)", CheckScopedRbacEscalationAsync);
         await RunAsyncCheck("SEC-004: Refresh token rotation + reuse detection revokes entire token family", CheckRefreshReuseDetectionAsync);
         await RunAsyncCheck("SEC-005: Remote device revocation immediately blocks API access & refresh", CheckRemoteDeviceRevocationAsync);
+        await RunAsyncCheck("MD-001: Product, UOM conversion, barcode, duplicate rejection (409), optimistic concurrency (409)", CheckMasterDataProductInvariantsAsync);
+        await RunAsyncCheck("MD-002: Customer, Supplier, Effective-dated Price List, and Cross-Tenant MasterData isolation", CheckMasterDataTenantAndPricingAsync);
+        await RunAsyncCheck("MD-003: CSV Bulk Import validation, duplicate skipping, and row-level error reporting", CheckMasterDataCsvImportAsync);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -303,6 +309,150 @@ public static class Program
         AssertTrue(refreshResp.StatusCode == HttpStatusCode.Unauthorized, "Revoked device refresh token must be rejected (401).");
     }
 
+    private static void CheckMasterDataDecoupling()
+    {
+        var refs = typeof(MasterDataService).Assembly.GetReferencedAssemblies().Select(a => a.Name ?? string.Empty).ToArray();
+        AssertTrue(!refs.Contains("NERP.Modules.Platform"), "MasterData must not reference Platform.");
+        AssertTrue(!refs.Contains("NERP.Modules.Identity"), "MasterData must not reference Identity.");
+        AssertTrue(!refs.Contains("NERP.Api"), "MasterData must not reference Api.");
+        AssertTrue(!refs.Contains("NERP.Worker"), "MasterData must not reference Worker.");
+    }
+
+    private static void CheckMasterDataSqlScript()
+    {
+        var repoRoot = FindRepoRoot();
+        var sql = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Modules.MasterData", "Persistence", "Migrations", "001_masterdata_schema_and_rls.sql"));
+        AssertTrue(sql.Contains("ENABLE ROW LEVEL SECURITY", StringComparison.Ordinal), "MasterData SQL missing ENABLE RLS.");
+        AssertTrue(sql.Contains("FORCE ROW LEVEL SECURITY", StringComparison.Ordinal), "MasterData SQL missing FORCE RLS.");
+        AssertTrue(sql.Contains("app.current_tenant_id", StringComparison.Ordinal), "MasterData SQL missing app.current_tenant_id.");
+        AssertTrue(!sql.Contains("DOUBLE PRECISION", StringComparison.OrdinalIgnoreCase) && !sql.Contains(" FLOAT", StringComparison.OrdinalIgnoreCase),
+            "MasterData SQL must not use FLOAT/DOUBLE.");
+    }
+
+    private static async Task CheckMasterDataProductInvariantsAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DIST-MD1", "PT MasterData 1", "admin_m1", "m1@dist.id", "MasterStrongPass!2026");
+        var admin = await host.LoginAsync("DIST-MD1", "admin_m1", "MasterStrongPass!2026", "dev-m1", "MD1 WPF");
+
+        var pcsId = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", admin.AccessToken, new { code = "PCS", name = "Pieces" });
+        var ctnId = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", admin.AccessToken, new { code = "CTN", name = "Carton" });
+        var catId = await host.PostAndGetIdAsync("/api/v1/masterdata/categories", admin.AccessToken, new { code = "FMCG", name = "Fast Moving" });
+        var brandId = await host.PostAndGetIdAsync("/api/v1/masterdata/brands", admin.AccessToken, new { code = "NAGA", name = "Naga Brand" });
+
+        var prodId = await host.PostAndGetIdAsync("/api/v1/masterdata/products", admin.AccessToken, new
+        {
+            sku = "SKU-001",
+            name = "Biskuit Naga 100g",
+            categoryId = catId,
+            brandId,
+            baseUomId = pcsId
+        });
+
+        // Duplicate SKU -> 409 Conflict
+        using var dupSku = await host.Client.SendAsync(host.AuthPost("/api/v1/masterdata/products", admin.AccessToken, new
+        {
+            sku = "SKU-001",
+            name = "Duplicate",
+            categoryId = catId,
+            brandId,
+            baseUomId = pcsId
+        }));
+        AssertTrue(dupSku.StatusCode == HttpStatusCode.Conflict, $"Expected 409 on duplicate SKU, got {(int)dupSku.StatusCode}.");
+
+        // UOM conversion: 1 CTN = 24 PCS
+        using var convResp = await host.Client.SendAsync(host.AuthPost($"/api/v1/masterdata/products/{prodId}/conversions", admin.AccessToken, new
+        {
+            fromUomId = ctnId,
+            toUomId = pcsId,
+            factor = 24m
+        }));
+        AssertTrue(convResp.StatusCode == HttpStatusCode.Created, "UOM conversion creation failed.");
+
+        // Barcode + Duplicate Barcode -> 409 Conflict
+        using var bc1 = await host.Client.SendAsync(host.AuthPost($"/api/v1/masterdata/products/{prodId}/barcodes", admin.AccessToken, new { uomId = pcsId, barcode = "8991234567890", isPrimary = true }));
+        AssertTrue(bc1.StatusCode == HttpStatusCode.Created, "Barcode creation failed.");
+        using var bc2 = await host.Client.SendAsync(host.AuthPost($"/api/v1/masterdata/products/{prodId}/barcodes", admin.AccessToken, new { uomId = pcsId, barcode = "8991234567890", isPrimary = false }));
+        AssertTrue(bc2.StatusCode == HttpStatusCode.Conflict, "Duplicate barcode must return 409 Conflict.");
+
+        // Optimistic concurrency update: expectedVersion=0 succeeds -> version=1; stale expectedVersion=0 fails -> 409 Conflict
+        using var updOk = await host.Client.SendAsync(host.AuthPut($"/api/v1/masterdata/products/{prodId}", admin.AccessToken, new { name = "Biskuit Naga 100g Revised", expectedVersion = 0L }));
+        AssertTrue(updOk.StatusCode == HttpStatusCode.OK, "Optimistic update v0->v1 failed.");
+        using var updStale = await host.Client.SendAsync(host.AuthPut($"/api/v1/masterdata/products/{prodId}", admin.AccessToken, new { name = "Stale Overwrite", expectedVersion = 0L }));
+        AssertTrue(updStale.StatusCode == HttpStatusCode.Conflict, "Stale optimistic update must return 409 Conflict.");
+    }
+
+    private static async Task CheckMasterDataTenantAndPricingAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DIST-T1", "PT Tenant 1", "admin_t1", "t1@dist.id", "Tenant1StrongPass!2026");
+        await host.ProvisionTenantAsync("DIST-T2", "PT Tenant 2", "admin_t2", "t2@dist.id", "Tenant2StrongPass!2026");
+        var t1 = await host.LoginAsync("DIST-T1", "admin_t1", "Tenant1StrongPass!2026", "dev-t1", "T1 WPF");
+        var t2 = await host.LoginAsync("DIST-T2", "admin_t2", "Tenant2StrongPass!2026", "dev-t2", "T2 WPF");
+
+        // Setup T1 product, customer, supplier, effective-dated price list
+        var pcs1 = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", t1.AccessToken, new { code = "PCS", name = "Pieces" });
+        var cat1 = await host.PostAndGetIdAsync("/api/v1/masterdata/categories", t1.AccessToken, new { code = "GEN", name = "General" });
+        var br1 = await host.PostAndGetIdAsync("/api/v1/masterdata/brands", t1.AccessToken, new { code = "BRD", name = "Brand" });
+        var prod1 = await host.PostAndGetIdAsync("/api/v1/masterdata/products", t1.AccessToken, new { sku = "SHARED-SKU", name = "T1 Secret SKU", categoryId = cat1, brandId = br1, baseUomId = pcs1 });
+
+        await host.PostAndGetIdAsync("/api/v1/masterdata/customers", t1.AccessToken, new { code = "CUST-01", name = "Toko Maju", taxId = "01.222.333.4-555.000", territoryCode = "JKT-BARAT", creditLimitAmount = 50000000m, currencyCode = "IDR", paymentTermsDays = 30 });
+        await host.PostAndGetIdAsync("/api/v1/masterdata/suppliers", t1.AccessToken, new { code = "SUP-01", name = "PT Pabrik Utama", taxId = (string?)null, currencyCode = "IDR", paymentTermsDays = 45 });
+
+        var pl1 = await host.PostAndGetIdAsync("/api/v1/masterdata/price-lists", t1.AccessToken, new { code = "WHOLESALE", name = "Harga Grosir", currencyCode = "IDR", isDefault = true });
+        var jan1 = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+        var jul1 = new DateTimeOffset(2026, 7, 1, 0, 0, 0, TimeSpan.Zero);
+        await host.PostAndGetIdAsync($"/api/v1/masterdata/price-lists/{pl1}/items", t1.AccessToken, new { productId = prod1, uomId = pcs1, unitPrice = 10000m, validFromUtc = jan1, validToUtc = jul1 });
+        await host.PostAndGetIdAsync($"/api/v1/masterdata/price-lists/{pl1}/items", t1.AccessToken, new { productId = prod1, uomId = pcs1, unitPrice = 11500m, validFromUtc = jul1, validToUtc = (DateTimeOffset?)null });
+
+        using var priceFebResp = await host.Client.SendAsync(host.AuthGet($"/api/v1/masterdata/price-lists/{pl1}/resolve?productId={prod1}&asOfUtc=2026-02-15T00:00:00Z", t1.AccessToken));
+        AssertTrue(priceFebResp.StatusCode == HttpStatusCode.OK, "Resolve Feb price failed.");
+        var febAmount = (await priceFebResp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("unitPrice").GetProperty("amount").GetDecimal();
+        AssertTrue(febAmount == 10000m, $"Expected 10000 in Feb, got {febAmount}.");
+
+        using var priceAugResp = await host.Client.SendAsync(host.AuthGet($"/api/v1/masterdata/price-lists/{pl1}/resolve?productId={prod1}&asOfUtc=2026-08-15T00:00:00Z", t1.AccessToken));
+        AssertTrue(priceAugResp.StatusCode == HttpStatusCode.OK, "Resolve Aug price failed.");
+        var augAmount = (await priceAugResp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("unitPrice").GetProperty("amount").GetDecimal();
+        AssertTrue(augAmount == 11500m, $"Expected 11500 in Aug, got {augAmount}.");
+
+        // Cross-tenant isolation: T2 sees 0 products/customers from T1, AND T2 can independently create the same SKU code!
+        using var t2Prods = await host.Client.SendAsync(host.AuthGet("/api/v1/masterdata/products", t2.AccessToken));
+        var t2ProdJson = await t2Prods.Content.ReadAsStringAsync();
+        AssertTrue(!t2ProdJson.Contains("T1 Secret SKU", StringComparison.Ordinal), "CROSS-TENANT LEAK: T2 saw T1 product!");
+
+        var pcs2 = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", t2.AccessToken, new { code = "PCS", name = "Pieces" });
+        var cat2 = await host.PostAndGetIdAsync("/api/v1/masterdata/categories", t2.AccessToken, new { code = "GEN", name = "General" });
+        var br2 = await host.PostAndGetIdAsync("/api/v1/masterdata/brands", t2.AccessToken, new { code = "BRD", name = "Brand" });
+        await host.PostAndGetIdAsync("/api/v1/masterdata/products", t2.AccessToken, new { sku = "SHARED-SKU", name = "T2 Own SKU", categoryId = cat2, brandId = br2, baseUomId = pcs2 });
+    }
+
+    private static async Task CheckMasterDataCsvImportAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DIST-CSV", "PT CSV Test", "admin_csv", "csv@dist.id", "CsvStrongPass!2026");
+        var admin = await host.LoginAsync("DIST-CSV", "admin_csv", "CsvStrongPass!2026", "dev-csv", "CSV WPF");
+
+        await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", admin.AccessToken, new { code = "PCS", name = "Pieces" });
+        await host.PostAndGetIdAsync("/api/v1/masterdata/categories", admin.AccessToken, new { code = "BEV", name = "Beverage" });
+        await host.PostAndGetIdAsync("/api/v1/masterdata/brands", admin.AccessToken, new { code = "NAGA", name = "Naga" });
+
+        const string csv = """
+            sku,name,category_code,brand_code,base_uom_code,barcode
+            BEV-001,Teh Naga 350ml,BEV,NAGA,PCS,8990001000011
+            BEV-001,Duplicate Teh Naga,BEV,NAGA,PCS,8990001000012
+            BEV-002,Kopi Naga 250ml,BEV,NAGA,PCS,8990001000028
+            BEV-BAD,Bad Category Row,UNKNOWN_CAT,NAGA,PCS,8990001000099
+            """;
+
+        using var resp = await host.Client.SendAsync(host.AuthPost("/api/v1/masterdata/products/import-csv", admin.AccessToken, new { csvContent = csv }));
+        AssertTrue(resp.StatusCode == HttpStatusCode.OK, $"CSV import failed with {(int)resp.StatusCode}.");
+        var summary = await resp.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(summary.GetProperty("totalRows").GetInt32() == 4, "Expected 4 total CSV rows.");
+        AssertTrue(summary.GetProperty("importedCount").GetInt32() == 2, "Expected 2 imported products.");
+        AssertTrue(summary.GetProperty("skippedDuplicatesCount").GetInt32() == 1, "Expected 1 skipped duplicate SKU.");
+        AssertTrue(summary.GetProperty("errorCount").GetInt32() == 1, "Expected 1 row error for unknown category.");
+    }
+
     private static string FindRepoRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
@@ -400,6 +550,20 @@ public static class Program
             var req = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(payload) };
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
             return req;
+        }
+
+        public HttpRequestMessage AuthPut(string path, string accessToken, object payload)
+        {
+            var req = new HttpRequestMessage(HttpMethod.Put, path) { Content = JsonContent.Create(payload) };
+            req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+            return req;
+        }
+
+        public async Task<Guid> PostAndGetIdAsync(string path, string accessToken, object payload)
+        {
+            using var resp = await Client.SendAsync(AuthPost(path, accessToken, payload));
+            AssertTrue(resp.StatusCode == HttpStatusCode.Created, $"POST {path} returned {(int)resp.StatusCode}.");
+            return (await resp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
         }
 
         public async ValueTask DisposeAsync()
