@@ -186,7 +186,7 @@ public static class Program
         {
             product = "NERP Enterprise V3",
             service = "NERP.Api",
-            version = "3.0.0-alpha.10",
+            version = "3.0.0-rc.1",
             architecture = "Modular Monolith",
             modules = new[] { "NERP.Modules.Platform", "NERP.Modules.Identity", "NERP.Modules.MasterData", "NERP.Modules.Inventory", "NERP.Modules.Procurement", "NERP.Modules.Sales", "NERP.Modules.Finance", "NERP.Modules.Warehouse", "NERP.Modules.Distribution", "NERP.Modules.SfaSync", "NERP.Modules.ComplianceAndPromotions", "NERP.Modules.IntegrationsAndBi" },
             stack = new
