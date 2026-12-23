@@ -1,0 +1,50 @@
+name: NERP V3 (.NET 8) CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "NERP.sln"
+      - "NERP.Windows.sln"
+      - "global.json"
+      - "Directory.Build.props"
+      - "Directory.Packages.props"
+      - "src/**"
+      - "tests/**"
+      - ".github/workflows/dotnet-v3-ci.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "NERP.sln"
+      - "NERP.Windows.sln"
+      - "global.json"
+      - "Directory.Build.props"
+      - "Directory.Packages.props"
+      - "src/**"
+      - "tests/**"
+      - ".github/workflows/dotnet-v3-ci.yml"
+
+jobs:
+  build-and-verify-linux:
+    name: Build & Verify NERP.sln (.NET 8 Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Build Cross-Platform Solution
+        run: dotnet build NERP.sln --configuration Release
+      - name: Run Phase 1 Foundation Verification
+        run: dotnet run --project tests/NERP.Foundation.Checks/NERP.Foundation.Checks.csproj --configuration Release --no-build
+
+  build-wpf-windows:
+    name: Build NERP.Windows.sln (WPF Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Build Windows Solution including WPF
+        run: dotnet build NERP.Windows.sln --configuration Release

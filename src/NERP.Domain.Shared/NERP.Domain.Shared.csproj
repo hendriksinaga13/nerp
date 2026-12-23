@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>NERP.Domain.Shared</RootNamespace>
+    <AssemblyName>NERP.Domain.Shared</AssemblyName>
+  </PropertyGroup>
+</Project>

@@ -1,0 +1,3 @@
+Installable skill: .agents/skills/nerp-enterprise-v3-full-production/SKILL.md
+Permanent workspace rules: .agents/rules/nerp-architecture.md
+Start here: README-INSTALASI.md and prompts/00-project-initialization.md

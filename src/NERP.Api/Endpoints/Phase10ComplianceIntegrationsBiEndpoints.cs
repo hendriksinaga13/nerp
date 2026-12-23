@@ -1,0 +1,217 @@
+using NERP.Api.Middleware;
+using NERP.Modules.ComplianceAndPromotions.Application;
+using NERP.Modules.ComplianceAndPromotions.Domain;
+using NERP.Modules.Identity.Application;
+using NERP.Modules.Identity.Domain;
+using NERP.Modules.IntegrationsAndBi.Application;
+using NERP.Modules.IntegrationsAndBi.Domain;
+
+namespace NERP.Api.Endpoints;
+
+public sealed record CreateTaxRuleRequest(
+    string Code,
+    string Name,
+    TaxRuleType TaxType,
+    decimal RatePercent,
+    decimal DppFactorNumerator,
+    decimal DppFactorDenominator,
+    DateTimeOffset EffectiveFromUtc,
+    DateTimeOffset? EffectiveToUtc);
+
+public sealed record IssueFakturPajakRequest(
+    string NsfpNumber,
+    string SourceInvoiceNumber,
+    string SellerNpwp,
+    string BuyerNpwp,
+    string BuyerName,
+    decimal TaxBaseAmount,
+    DateTimeOffset TransactionDateUtc,
+    string? PphRuleCode);
+
+public sealed record CreatePromotionRequest(
+    string Code,
+    string Name,
+    PromotionType PromoType,
+    int Priority,
+    bool IsStackable,
+    decimal DiscountValue,
+    int BuyQuantity,
+    int FreeQuantity,
+    decimal MinOrderAmount,
+    decimal BudgetCap,
+    DateTimeOffset EffectiveFromUtc,
+    DateTimeOffset EffectiveToUtc);
+
+public sealed record EvaluatePromotionsRequest(
+    decimal UnitPrice,
+    int Quantity,
+    DateTimeOffset OrderDateUtc,
+    bool CommitBudgetUsage = true);
+
+public sealed record RegisterWebhookRequest(
+    string Name,
+    string TargetUrl,
+    string SigningSecret,
+    IReadOnlyList<string> EventTypes,
+    int MaxRetries = 3,
+    int BaseBackoffSeconds = 30);
+
+public sealed record EnqueueWebhookEventRequest(string EventType, string PayloadJson);
+public sealed record RecordWebhookAttemptRequest(bool Succeeded, string? ErrorMessage);
+public sealed record InboundConnectorRequest(string SourceSystem, string ExternalEventId, string EventType, string PayloadJson);
+
+public static class Phase10ComplianceIntegrationsBiEndpoints
+{
+    public static void MapPhase10Endpoints(this RouteGroupBuilder v1)
+    {
+        var tax = v1.MapGroup("/tax");
+
+        tax.MapPost("/rules", (HttpContext http, CreateTaxRuleRequest req, CompliancePromotionsService svc) =>
+            WithAuth(http, PermissionCodes.TaxManage, p =>
+            {
+                var res = svc.CreateTaxRule(
+                    p.TenantId, req.Code, req.Name, req.TaxType, req.RatePercent,
+                    req.DppFactorNumerator, req.DppFactorDenominator, req.EffectiveFromUtc, req.EffectiveToUtc);
+                return res.IsSuccess ? Results.Ok(res.Value) : Problem(http, StatusCodes.Status400BadRequest, res.Error!.Code, res.Error.Message);
+            }));
+
+        tax.MapPost("/faktur-pajak", (HttpContext http, IssueFakturPajakRequest req, CompliancePromotionsService svc) =>
+            WithAuth(http, PermissionCodes.TaxManage, p =>
+            {
+                var res = svc.IssueFakturPajak(
+                    p.TenantId, req.NsfpNumber, req.SourceInvoiceNumber, req.SellerNpwp,
+                    req.BuyerNpwp, req.BuyerName, req.TaxBaseAmount, req.TransactionDateUtc, req.PphRuleCode);
+                if (!res.IsSuccess)
+                {
+                    var code = res.Error!.Code.Contains("duplicate", StringComparison.OrdinalIgnoreCase)
+                        ? StatusCodes.Status409Conflict
+                        : StatusCodes.Status400BadRequest;
+                    return Problem(http, code, res.Error.Code, res.Error.Message);
+                }
+                return Results.Ok(res.Value);
+            }));
+
+        tax.MapGet("/faktur-pajak/export/coretax.csv", (HttpContext http, CompliancePromotionsService svc) =>
+            WithAuth(http, PermissionCodes.TaxExport, p =>
+            {
+                var res = svc.ExportCoretaxCsv(p.TenantId);
+                return Results.Text(res.Value!, "text/csv");
+            }));
+
+        tax.MapGet("/faktur-pajak/export/coretax.xml", (HttpContext http, CompliancePromotionsService svc) =>
+            WithAuth(http, PermissionCodes.TaxExport, p =>
+            {
+                var res = svc.ExportCoretaxXml(p.TenantId);
+                return Results.Text(res.Value!, "application/xml");
+            }));
+
+        var promo = v1.MapGroup("/promotions");
+
+        promo.MapPost("", (HttpContext http, CreatePromotionRequest req, CompliancePromotionsService svc) =>
+            WithAuth(http, PermissionCodes.PromoManage, p =>
+            {
+                var res = svc.CreatePromotion(
+                    p.TenantId, req.Code, req.Name, req.PromoType, req.Priority, req.IsStackable,
+                    req.DiscountValue, req.BuyQuantity, req.FreeQuantity, req.MinOrderAmount,
+                    req.BudgetCap, req.EffectiveFromUtc, req.EffectiveToUtc);
+                if (!res.IsSuccess)
+                {
+                    var code = res.Error!.Code.Contains("duplicate", StringComparison.OrdinalIgnoreCase)
+                        ? StatusCodes.Status409Conflict
+                        : StatusCodes.Status400BadRequest;
+                    return Problem(http, code, res.Error.Code, res.Error.Message);
+                }
+                return Results.Ok(res.Value);
+            }));
+
+        promo.MapPost("/evaluate", (HttpContext http, EvaluatePromotionsRequest req, CompliancePromotionsService svc) =>
+            WithAuth(http, PermissionCodes.PromoEvaluate, p =>
+            {
+                var res = svc.EvaluateAndApplyPromotions(p.TenantId, req.UnitPrice, req.Quantity, req.OrderDateUtc, req.CommitBudgetUsage);
+                return res.IsSuccess ? Results.Ok(res.Value) : Problem(http, StatusCodes.Status400BadRequest, res.Error!.Code, res.Error.Message);
+            }));
+
+        var integrations = v1.MapGroup("/integrations");
+
+        integrations.MapPost("/webhooks/subscriptions", (HttpContext http, RegisterWebhookRequest req, IntegrationsBiService svc) =>
+            WithAuth(http, PermissionCodes.IntegrationsManage, p =>
+            {
+                var res = svc.RegisterWebhookSubscription(p.TenantId, req.Name, req.TargetUrl, req.SigningSecret, req.EventTypes, req.MaxRetries, req.BaseBackoffSeconds);
+                return res.IsSuccess ? Results.Ok(res.Value) : Problem(http, StatusCodes.Status400BadRequest, res.Error!.Code, res.Error.Message);
+            }));
+
+        integrations.MapPost("/webhooks/events", (HttpContext http, EnqueueWebhookEventRequest req, IntegrationsBiService svc) =>
+            WithAuth(http, PermissionCodes.IntegrationsManage, p =>
+            {
+                var res = svc.EnqueueOutboundEvent(p.TenantId, req.EventType, req.PayloadJson);
+                return Results.Ok(res.Value);
+            }));
+
+        integrations.MapPost("/webhooks/deliveries/{deliveryId:guid}/attempt", (HttpContext http, Guid deliveryId, RecordWebhookAttemptRequest req, IntegrationsBiService svc) =>
+            WithAuth(http, PermissionCodes.IntegrationsManage, p =>
+            {
+                var res = svc.RecordDeliveryAttempt(p.TenantId, deliveryId, req.Succeeded, req.ErrorMessage);
+                if (!res.IsSuccess)
+                {
+                    var status = res.Error!.Code.Contains("not_found", StringComparison.OrdinalIgnoreCase)
+                        ? StatusCodes.Status404NotFound
+                        : StatusCodes.Status409Conflict;
+                    return Problem(http, status, res.Error.Code, res.Error.Message);
+                }
+                return Results.Ok(res.Value);
+            }));
+
+        integrations.MapPost("/webhooks/deliveries/{deliveryId:guid}/replay", (HttpContext http, Guid deliveryId, IntegrationsBiService svc) =>
+            WithAuth(http, PermissionCodes.IntegrationsManage, p =>
+            {
+                var res = svc.ReplayDeadLetterDelivery(p.TenantId, deliveryId);
+                return res.IsSuccess ? Results.Ok(res.Value) : Problem(http, StatusCodes.Status409Conflict, res.Error!.Code, res.Error.Message);
+            }));
+
+        integrations.MapPost("/inbound", (HttpContext http, InboundConnectorRequest req, IntegrationsBiService svc) =>
+            WithAuth(http, PermissionCodes.IntegrationsManage, p =>
+            {
+                var res = svc.IngestInboundEvent(p.TenantId, req.SourceSystem, req.ExternalEventId, req.EventType, req.PayloadJson);
+                return res.IsSuccess ? Results.Ok(res.Value) : Problem(http, StatusCodes.Status400BadRequest, res.Error!.Code, res.Error.Message);
+            }));
+
+        var bi = v1.MapGroup("/bi");
+
+        bi.MapPost("/reports/executive-snapshot", (HttpContext http, ExecutiveKpiInput req, IntegrationsBiService svc) =>
+            WithAuth(http, PermissionCodes.BiReportRead, p =>
+            {
+                if (req.BranchId.HasValue && !ScopedAuthorizationEvaluator.IsAuthorized(p, PermissionCodes.BiReportRead, p.TenantId, targetBranchId: req.BranchId))
+                {
+                    return Problem(http, StatusCodes.Status403Forbidden, "FORBIDDEN_BRANCH_SCOPE", "User is not authorized for the requested branch scope.");
+                }
+
+                var res = svc.GenerateExecutiveSnapshot(p.TenantId, p.UserId, req);
+                return res.IsSuccess ? Results.Ok(res.Value) : Problem(http, StatusCodes.Status400BadRequest, res.Error!.Code, res.Error.Message);
+            }));
+
+        bi.MapGet("/reports/lineage", (HttpContext http, IntegrationsBiService svc) =>
+            WithAuth(http, PermissionCodes.BiReportRead, p => Results.Ok(svc.ListReportLineages(p.TenantId))));
+    }
+
+    private static IResult WithAuth(HttpContext http, string permission, Func<AuthenticatedPrincipal, IResult> action)
+    {
+        var principal = http.GetNerpPrincipal();
+        if (principal is null)
+            return Problem(http, StatusCodes.Status401Unauthorized, "AUTH_REQUIRED", "Authentication is required.");
+
+        if (!ScopedAuthorizationEvaluator.IsAuthorized(principal, permission, principal.TenantId))
+            return Problem(http, StatusCodes.Status403Forbidden, "FORBIDDEN", $"Missing '{permission}' permission.");
+
+        return action(principal);
+    }
+
+    private static IResult Problem(HttpContext http, int statusCode, string code, string detail) =>
+        Results.Json(new
+        {
+            type = $"https://nerp.internal/errors/{code.ToLowerInvariant()}",
+            title = code,
+            status = statusCode,
+            detail,
+            correlationId = http.TraceIdentifier
+        }, statusCode: statusCode, contentType: "application/problem+json");
+}

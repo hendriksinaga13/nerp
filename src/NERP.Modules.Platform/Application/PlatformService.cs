@@ -1,0 +1,204 @@
+using NERP.Domain.Shared;
+using NERP.Modules.Platform.Domain;
+
+namespace NERP.Modules.Platform.Application;
+
+public interface IPlatformRepository
+{
+    Task<Tenant?> GetTenantByCodeAsync(string code, CancellationToken cancellationToken = default);
+    Task<Tenant?> GetTenantByIdAsync(Guid tenantId, CancellationToken cancellationToken = default);
+    Task AddTenantAsync(Tenant tenant, CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<LegalEntity>> ListLegalEntitiesAsync(Guid tenantId, CancellationToken cancellationToken = default);
+    Task<LegalEntity?> GetLegalEntityAsync(Guid tenantId, Guid legalEntityId, CancellationToken cancellationToken = default);
+    Task AddLegalEntityAsync(LegalEntity legalEntity, CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<Branch>> ListBranchesAsync(Guid tenantId, Guid? legalEntityId, CancellationToken cancellationToken = default);
+    Task<Branch?> GetBranchAsync(Guid tenantId, Guid branchId, CancellationToken cancellationToken = default);
+    Task AddBranchAsync(Branch branch, CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<Warehouse>> ListWarehousesAsync(Guid tenantId, Guid? branchId, CancellationToken cancellationToken = default);
+    Task AddWarehouseAsync(Warehouse warehouse, CancellationToken cancellationToken = default);
+
+    Task AppendAuditLogAsync(AuditLogEntry entry, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<AuditLogEntry>> ListAuditLogsAsync(Guid tenantId, int limit, CancellationToken cancellationToken = default);
+}
+
+public sealed record AuditContext(Guid TenantId, Guid? ActorUserId, string? DeviceId, string CorrelationId, string? IpAddress);
+
+public sealed class PlatformService(IPlatformRepository repository, IClock clock)
+{
+    public async Task<Result<Tenant>> ProvisionTenantAsync(
+        string code,
+        string name,
+        string createdBy,
+        string isolationTier = "SHARED_RLS",
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(name))
+        {
+            return Result<Tenant>.Failure("PLATFORM_INVALID_TENANT", "Tenant code and name are required.");
+        }
+
+        var normalizedCode = code.Trim().ToUpperInvariant();
+        var existing = await repository.GetTenantByCodeAsync(normalizedCode, cancellationToken);
+        if (existing is not null)
+        {
+            return Result<Tenant>.Success(existing);
+        }
+
+        var tenant = new Tenant(
+            Guid.NewGuid(),
+            normalizedCode,
+            name.Trim(),
+            isolationTier,
+            true,
+            0,
+            clock.UtcNow,
+            createdBy);
+
+        await repository.AddTenantAsync(tenant, cancellationToken);
+        return Result<Tenant>.Success(tenant);
+    }
+
+    public Task<Tenant?> ResolveTenantByCodeAsync(string code, CancellationToken cancellationToken = default) =>
+        repository.GetTenantByCodeAsync(code.Trim().ToUpperInvariant(), cancellationToken);
+
+    public async Task<Result<LegalEntity>> CreateLegalEntityAsync(
+        AuditContext ctx,
+        string code,
+        string name,
+        string? taxId,
+        string baseCurrency,
+        string createdBy,
+        CancellationToken cancellationToken = default)
+    {
+        if (ctx.TenantId == Guid.Empty)
+        {
+            return Result<LegalEntity>.Failure("TENANT_REQUIRED", "Authenticated tenant context is required.");
+        }
+
+        if (string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(name))
+        {
+            return Result<LegalEntity>.Failure("PLATFORM_INVALID_LEGAL_ENTITY", "Legal entity code and name are required.");
+        }
+
+        var entity = new LegalEntity(
+            Guid.NewGuid(),
+            ctx.TenantId,
+            code.Trim().ToUpperInvariant(),
+            name.Trim(),
+            taxId?.Trim(),
+            string.IsNullOrWhiteSpace(baseCurrency) ? "IDR" : baseCurrency.Trim().ToUpperInvariant(),
+            true,
+            0,
+            clock.UtcNow,
+            createdBy);
+
+        await repository.AddLegalEntityAsync(entity, cancellationToken);
+        await RecordAuditAsync(ctx, "platform.legal_entity.created", "LegalEntity", entity.Id.ToString(), null, AuditRedactor.RedactObject(entity), null, cancellationToken);
+        return Result<LegalEntity>.Success(entity);
+    }
+
+    public async Task<Result<Branch>> CreateBranchAsync(
+        AuditContext ctx,
+        Guid legalEntityId,
+        string code,
+        string name,
+        string timezoneIana,
+        string createdBy,
+        CancellationToken cancellationToken = default)
+    {
+        var legalEntity = await repository.GetLegalEntityAsync(ctx.TenantId, legalEntityId, cancellationToken);
+        if (legalEntity is null)
+        {
+            return Result<Branch>.Failure("PLATFORM_LEGAL_ENTITY_NOT_FOUND", "Legal entity not found in tenant scope.");
+        }
+
+        var branch = new Branch(
+            Guid.NewGuid(),
+            ctx.TenantId,
+            legalEntity.Id,
+            code.Trim().ToUpperInvariant(),
+            name.Trim(),
+            string.IsNullOrWhiteSpace(timezoneIana) ? "Asia/Jakarta" : timezoneIana.Trim(),
+            true,
+            0,
+            clock.UtcNow,
+            createdBy);
+
+        await repository.AddBranchAsync(branch, cancellationToken);
+        await RecordAuditAsync(ctx, "platform.branch.created", "Branch", branch.Id.ToString(), null, AuditRedactor.RedactObject(branch), null, cancellationToken);
+        return Result<Branch>.Success(branch);
+    }
+
+    public async Task<Result<Warehouse>> CreateWarehouseAsync(
+        AuditContext ctx,
+        Guid branchId,
+        string code,
+        string name,
+        string createdBy,
+        CancellationToken cancellationToken = default)
+    {
+        var branch = await repository.GetBranchAsync(ctx.TenantId, branchId, cancellationToken);
+        if (branch is null)
+        {
+            return Result<Warehouse>.Failure("PLATFORM_BRANCH_NOT_FOUND", "Branch not found in tenant scope.");
+        }
+
+        var warehouse = new Warehouse(
+            Guid.NewGuid(),
+            ctx.TenantId,
+            branch.Id,
+            code.Trim().ToUpperInvariant(),
+            name.Trim(),
+            true,
+            0,
+            clock.UtcNow,
+            createdBy);
+
+        await repository.AddWarehouseAsync(warehouse, cancellationToken);
+        await RecordAuditAsync(ctx, "platform.warehouse.created", "Warehouse", warehouse.Id.ToString(), null, AuditRedactor.RedactObject(warehouse), null, cancellationToken);
+        return Result<Warehouse>.Success(warehouse);
+    }
+
+    public Task<IReadOnlyList<LegalEntity>> ListLegalEntitiesAsync(Guid tenantId, CancellationToken cancellationToken = default) =>
+        repository.ListLegalEntitiesAsync(tenantId, cancellationToken);
+
+    public Task<IReadOnlyList<Branch>> ListBranchesAsync(Guid tenantId, Guid? legalEntityId = null, CancellationToken cancellationToken = default) =>
+        repository.ListBranchesAsync(tenantId, legalEntityId, cancellationToken);
+
+    public Task<IReadOnlyList<Warehouse>> ListWarehousesAsync(Guid tenantId, Guid? branchId = null, CancellationToken cancellationToken = default) =>
+        repository.ListWarehousesAsync(tenantId, branchId, cancellationToken);
+
+    public Task<IReadOnlyList<AuditLogEntry>> ListAuditLogsAsync(Guid tenantId, int limit = 100, CancellationToken cancellationToken = default) =>
+        repository.ListAuditLogsAsync(tenantId, Math.Clamp(limit, 1, 500), cancellationToken);
+
+    public Task RecordAuditAsync(
+        AuditContext ctx,
+        string action,
+        string entityType,
+        string entityId,
+        string? beforeJson,
+        string? afterJson,
+        string? reason,
+        CancellationToken cancellationToken = default)
+    {
+        var entry = new AuditLogEntry(
+            Guid.NewGuid(),
+            ctx.TenantId,
+            ctx.ActorUserId,
+            ctx.DeviceId,
+            ctx.CorrelationId,
+            action,
+            entityType,
+            entityId,
+            AuditRedactor.RedactJson(beforeJson),
+            AuditRedactor.RedactJson(afterJson),
+            reason,
+            ctx.IpAddress,
+            clock.UtcNow);
+
+        return repository.AppendAuditLogAsync(entry, cancellationToken);
+    }
+}

@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>NERP.Foundation.Checks</RootNamespace>
+    <AssemblyName>NERP.Foundation.Checks</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="..\..\src\NERP.Domain.Shared\NERP.Domain.Shared.csproj" />
+    <ProjectReference Include="..\..\src\NERP.BuildingBlocks.Application\NERP.BuildingBlocks.Application.csproj" />
+    <ProjectReference Include="..\..\src\NERP.Modules.Platform\NERP.Modules.Platform.csproj" />
+    <ProjectReference Include="..\..\src\NERP.Modules.Identity\NERP.Modules.Identity.csproj" />
+    <ProjectReference Include="..\..\src\NERP.Modules.MasterData\NERP.Modules.MasterData.csproj" />
+    <ProjectReference Include="..\..\src\NERP.Modules.Inventory\NERP.Modules.Inventory.csproj" />
+    <ProjectReference Include="..\..\src\NERP.Modules.Procurement\NERP.Modules.Procurement.csproj" />
+    <ProjectReference Include="..\..\src\NERP.Modules.Sales\NERP.Modules.Sales.csproj" />
+    <ProjectReference Include="..\..\src\NERP.Modules.Finance\NERP.Modules.Finance.csproj" />
+    <ProjectReference Include="..\..\src\NERP.Modules.Warehouse\NERP.Modules.Warehouse.csproj" />
+    <ProjectReference Include="..\..\src\NERP.Modules.Distribution\NERP.Modules.Distribution.csproj" />
+    <ProjectReference Include="..\..\src\NERP.Modules.SfaSync\NERP.Modules.SfaSync.csproj" />
+    <ProjectReference Include="..\..\src\NERP.Modules.ComplianceAndPromotions\NERP.Modules.ComplianceAndPromotions.csproj" />
+    <ProjectReference Include="..\..\src\NERP.Modules.IntegrationsAndBi\NERP.Modules.IntegrationsAndBi.csproj" />
+    <ProjectReference Include="..\..\src\NERP.Api\NERP.Api.csproj" />
+    <ProjectReference Include="..\..\src\NERP.Worker\NERP.Worker.csproj" />
+  </ItemGroup>
+</Project>

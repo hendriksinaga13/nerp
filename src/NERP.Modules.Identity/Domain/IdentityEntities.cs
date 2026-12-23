@@ -1,0 +1,189 @@
+using NERP.Domain.Shared;
+
+namespace NERP.Modules.Identity.Domain;
+
+public static class PermissionCodes
+{
+    public const string PlatformOrgRead = "platform:org:read";
+    public const string PlatformOrgWrite = "platform:org:write";
+    public const string PlatformAuditRead = "platform:audit:read";
+    public const string IamUserRead = "iam:user:read";
+    public const string IamUserWrite = "iam:user:write";
+    public const string IamRoleAssign = "iam:role:assign";
+    public const string IamDeviceRevoke = "iam:device:revoke";
+    public const string MasterDataRead = "masterdata:read";
+    public const string MasterDataWrite = "masterdata:write";
+    public const string MasterDataImport = "masterdata:import";
+    public const string InventoryRead = "inventory:read";
+    public const string InventoryPost = "inventory:post";
+    public const string InventoryReserve = "inventory:reserve";
+    public const string InventoryTransfer = "inventory:transfer";
+    public const string InventoryAdjust = "inventory:adjust";
+    public const string InventoryReverse = "inventory:reverse";
+    public const string InventoryNegativeOverride = "inventory:negative:override";
+    public const string ProcurementRead = "procurement:read";
+    public const string ProcurementPrWrite = "procurement:pr:write";
+    public const string ProcurementPoWrite = "procurement:po:write";
+    public const string ProcurementPoApprove = "procurement:po:approve";
+    public const string ProcurementGrnPost = "procurement:grn:post";
+    public const string ProcurementInvoicePost = "procurement:invoice:post";
+    public const string ProcurementVarianceApprove = "procurement:variance:approve";
+    public const string ProcurementReturnPost = "procurement:return:post";
+    public const string SalesRead = "sales:read";
+    public const string SalesQuotationWrite = "sales:quotation:write";
+    public const string SalesOrderWrite = "sales:order:write";
+    public const string SalesDiscountApprove = "sales:discount:approve";
+    public const string SalesCreditOverride = "sales:credit:override";
+    public const string SalesDeliveryPost = "sales:delivery:post";
+    public const string SalesInvoicePost = "sales:invoice:post";
+    public const string SalesReturnPost = "sales:return:post";
+    public const string FinanceRead = "finance:read";
+    public const string FinanceCoaWrite = "finance:coa:write";
+    public const string FinanceJournalPost = "finance:journal:post";
+    public const string FinanceJournalReverse = "finance:journal:reverse";
+    public const string FinancePeriodManage = "finance:period:manage";
+    public const string FinancePeriodReopen = "finance:period:reopen";
+    public const string FinanceArPost = "finance:ar:post";
+    public const string FinanceApPost = "finance:ap:post";
+    public const string WmsRead = "wms:read";
+    public const string WmsWrite = "wms:write";
+    public const string WmsExecute = "wms:execute";
+    public const string DistributionRead = "distribution:read";
+    public const string DistributionWrite = "distribution:write";
+    public const string DistributionDispatch = "distribution:dispatch";
+    public const string DistributionPod = "distribution:pod";
+    public const string SfaSyncSubmit = "sfa:sync:submit";
+    public const string SfaSyncRead = "sfa:sync:read";
+    public const string SfaConflictResolve = "sfa:conflict:resolve";
+    public const string SfaPolicyManage = "sfa:policy:manage";
+    public const string TaxManage = "tax:manage";
+    public const string TaxExport = "tax:export";
+    public const string PromoManage = "promo:manage";
+    public const string PromoEvaluate = "promo:evaluate";
+    public const string IntegrationsManage = "integrations:manage";
+    public const string BiReportRead = "bi:report:read";
+
+    public static readonly IReadOnlyList<string> TenantAdminDefaults =
+    [
+        PlatformOrgRead,
+        PlatformOrgWrite,
+        PlatformAuditRead,
+        IamUserRead,
+        IamUserWrite,
+        IamRoleAssign,
+        IamDeviceRevoke,
+        MasterDataRead,
+        MasterDataWrite,
+        MasterDataImport,
+        InventoryRead,
+        InventoryPost,
+        InventoryReserve,
+        InventoryTransfer,
+        InventoryAdjust,
+        InventoryReverse,
+        ProcurementRead,
+        ProcurementPrWrite,
+        ProcurementPoWrite,
+        ProcurementPoApprove,
+        ProcurementGrnPost,
+        ProcurementInvoicePost,
+        ProcurementVarianceApprove,
+        ProcurementReturnPost,
+        SalesRead,
+        SalesQuotationWrite,
+        SalesOrderWrite,
+        SalesDiscountApprove,
+        SalesDeliveryPost,
+        SalesInvoicePost,
+        SalesReturnPost,
+        FinanceRead,
+        FinanceCoaWrite,
+        FinanceJournalPost,
+        FinanceJournalReverse,
+        FinancePeriodManage,
+        FinanceArPost,
+        FinanceApPost,
+        WmsRead,
+        WmsWrite,
+        WmsExecute,
+        DistributionRead,
+        DistributionWrite,
+        DistributionDispatch,
+        DistributionPod,
+        SfaSyncSubmit,
+        SfaSyncRead,
+        SfaConflictResolve,
+        SfaPolicyManage,
+        TaxManage,
+        TaxExport,
+        PromoManage,
+        PromoEvaluate,
+        IntegrationsManage,
+        BiReportRead
+    ];
+}
+
+public sealed record UserRecord(
+    Guid Id,
+    Guid TenantId,
+    string Username,
+    string Email,
+    string PasswordHash,
+    bool MustChangePassword,
+    bool IsActive,
+    long Version,
+    DateTimeOffset CreatedAtUtc,
+    string CreatedBy) : ITenantScoped;
+
+public sealed record RoleRecord(
+    Guid Id,
+    Guid TenantId,
+    string Code,
+    string Name,
+    bool IsSystem,
+    IReadOnlySet<string> Permissions) : ITenantScoped;
+
+public sealed record UserScopeAssignment(
+    Guid Id,
+    Guid TenantId,
+    Guid UserId,
+    Guid RoleId,
+    Guid? LegalEntityId,
+    Guid? BranchId,
+    Guid? WarehouseId) : ITenantScoped;
+
+public sealed record DeviceSessionRecord(
+    Guid Id,
+    Guid TenantId,
+    Guid UserId,
+    string DeviceKey,
+    string DeviceName,
+    string? Fingerprint,
+    bool IsRevoked,
+    DateTimeOffset? RevokedAtUtc,
+    string? RevokedReason,
+    DateTimeOffset LastSeenUtc,
+    DateTimeOffset CreatedAtUtc) : ITenantScoped;
+
+public sealed record RefreshTokenRecord(
+    Guid Id,
+    Guid TenantId,
+    Guid UserId,
+    Guid DeviceId,
+    Guid TokenFamilyId,
+    string TokenHash,
+    DateTimeOffset ExpiresAtUtc,
+    DateTimeOffset? UsedAtUtc,
+    Guid? ReplacedByTokenId,
+    DateTimeOffset? RevokedAtUtc,
+    string? RevokedReason,
+    DateTimeOffset CreatedAtUtc) : ITenantScoped;
+
+public sealed record AuthenticatedPrincipal(
+    Guid TenantId,
+    Guid UserId,
+    string Username,
+    Guid DeviceId,
+    bool MustChangePassword,
+    IReadOnlySet<string> Permissions,
+    IReadOnlyList<UserScopeAssignment> Scopes);
