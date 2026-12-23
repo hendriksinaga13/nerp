@@ -160,6 +160,51 @@ public sealed class NerpDesktopApiClient
         }
     }
 
+    public async Task<ApiCallResult<bool>> GetSetupStatusAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            using var resp = await _http.GetAsync(BuildUri("/api/v1/setup/status"), ct);
+            if (!resp.IsSuccessStatusCode)
+                return new ApiCallResult<bool>(false, false, await ReadProblemAsync(resp, ct));
+
+            var root = await resp.Content.ReadFromJsonAsync<JsonElement>(JsonOptions, ct);
+            return ApiCallResult<bool>.Ok(root.GetProperty("isInitialized").GetBoolean());
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        {
+            return ApiCallResult<bool>.Fail(0, "SETUP_STATUS_FAILED", ex.Message);
+        }
+    }
+
+    public async Task<ApiCallResult<JsonElement>> CompleteFirstRunSetupAsync(
+        string companyCode,
+        string companyName,
+        string adminUsername,
+        string adminEmail,
+        string adminPassword,
+        CancellationToken ct = default)
+    {
+        using var resp = await _http.PostAsJsonAsync(BuildUri("/api/v1/setup/bootstrap"), new
+        {
+            companyCode,
+            companyName,
+            adminUsername,
+            adminEmail,
+            adminPassword
+        }, ct);
+
+        if (!resp.IsSuccessStatusCode)
+        {
+            var prob = await ReadProblemAsync(resp, ct);
+            ApiProblemOccurred?.Invoke(this, prob);
+            return new ApiCallResult<JsonElement>(false, default, prob);
+        }
+
+        var json = await resp.Content.ReadFromJsonAsync<JsonElement>(JsonOptions, ct);
+        return ApiCallResult<JsonElement>.Ok(json);
+    }
+
     public async Task<ApiCallResult<AuthSessionDto>> LoginAsync(
         string tenantCode,
         string username,

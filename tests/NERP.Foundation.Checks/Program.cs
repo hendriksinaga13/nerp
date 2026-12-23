@@ -118,6 +118,9 @@ public static class Program
         await RunAsyncCheck("DESK-010: Zero-GUID Lookup Dropdowns (Products, Customers, Suppliers, PriceLists, Accounts) auto-bind IDs", CheckDesktopZeroGuidLookupsAsync);
         await RunAsyncCheck("DESK-011: Live SfaConflictsTabViewModel & ExecutiveBiTabViewModel (KPI Margin + Lineage SHA-256) via NERP.Api", CheckDesktopExtendedModulesAsync);
         RunCheck("DESK-012: All 10 WPF XAML module views + Zero-Touch PostgreSQL 16 Docker bootstrap init scripts", CheckWaveA2ViewsAndBootstrapScripts);
+        await RunAsyncCheck("SETUP-001: Live First-Run /api/v1/setup/status & single-use /bootstrap permanently locks with 409 after first tenant", CheckFirstRunBootstrapLockAsync);
+        await RunAsyncCheck("SETUP-002: Live FirstRunSetupViewModel + ClientConfigStore -> seamless immediate Login via Desktop Core", CheckDesktopFirstRunWizardEndToEndAsync);
+        RunCheck("SETUP-003: Dual-Mode Inno Setup wizard ([Components], client-config.json, NerpV3Api service, zero hardcoded secrets)", CheckDualModeInstallerContract);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -2663,6 +2666,89 @@ public static class Program
         var init1 = Path.Combine(repoRoot, "scripts", "postgres-init", "01_apply_all_migrations.sh");
         AssertTrue(File.Exists(init0) && File.Exists(init1), "Missing Zero-Touch PostgreSQL 16 init scripts.");
         AssertTrue(File.ReadAllText(init0).Contains("NOBYPASSRLS", StringComparison.Ordinal), "nerp_app role must enforce NOBYPASSRLS.");
+    }
+
+    private static async Task CheckFirstRunBootstrapLockAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+
+        using (var st1 = await host.Client.GetAsync("/api/v1/setup/status"))
+        {
+            AssertTrue(st1.StatusCode == HttpStatusCode.OK, "GET /setup/status failed.");
+            var j = await st1.Content.ReadFromJsonAsync<JsonElement>();
+            AssertTrue(!j.GetProperty("isInitialized").GetBoolean(), "Fresh server should report isInitialized == false.");
+        }
+
+        // First bootstrap succeeds (201)
+        using (var b1 = await host.Client.PostAsJsonAsync("/api/v1/setup/bootstrap", new
+        {
+            companyCode = "PTMAJU",
+            companyName = "PT Maju Bersama",
+            adminUsername = "owner",
+            adminEmail = "owner@maju.test",
+            adminPassword = "StrongPassword#2026"
+        }))
+        {
+            AssertTrue(b1.StatusCode == HttpStatusCode.Created, $"First bootstrap should return 201, got {(int)b1.StatusCode}.");
+        }
+
+        // Second bootstrap must be permanently locked (409 Conflict)
+        using (var b2 = await host.Client.PostAsJsonAsync("/api/v1/setup/bootstrap", new
+        {
+            companyCode = "PTLAIN",
+            companyName = "PT Hacker",
+            adminUsername = "hacker",
+            adminEmail = "h@x.test",
+            adminPassword = "StrongPassword#2026"
+        }))
+        {
+            AssertTrue(b2.StatusCode == HttpStatusCode.Conflict, $"Second bootstrap must return 409 Conflict, got {(int)b2.StatusCode}.");
+        }
+    }
+
+    private static async Task CheckDesktopFirstRunWizardEndToEndAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        var serverUrl = host.Client.BaseAddress!.ToString();
+
+        var tokenStore = new InMemoryTokenStore();
+        var cfgStore = new InMemoryClientConfigStore(new DesktopClientConfig(serverUrl, "", "AllInOne"));
+        var api = new NerpDesktopApiClient(new HttpClient { BaseAddress = host.Client.BaseAddress }, tokenStore);
+        var shell = new ShellViewModel(api, tokenStore, cfgStore);
+
+        AssertTrue(shell.Login.ServerUrl == serverUrl, "ShellViewModel did not load DefaultServerUrl from ClientConfigStore.");
+        AssertTrue(await shell.FirstRunSetup.CheckIfSetupRequiredAsync(), "Fresh server should open FirstRunSetup wizard.");
+
+        shell.FirstRunSetup.CompanyCode = "PTZERO";
+        shell.FirstRunSetup.CompanyName = "PT Zero Code Indonesia";
+        shell.FirstRunSetup.AdminUsername = "adminzero";
+        shell.FirstRunSetup.AdminEmail = "admin@zero.test";
+        shell.FirstRunSetup.AdminPassword = "ZeroCodePass#2026";
+        shell.FirstRunSetup.ConfirmPassword = "ZeroCodePass#2026";
+
+        AssertTrue(await shell.FirstRunSetup.CompleteSetupAsync(), $"FirstRunSetup failed: {shell.FirstRunSetup.StatusMessage}");
+        AssertTrue(!shell.FirstRunSetup.IsOpen && shell.Login.TenantCode == "PTZERO" && shell.Login.Username == "adminzero",
+            "FirstRunSetup should auto-fill Login TenantCode & Username.");
+        AssertTrue(cfgStore.Load().LastTenantCode == "PTZERO", "ClientConfigStore did not persist LastTenantCode.");
+
+        // Seamless immediate login with the newly created admin
+        shell.Login.Password = "ZeroCodePass#2026";
+        AssertTrue(await shell.Login.LoginAsync(), "Immediate login after FirstRunSetup failed.");
+        AssertTrue(shell.IsAuthenticated, "User should be authenticated after FirstRunSetup + Login.");
+    }
+
+    private static void CheckDualModeInstallerContract()
+    {
+        var repoRoot = FindRepoRoot();
+        var iss = File.ReadAllText(Path.Combine(repoRoot, "installer", "windows", "NERP.Desktop.Wpf.iss"));
+        var svcPs1 = File.ReadAllText(Path.Combine(repoRoot, "installer", "windows", "install-local-api-service.ps1"));
+
+        AssertTrue(iss.Contains("[Components]", StringComparison.Ordinal) && iss.Contains("client-config.json", StringComparison.Ordinal),
+            "Inno Setup must define Dual-Mode [Components] and generate client-config.json.");
+        AssertTrue(iss.Contains("install-local-api-service.ps1", StringComparison.Ordinal),
+            "Inno Setup must invoke install-local-api-service.ps1 for All-in-One mode.");
+        AssertTrue(svcPs1.Contains("NerpV3Api", StringComparison.Ordinal) && svcPs1.Contains("RandomNumberGenerator", StringComparison.Ordinal) && svcPs1.Contains("server-secrets.json", StringComparison.Ordinal),
+            "Service bootstrapper must register NerpV3Api and generate random JWT secret locally.");
     }
 
     private static void RunCheck(string name, Action action)

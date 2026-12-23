@@ -18,8 +18,9 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         InitializeComponent();
 
         var tokenStore = new DpapiTokenStore();
+        var configStore = new FileClientConfigStore();
         var apiClient = new NerpDesktopApiClient(new HttpClient(), tokenStore);
-        _shell = new ShellViewModel(apiClient, tokenStore);
+        _shell = new ShellViewModel(apiClient, tokenStore, configStore);
         _shell.PropertyChanged += OnShellPropertyChanged;
         _shell.Login.PropertyChanged += (_, e) =>
         {
@@ -28,6 +29,11 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         };
 
         DataContext = _shell;
+        Loaded += async (_, _) =>
+        {
+            apiClient.BaseUrl = _shell.Login.ServerUrl;
+            await _shell.FirstRunSetup.CheckIfSetupRequiredAsync();
+        };
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -60,6 +66,18 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             _shell.Login.Password = pb.Password;
     }
 
+    private void OnSetupPasswordChanged(object sender, RoutedEventArgs e)
+    {
+        if (sender is PasswordBox pb)
+            _shell.FirstRunSetup.AdminPassword = pb.Password;
+    }
+
+    private void OnSetupConfirmPasswordChanged(object sender, RoutedEventArgs e)
+    {
+        if (sender is PasswordBox pb)
+            _shell.FirstRunSetup.ConfirmPassword = pb.Password;
+    }
+
     private void OnWindowPreviewTextInput(object sender, TextCompositionEventArgs e)
     {
         if (!string.IsNullOrEmpty(e.Text))
@@ -76,7 +94,6 @@ public partial class MainWindow : Window, INotifyPropertyChanged
                 return;
             }
 
-            // Keyboard-first: Enter moves focus to next input field when inside TextBox
             if (Keyboard.FocusedElement is TextBox { AcceptsReturn: false } tb)
             {
                 tb.MoveFocus(new TraversalRequest(FocusNavigationDirection.Next));

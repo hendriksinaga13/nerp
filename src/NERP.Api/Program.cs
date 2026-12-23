@@ -54,6 +54,12 @@ public static class Program
     {
         var builder = WebApplication.CreateBuilder(args ?? []);
 
+        var programDataSecrets = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+            "NERP.Enterprise.V3",
+            "server-secrets.json");
+        builder.Configuration.AddJsonFile(programDataSecrets, optional: true, reloadOnChange: false);
+
         builder.Logging.ClearProviders();
         builder.Logging.AddJsonConsole(options =>
         {
@@ -64,6 +70,7 @@ public static class Program
 
         builder.Services.Configure<NerpServiceOptions>(builder.Configuration.GetSection(NerpServiceOptions.SectionName));
         builder.Services.AddSingleton<IClock, SystemClock>();
+        builder.Services.AddSingleton<FirstRunSetupGate>();
 
         // Security options from configuration/environment — never hardcoded secrets
         var jwtSecret = builder.Configuration["Nerp:Security:JwtSecret"]
@@ -255,6 +262,7 @@ public static class Program
         v1.MapPhase8WmsDistributionEndpoints();
         v1.MapPhase9SfaSyncEndpoints();
         v1.MapPhase10Endpoints();
+        v1.MapFirstRunSetupEndpoints();
 
         app.MapGet("/openapi/v1.json", (EndpointDataSource endpointDataSource) =>
         {
