@@ -16,7 +16,7 @@
 
 ## Non-Negotiable Rules
 1. **API Client Only**: Aplikasi SFA Android **tidak boleh** terhubung langsung ke PostgreSQL; seluruh komunikasi wajib melalui `NERP.Api` dengan JWT Bearer.
-2. **ADR-012 Offline Command Allowlist**: Hanya 4 perintah yang boleh diantrekan offline: `SALES_VISIT_CHECKIN`, `DRAFT_SALES_ORDER`, `FIELD_COLLECTION_RECEIPT`, `PROOF_OF_DELIVERY`.
+2. **ADR-012 Offline Command Allowlist**: Hanya 5 perintah yang boleh diantrekan offline: `SALES_VISIT_CHECKIN`, `OUTLET_REGISTRATION` (NOO *pending verification*), `DRAFT_SALES_ORDER`, `FIELD_COLLECTION_RECEIPT`, `PROOF_OF_DELIVERY`.
 3. **Zero Last-Write-Wins (Non-LWW)**: Konflik versi atau pelanggaran batas exposure offline wajib dilaporkan transparan ke `SyncConflictTicket` dan tidak boleh menimpa kebenaran server.
 4. **BigDecimal-Only Money**: Seluruh nilai uang, kuantitas, harga, diskon, dan penagihan wajib memakai `java.math.BigDecimal` — dilarang keras memakai `Float` atau `Double`.
 5. **OWASP MASVS v2 Security**:

@@ -31,13 +31,13 @@ NERP SFA Android mengadopsi 5 standar rekayasa perangkat lunak mobile kelas duni
 ```mermaid
 flowchart TB
     subgraph Presentation["Presentation Layer (Jetpack Compose Material 3)"]
-        Screens["5 Layar Mobile\nLogin | Beranda | Check-In GPS | Taking Order | Tagih, POD & Sync"]
+        Screens["Layar Mobile\nLogin | Beranda | Check-In & Daftar Outlet (NOO) | Taking Order | Tagih, POD & Sync"]
         VM["SfaViewModel\n(Immutable StateFlow + UDF)"]
     end
 
     subgraph Domain["Domain Layer (Pure Kotlin — Zero Android Imports)"]
-        Policy["SfaDomainPolicy\n(ADR-012 Command Allowlist + BigDecimal Exposure Guard)"]
-        Models["Domain Models\n(DraftOrderLine, VisitCheckIn, FieldCollection, PodPayload)"]
+        Policy["SfaDomainPolicy\n(ADR-012 5-Command Allowlist + BigDecimal Exposure Guard)"]
+        Models["Domain Models\n(VisitCheckIn, OutletRegistration, DraftOrderLine, FieldCollection, PodPayload)"]
     end
 
     subgraph Data["Data & Sync Layer"]
@@ -73,10 +73,11 @@ Detail lengkap tersedia di [`.agents/skills/nerp-sfa-android-kotlin/references/s
 2. **Download & Cache Katalog Offline**: Sinkronisasi read-only `Customers`, `Products`, `PriceLists`, dan `OfflineSyncPolicy` ke Room SQLite.
 3. **Beranda Sales & Exposure Monitor**: Status Online/Offline, jumlah antrean pending, indikator *Offline Order Exposure* vs batas `MaxOfflineOrderExposure`, sisa *grace period*, tombol **Sync Sekarang** & **Refresh Katalog**.
 4. **Check-In Kunjungan Toko (`SALES_VISIT_CHECKIN`)**: Pilih toko offline + koordinat GPS real-time + deteksi *Mock Location* + catatan kunjungan.
-5. **Taking Order (`DRAFT_SALES_ORDER`)**: Multi-item produk dari katalog offline, kalkulasi `BigDecimal`, peringatan otomatis jika melebihi batas exposure.
-6. **Penagihan Lapangan (`FIELD_COLLECTION_RECEIPT`)**: Pencatatan penerimaan pembayaran (Tunai/Transfer/Giro, nomor faktur referensi, nominal `BigDecimal`, status *pending verification*).
-7. **Proof of Delivery (`PROOF_OF_DELIVERY`)**: Konfirmasi penerimaan barang (`Delivered` / `PartialRejected`, nama penerima, catatan selisih).
-8. **Outbox Queue & WorkManager Auto-Sync**: Daftar transparan seluruh transaksi (`PENDING`, `APPLIED`, `DUPLICATE_IGNORED`, `CONFLICT_REVIEW`, `REJECTED_POLICY`) + auto-sync otomatis di latar belakang.
+5. **Pendaftaran Outlet Baru / NOO (`OUTLET_REGISTRATION`)**: Sales dapat mendaftarkan toko/pelanggan baru langsung di lapangan (offline/online): Nama Outlet, Nama Pemilik/PIC, No. HP, Alamat lengkap, Kategori/Channel (`General Trade`, `Modern Trade`, `Grosir`, `Horeca`), Koordinat GPS (*anti-mock*), dan catatan — masuk antrean *pending verification* kantor pusat agar tidak membypass kebijakan *Credit Limit*.
+6. **Taking Order (`DRAFT_SALES_ORDER`)**: Multi-item produk dari katalog offline, kalkulasi `BigDecimal`, peringatan otomatis jika melebihi batas exposure.
+7. **Penagihan Lapangan (`FIELD_COLLECTION_RECEIPT`)**: Pencatatan penerimaan pembayaran (Tunai/Transfer/Giro, nomor faktur referensi, nominal `BigDecimal`, status *pending verification*).
+8. **Proof of Delivery (`PROOF_OF_DELIVERY`)**: Konfirmasi penerimaan barang (`Delivered` / `PartialRejected`, nama penerima, catatan selisih).
+9. **Outbox Queue & WorkManager Auto-Sync**: Daftar transparan seluruh transaksi (`PENDING`, `APPLIED`, `DUPLICATE_IGNORED`, `CONFLICT_REVIEW`, `REJECTED_POLICY`) + auto-sync otomatis di latar belakang.
 
 ### Wave 2 — Enterprise Field Controls
 - Geofencing radius toko, foto bukti kunjungan/POD terkompresi + E-Signature, scan barcode kamera (CameraX/ML Kit), *Beat Plan / Call Plan*, dan cetak struk Bluetooth Thermal Printer (58mm/80mm).

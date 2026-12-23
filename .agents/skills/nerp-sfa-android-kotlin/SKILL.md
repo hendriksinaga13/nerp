@@ -38,6 +38,7 @@ Before designing or coding any feature, consult:
 ## 4. Non-Negotiable SFA Domain & Sync Rules (`ADR-012` / `ADR-013`)
 1. **Strictly Allowed Offline Commands**:
    - `SALES_VISIT_CHECKIN`
+   - `OUTLET_REGISTRATION` (New Outlet Opening / NOO — pending office verification)
    - `DRAFT_SALES_ORDER`
    - `FIELD_COLLECTION_RECEIPT`
    - `PROOF_OF_DELIVERY`
