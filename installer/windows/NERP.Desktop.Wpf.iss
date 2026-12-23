@@ -19,6 +19,10 @@
   #define OutputDir "..\..\artifacts\installer"
 #endif
 
+#ifndef DefaultServerUrl
+  #define DefaultServerUrl "http://localhost:8080"
+#endif
+
 #define MyAppName "NERP Enterprise V3"
 #define MyAppPublisher "NERP Enterprise"
 #define MyAppExeName "NERP.Desktop.Wpf.exe"
@@ -84,7 +88,7 @@ begin
     'Masukkan alamat server NERP Anda (otomatis disimpan tanpa perlu edit file manual).',
     'Jika Anda memilih Server + Client (All-in-One), biarkan http://localhost:8080.');
   ServerUrlPage.Add('Server API URL:', False);
-  ServerUrlPage.Values[0] := 'http://localhost:8080';
+  ServerUrlPage.Values[0] := '{#DefaultServerUrl}';
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

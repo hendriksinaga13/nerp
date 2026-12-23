@@ -8,6 +8,7 @@ param(
     [string]$Version = "3.0.0-rc.1",
     [string]$Configuration = "Release",
     [string]$Runtime = "win-x64",
+    [string]$DefaultServerUrl = "http://localhost:8080",
     [string]$TimestampServer = "http://timestamp.digicert.com"
 )
 
@@ -81,8 +82,8 @@ if (-not $iscc) {
     $isccPath = $iscc.Source
 }
 
-Write-Host "[3/5] Compiling Dual-Mode Inno Setup installer via $isccPath..." -ForegroundColor Cyan
-& $isccPath "/DMyAppVersion=$Version" "/DPublishDir=$PublishDir" "/DApiPublishDir=$ApiPublishDir" "/DOutputDir=$InstallerOutDir" $IssScript
+Write-Host "[3/5] Compiling Dual-Mode Inno Setup installer via $isccPath (DefaultServerUrl=$DefaultServerUrl)..." -ForegroundColor Cyan
+& $isccPath "/DMyAppVersion=$Version" "/DPublishDir=$PublishDir" "/DApiPublishDir=$ApiPublishDir" "/DOutputDir=$InstallerOutDir" "/DDefaultServerUrl=$DefaultServerUrl" $IssScript
 if ($LASTEXITCODE -ne 0) { throw "ISCC.exe failed with exit code $LASTEXITCODE." }
 
 $SetupExe = Join-Path $InstallerOutDir "NERP-Enterprise-V3-Setup-$Version-$Runtime.exe"
