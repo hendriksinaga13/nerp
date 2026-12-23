@@ -21,6 +21,14 @@ public static class PermissionCodes
     public const string InventoryAdjust = "inventory:adjust";
     public const string InventoryReverse = "inventory:reverse";
     public const string InventoryNegativeOverride = "inventory:negative:override";
+    public const string ProcurementRead = "procurement:read";
+    public const string ProcurementPrWrite = "procurement:pr:write";
+    public const string ProcurementPoWrite = "procurement:po:write";
+    public const string ProcurementPoApprove = "procurement:po:approve";
+    public const string ProcurementGrnPost = "procurement:grn:post";
+    public const string ProcurementInvoicePost = "procurement:invoice:post";
+    public const string ProcurementVarianceApprove = "procurement:variance:approve";
+    public const string ProcurementReturnPost = "procurement:return:post";
 
     public static readonly IReadOnlyList<string> TenantAdminDefaults =
     [
@@ -39,7 +47,15 @@ public static class PermissionCodes
         InventoryReserve,
         InventoryTransfer,
         InventoryAdjust,
-        InventoryReverse
+        InventoryReverse,
+        ProcurementRead,
+        ProcurementPrWrite,
+        ProcurementPoWrite,
+        ProcurementPoApprove,
+        ProcurementGrnPost,
+        ProcurementInvoicePost,
+        ProcurementVarianceApprove,
+        ProcurementReturnPost
     ];
 }
 

@@ -11,6 +11,7 @@ using NERP.Modules.Inventory.Application;
 using NERP.Modules.Inventory.Domain;
 using NERP.Modules.MasterData.Application;
 using NERP.Modules.Platform.Application;
+using NERP.Modules.Procurement.Application;
 
 namespace NERP.Foundation.Checks;
 
@@ -21,7 +22,7 @@ public static class Program
 
     public static async Task<int> Main()
     {
-        Console.WriteLine("=== NERP Enterprise V3 — Phase 1..4 Verification Suite ===");
+        Console.WriteLine("=== NERP Enterprise V3 — Phase 1..5 Verification Suite ===");
 
         // Architecture, Domain & SQL Checks
         RunCheck("ARCH-001: NERP.Domain.Shared has zero AspNetCore/EFCore/WPF/Api references", CheckDomainIsolation);
@@ -30,6 +31,7 @@ public static class Program
         RunCheck("ARCH-004: Platform & Identity modules are strictly decoupled from each other and Api", CheckModuleDecoupling);
         RunCheck("ARCH-005: MasterData module is strictly decoupled from Platform, Identity, Api, and Worker", CheckMasterDataDecoupling);
         RunCheck("ARCH-006: Inventory module is strictly decoupled from Platform, Identity, MasterData, Api, and Worker", CheckInventoryDecoupling);
+        RunCheck("ARCH-007: Procurement module is strictly decoupled from Platform, Identity, MasterData, Inventory, Api, and Worker", CheckProcurementDecoupling);
         RunCheck("DOM-001: Money enforces same currency and decimal precision", CheckMoneyInvariants);
         RunCheck("DOM-002: PagedRequest caps MaxPageSize and enforces sort allowlist", CheckPagedRequestInvariants);
         RunCheck("DOM-003: OutboxMessage preserves tenant and correlation identity", CheckOutboxMessageContract);
@@ -37,8 +39,9 @@ public static class Program
         RunCheck("SQL-001: PostgreSQL Platform & IAM migrations enforce fail-closed RLS and append-only audit", CheckSqlRlsScripts);
         RunCheck("SQL-002: PostgreSQL MasterData migration enforces fail-closed RLS and decimal-only money", CheckMasterDataSqlScript);
         RunCheck("SQL-003: PostgreSQL Inventory migration enforces fail-closed RLS and append-only ledger trigger", CheckInventorySqlScript);
+        RunCheck("SQL-004: PostgreSQL Procurement migration enforces fail-closed RLS and decimal-only money", CheckProcurementSqlScript);
 
-        // Live HTTP Integration Checks (Phase 1..4)
+        // Live HTTP Integration Checks (Phase 1..5)
         await RunAsyncCheck("API-001: Live HTTP /live, /ready, /health, /api/v1/system/info, /openapi/v1.json + CorrelationId", CheckPhase1ApiAsync);
         await RunAsyncCheck("SEC-002: Cross-tenant isolation + X-Tenant-Id header spoof rejection (403) + audit redaction", CheckCrossTenantAndSpoofingAsync);
         await RunAsyncCheck("SEC-003: Scoped RBAC permission & branch escalation denial (403)", CheckScopedRbacEscalationAsync);
@@ -51,6 +54,9 @@ public static class Program
         await RunAsyncCheck("INV-002: Concurrent reservation race (10 parallel tasks vs 5 available -> strictly 2 win, 0 oversell)", CheckInventoryConcurrentReservationsAsync);
         await RunAsyncCheck("INV-003: Negative stock block (409) vs controlled override (permission+reason) + Lot/Expiry/Serial tracking", CheckInventoryNegativeStockAndTrackingAsync);
         await RunAsyncCheck("INV-004: 2-step Transfer (InTransit + shortage) + Append-only Reversal + Ledger Reconciliation + Tenant Isolation", CheckInventoryTransferReversalReconcileAsync);
+        await RunAsyncCheck("PROC-001: PR -> PO above threshold -> SoD blocks self-approval (403) -> Manager approves + Multi-currency & DocNumber", CheckProcurementApprovalSodAsync);
+        await RunAsyncCheck("PROC-002: Partial GRN #1 + #2 -> Live Inventory receipt + Over-receipt blocked (409) + Cancel-after-GRN blocked (409)", CheckProcurementPartialGrnAndOverReceiptAsync);
+        await RunAsyncCheck("PROC-003: 3-Way Match (qty over-bill 409, price variance block -> Finance approve -> AP outbox) + Purchase Return + Tenant Isolation", CheckProcurement3WayMatchAndReturnAsync);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -686,6 +692,208 @@ public static class Program
         using var t5Bal = await host.Client.SendAsync(host.AuthGet("/api/v1/inventory/balances", admin5.AccessToken));
         var t5Arr = await t5Bal.Content.ReadFromJsonAsync<JsonElement>();
         AssertTrue(t5Arr.GetArrayLength() == 0 && rcptEntryId != Guid.Empty, "CROSS-TENANT LEAK: Tenant 5 saw Tenant 4 stock balances!");
+    }
+
+    private static void CheckProcurementDecoupling()
+    {
+        var refs = typeof(ProcurementService).Assembly.GetReferencedAssemblies().Select(a => a.Name ?? string.Empty).ToArray();
+        AssertTrue(!refs.Contains("NERP.Modules.Platform"), "Procurement must not reference Platform.");
+        AssertTrue(!refs.Contains("NERP.Modules.Identity"), "Procurement must not reference Identity.");
+        AssertTrue(!refs.Contains("NERP.Modules.MasterData"), "Procurement must not reference MasterData.");
+        AssertTrue(!refs.Contains("NERP.Modules.Inventory"), "Procurement must not reference Inventory.");
+        AssertTrue(!refs.Contains("NERP.Api"), "Procurement must not reference Api.");
+        AssertTrue(!refs.Contains("NERP.Worker"), "Procurement must not reference Worker.");
+    }
+
+    private static void CheckProcurementSqlScript()
+    {
+        var repoRoot = FindRepoRoot();
+        var sql = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Modules.Procurement", "Persistence", "Migrations", "001_procurement_schema_and_rls.sql"));
+        AssertTrue(sql.Contains("ENABLE ROW LEVEL SECURITY", StringComparison.Ordinal), "Procurement SQL missing ENABLE RLS.");
+        AssertTrue(sql.Contains("FORCE ROW LEVEL SECURITY", StringComparison.Ordinal), "Procurement SQL missing FORCE RLS.");
+        AssertTrue(sql.Contains("app.current_tenant_id", StringComparison.Ordinal), "Procurement SQL missing app.current_tenant_id.");
+        AssertTrue(!sql.Contains("DOUBLE PRECISION", StringComparison.OrdinalIgnoreCase) && !sql.Contains(" FLOAT", StringComparison.OrdinalIgnoreCase),
+            "Procurement SQL must not use FLOAT/DOUBLE.");
+    }
+
+    private static async Task CheckProcurementApprovalSodAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DIST-P1", "PT Proc 1", "buyer_p1", "b1@dist.id", "ProcStrongPass!2026");
+        var buyer = await host.LoginAsync("DIST-P1", "buyer_p1", "ProcStrongPass!2026", "dev-p1", "P1 WPF");
+
+        // Create second approver user for Segregation of Duties
+        using var createMgr = await host.Client.SendAsync(host.AuthPost("/api/v1/iam/users", buyer.AccessToken, new
+        {
+            username = "mgr_p1", email = "mgr@dist.id", password = "MgrStrongPass!2026", roleCode = "PROC_MGR",
+            permissions = new[] { PermissionCodes.ProcurementRead, PermissionCodes.ProcurementPoApprove }
+        }));
+        AssertTrue(createMgr.StatusCode == HttpStatusCode.Created, "Failed to create procurement manager.");
+        var mgr = await host.LoginAsync("DIST-P1", "mgr_p1", "MgrStrongPass!2026", "dev-mgr", "MGR WPF");
+
+        var leId = Guid.NewGuid();
+        var brId = Guid.NewGuid();
+        var whId = Guid.NewGuid();
+        var supId = Guid.NewGuid();
+        var prodId = Guid.NewGuid();
+
+        // Set threshold = 5,000,000 IDR
+        using var pol = await host.Client.SendAsync(host.AuthPut("/api/v1/procurement/policy", buyer.AccessToken, new
+        {
+            legalEntityId = leId, approvalThresholdAmount = 5_000_000m, priceVarianceTolerancePercent = 2m, currencyCode = "IDR"
+        }));
+        AssertTrue(pol.StatusCode == HttpStatusCode.OK, "Set policy failed.");
+
+        // PR -> PO in USD (1000 USD * 15,000 = 15,000,000 IDR > 5,000,000 threshold -> PendingApproval)
+        using var prResp = await host.Client.SendAsync(host.AuthPost("/api/v1/procurement/requisitions", buyer.AccessToken, new
+        {
+            legalEntityId = leId, branchId = brId, lines = new[] { new { productId = prodId, qty = 10m, estimatedUnitPrice = 100m } }, notes = "Restock Q1"
+        }));
+        AssertTrue(prResp.StatusCode == HttpStatusCode.Created, "PR creation failed.");
+        var prJson = await prResp.Content.ReadFromJsonAsync<JsonElement>();
+        var prId = prJson.GetProperty("id").GetGuid();
+        AssertTrue(prJson.GetProperty("docNumber").GetString()!.StartsWith($"PR-{DateTimeOffset.UtcNow.Year}-", StringComparison.Ordinal), "PR numbering mismatch.");
+
+        using var poResp = await host.Client.SendAsync(host.AuthPost("/api/v1/procurement/purchase-orders", buyer.AccessToken, new
+        {
+            legalEntityId = leId, branchId = brId, warehouseId = whId, supplierId = supId, requisitionId = prId,
+            currencyCode = "USD", exchangeRate = 15000m,
+            lines = new[] { new { productId = prodId, orderedQty = 10m, unitPrice = 100m } }
+        }));
+        AssertTrue(poResp.StatusCode == HttpStatusCode.Created, "PO creation failed.");
+        var poJson = await poResp.Content.ReadFromJsonAsync<JsonElement>();
+        var poId = poJson.GetProperty("id").GetGuid();
+        AssertTrue(poJson.GetProperty("baseTotalAmount").GetDecimal() == 15_000_000m, "Base currency calculation mismatch.");
+        AssertTrue(poJson.GetProperty("status").GetInt32() == 0, "PO above threshold must be PendingApproval.");
+
+        // Segregation of Duties: buyer_p1 CANNOT approve their own PO -> 403 Forbidden!
+        using var selfApprove = await host.Client.SendAsync(host.AuthPost($"/api/v1/procurement/purchase-orders/{poId}/approve", buyer.AccessToken, new { }));
+        AssertTrue(selfApprove.StatusCode == HttpStatusCode.Forbidden, $"SoD self-approval must return 403, got {(int)selfApprove.StatusCode}.");
+
+        // Manager approves -> 200 OK
+        using var mgrApprove = await host.Client.SendAsync(host.AuthPost($"/api/v1/procurement/purchase-orders/{poId}/approve", mgr.AccessToken, new { }));
+        AssertTrue(mgrApprove.StatusCode == HttpStatusCode.OK, "Manager approval failed.");
+    }
+
+    private static async Task CheckProcurementPartialGrnAndOverReceiptAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DIST-P2", "PT Proc 2", "admin_p2", "p2@dist.id", "Proc2StrongPass!2026");
+        var admin = await host.LoginAsync("DIST-P2", "admin_p2", "Proc2StrongPass!2026", "dev-p2", "P2 WPF");
+
+        var leId = Guid.NewGuid();
+        var whId = Guid.NewGuid();
+        var prodId = Guid.NewGuid();
+
+        // Direct PO below default 10M threshold -> auto-Approved (10 units @ 50,000 = 500,000 IDR)
+        var poId = await host.PostAndGetIdAsync("/api/v1/procurement/purchase-orders", admin.AccessToken, new
+        {
+            legalEntityId = leId, branchId = Guid.NewGuid(), warehouseId = whId, supplierId = Guid.NewGuid(), requisitionId = (Guid?)null,
+            currencyCode = "IDR", exchangeRate = 1m,
+            lines = new[] { new { productId = prodId, orderedQty = 10m, unitPrice = 50_000m } }
+        });
+
+        // Partial GRN #1: 4 units
+        using var grn1 = await host.Client.SendAsync(host.AuthPost($"/api/v1/procurement/purchase-orders/{poId}/grns", admin.AccessToken, new
+        {
+            lines = new[] { new { productId = prodId, receivedQty = 4m } }, idempotencyKey = "grn-p2-1"
+        }));
+        AssertTrue(grn1.StatusCode == HttpStatusCode.Created, "Partial GRN #1 failed.");
+
+        // Partial GRN #2: 6 units (total = 10 -> FullyReceived)
+        using var grn2 = await host.Client.SendAsync(host.AuthPost($"/api/v1/procurement/purchase-orders/{poId}/grns", admin.AccessToken, new
+        {
+            lines = new[] { new { productId = prodId, receivedQty = 6m } }, idempotencyKey = "grn-p2-2"
+        }));
+        AssertTrue(grn2.StatusCode == HttpStatusCode.Created, "Partial GRN #2 failed.");
+
+        // Over-receipt GRN #3 -> 409 Conflict!
+        using var grnOver = await host.Client.SendAsync(host.AuthPost($"/api/v1/procurement/purchase-orders/{poId}/grns", admin.AccessToken, new
+        {
+            lines = new[] { new { productId = prodId, receivedQty = 1m } }, idempotencyKey = "grn-p2-3"
+        }));
+        AssertTrue(grnOver.StatusCode == HttpStatusCode.Conflict, $"Over-receipt must return 409, got {(int)grnOver.StatusCode}.");
+
+        // Verify Inventory received 10 units automatically via IInventoryProcurementPort!
+        using var balResp = await host.Client.SendAsync(host.AuthGet($"/api/v1/inventory/balances?warehouseId={whId}&productId={prodId}", admin.AccessToken));
+        var balArr = await balResp.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(balArr.GetArrayLength() == 1 && balArr[0].GetProperty("onHandQty").GetDecimal() == 10m,
+            "Inventory did not reflect 10 units from GRNs!");
+
+        // Cancel PO after GRN -> 409 Conflict!
+        using var cancelAfterGrn = await host.Client.SendAsync(host.AuthPost($"/api/v1/procurement/purchase-orders/{poId}/cancel", admin.AccessToken, new { reason = "Changed mind" }));
+        AssertTrue(cancelAfterGrn.StatusCode == HttpStatusCode.Conflict, "Cancelling PO after GRN must return 409.");
+    }
+
+    private static async Task CheckProcurement3WayMatchAndReturnAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DIST-P3", "PT Proc 3", "admin_p3", "p3@dist.id", "Proc3StrongPass!2026");
+        await host.ProvisionTenantAsync("DIST-P4", "PT Proc 4", "admin_p4", "p4@dist.id", "Proc4StrongPass!2026");
+        var admin3 = await host.LoginAsync("DIST-P3", "admin_p3", "Proc3StrongPass!2026", "dev-p3", "P3 WPF");
+        var admin4 = await host.LoginAsync("DIST-P4", "admin_p4", "Proc4StrongPass!2026", "dev-p4", "P4 WPF");
+
+        var whId = Guid.NewGuid();
+        var prodId = Guid.NewGuid();
+        var poId = await host.PostAndGetIdAsync("/api/v1/procurement/purchase-orders", admin3.AccessToken, new
+        {
+            legalEntityId = Guid.NewGuid(), branchId = Guid.NewGuid(), warehouseId = whId, supplierId = Guid.NewGuid(), requisitionId = (Guid?)null,
+            currencyCode = "IDR", exchangeRate = 1m,
+            lines = new[] { new { productId = prodId, orderedQty = 10m, unitPrice = 10_000m } }
+        });
+
+        // Receive 6 units via GRN
+        using var grn = await host.Client.SendAsync(host.AuthPost($"/api/v1/procurement/purchase-orders/{poId}/grns", admin3.AccessToken, new
+        {
+            lines = new[] { new { productId = prodId, receivedQty = 6m } }, idempotencyKey = "grn-p3-1"
+        }));
+        AssertTrue(grn.StatusCode == HttpStatusCode.Created, "GRN failed.");
+
+        // 3-Way Match Qty Fail: try to invoice 8 units when only 6 received -> 409 Conflict!
+        using var invOverQty = await host.Client.SendAsync(host.AuthPost("/api/v1/procurement/supplier-invoices", admin3.AccessToken, new
+        {
+            purchaseOrderId = poId, supplierInvoiceNo = "SUP-INV-01",
+            lines = new[] { new { productId = prodId, invoicedQty = 8m, invoicedUnitPrice = 10_000m } }
+        }));
+        AssertTrue(invOverQty.StatusCode == HttpStatusCode.Conflict, "3-way match qty over-billing must return 409.");
+
+        // 3-Way Match Price Variance > 2% tolerance (11,000 vs 10,000 = +10%) -> BlockedVariance (0 AP outbox yet!)
+        using var invVar = await host.Client.SendAsync(host.AuthPost("/api/v1/procurement/supplier-invoices", admin3.AccessToken, new
+        {
+            purchaseOrderId = poId, supplierInvoiceNo = "SUP-INV-02",
+            lines = new[] { new { productId = prodId, invoicedQty = 6m, invoicedUnitPrice = 11_000m } }
+        }));
+        AssertTrue(invVar.StatusCode == HttpStatusCode.Created, "Blocked variance invoice creation failed.");
+        var invVarJson = await invVar.Content.ReadFromJsonAsync<JsonElement>();
+        var invId = invVarJson.GetProperty("id").GetGuid();
+        AssertTrue(invVarJson.GetProperty("status").GetInt32() == 1, "Expected BlockedVariance status (1).");
+
+        using var outboxBefore = await host.Client.SendAsync(host.AuthGet("/api/v1/procurement/outbox", admin3.AccessToken));
+        AssertTrue((await outboxBefore.Content.ReadFromJsonAsync<JsonElement>()).GetArrayLength() == 0, "Blocked variance invoice must NOT emit AP outbox before approval.");
+
+        // Finance approves variance -> emits procurement.invoice.approved_for_ap
+        using var approveVar = await host.Client.SendAsync(host.AuthPost($"/api/v1/procurement/supplier-invoices/{invId}/approve-variance", admin3.AccessToken, new { reason = "Approved fuel surcharge" }));
+        AssertTrue(approveVar.StatusCode == HttpStatusCode.OK, "Approve variance failed.");
+
+        // Purchase Return 2 defective units -> deducts Inventory (6 -> 4) + emits procurement.return.debit_note_ready
+        using var pret = await host.Client.SendAsync(host.AuthPost("/api/v1/procurement/returns", admin3.AccessToken, new
+        {
+            purchaseOrderId = poId, lines = new[] { new { productId = prodId, returnedQty = 2m } },
+            reason = "Damaged packaging", idempotencyKey = "pret-p3-1"
+        }));
+        AssertTrue(pret.StatusCode == HttpStatusCode.Created, "Purchase return failed.");
+
+        using var balAfter = await host.Client.SendAsync(host.AuthGet($"/api/v1/inventory/balances?warehouseId={whId}&productId={prodId}", admin3.AccessToken));
+        var onHandAfter = (await balAfter.Content.ReadFromJsonAsync<JsonElement>())[0].GetProperty("onHandQty").GetDecimal();
+        AssertTrue(onHandAfter == 4m, $"Expected OnHand=4 after returning 2 of 6, got {onHandAfter}.");
+
+        using var outboxAfter = await host.Client.SendAsync(host.AuthGet("/api/v1/procurement/outbox", admin3.AccessToken));
+        var outboxArr = await outboxAfter.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(outboxArr.GetArrayLength() == 2, $"Expected 2 procurement outbox events (AP + DebitNote), got {outboxArr.GetArrayLength()}.");
+
+        // Cross-tenant isolation: Tenant 4 sees 0 POs from Tenant 3
+        using var t4Pos = await host.Client.SendAsync(host.AuthGet("/api/v1/procurement/purchase-orders", admin4.AccessToken));
+        AssertTrue((await t4Pos.Content.ReadFromJsonAsync<JsonElement>()).GetArrayLength() == 0, "CROSS-TENANT LEAK: Tenant 4 saw Tenant 3 POs!");
     }
 
     private static string FindRepoRoot()

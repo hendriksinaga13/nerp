@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using NERP.Api.Adapters;
 using NERP.Api.Endpoints;
 using NERP.Api.Middleware;
 using NERP.Domain.Shared;
@@ -12,6 +13,8 @@ using NERP.Modules.MasterData.Application;
 using NERP.Modules.MasterData.Infrastructure;
 using NERP.Modules.Platform.Application;
 using NERP.Modules.Platform.Infrastructure;
+using NERP.Modules.Procurement.Application;
+using NERP.Modules.Procurement.Infrastructure;
 
 namespace NERP.Api;
 
@@ -80,6 +83,10 @@ public static class Program
         builder.Services.AddSingleton<IInventoryRepository, InMemoryInventoryRepository>();
         builder.Services.AddSingleton<InventoryService>();
 
+        builder.Services.AddSingleton<IProcurementRepository, InMemoryProcurementRepository>();
+        builder.Services.AddSingleton<IInventoryProcurementPort, InventoryProcurementPortAdapter>();
+        builder.Services.AddSingleton<ProcurementService>();
+
         builder.Services.AddProblemDetails(options =>
         {
             options.CustomizeProblemDetails = ctx =>
@@ -147,9 +154,9 @@ public static class Program
         {
             product = "NERP Enterprise V3",
             service = "NERP.Api",
-            version = "3.0.0-alpha.4",
+            version = "3.0.0-alpha.5",
             architecture = "Modular Monolith",
-            modules = new[] { "NERP.Modules.Platform", "NERP.Modules.Identity", "NERP.Modules.MasterData", "NERP.Modules.Inventory" },
+            modules = new[] { "NERP.Modules.Platform", "NERP.Modules.Identity", "NERP.Modules.MasterData", "NERP.Modules.Inventory", "NERP.Modules.Procurement" },
             stack = new
             {
                 desktop = "C# WPF (MVVM)",
@@ -164,6 +171,7 @@ public static class Program
         v1.MapPhase2Endpoints();
         v1.MapPhase3MasterDataEndpoints();
         v1.MapPhase4InventoryEndpoints();
+        v1.MapPhase5ProcurementEndpoints();
 
         app.MapGet("/openapi/v1.json", () => Results.Text(OpenApiDocumentJson, "application/json"));
 
@@ -177,7 +185,7 @@ public static class Program
         {
             title = "NERP Enterprise V3 API",
             version = "v1",
-            description = "Phase 1-4 (Foundation, Platform/IAM, Master Data, Inventory Ledger & Costing) API contract for NERP Enterprise V3."
+            description = "Phase 1-5 (Foundation, Platform/IAM, Master Data, Inventory, Procurement P2P) API contract for NERP Enterprise V3."
         },
         paths = new Dictionary<string, object>
         {
@@ -217,10 +225,21 @@ public static class Program
             ["/api/v1/inventory/transfers/{transferId}/receive"] = new { post = new { summary = "Receive InTransit transfer with optional shortage" } },
             ["/api/v1/inventory/adjustments"] = new { post = new { summary = "Post stock adjustment or damage with reason code" } },
             ["/api/v1/inventory/reversals"] = new { post = new { summary = "Append-only ledger reversal entry" } },
-            ["/api/v1/inventory/balances"] = new { get = new { summary = "Query stock balances (OnHand/Reserved/Available/InTransit/Damaged)" } },
+            ["/api/v1/inventory/balances"] = new { get = new { summary = "Query stock balances" } },
             ["/api/v1/inventory/ledger"] = new { get = new { summary = "Query immutable stock ledger entries" } },
             ["/api/v1/inventory/reconcile"] = new { get = new { summary = "Reconcile stock ledger sums against balance projections" } },
-            ["/api/v1/inventory/outbox"] = new { get = new { summary = "Inspect emitted inventory.stock.posted outbox events" } }
+            ["/api/v1/inventory/outbox"] = new { get = new { summary = "Inspect emitted inventory.stock.posted outbox events" } },
+            ["/api/v1/procurement/policy"] = new { put = new { summary = "Configure PO approval threshold and price variance tolerance" } },
+            ["/api/v1/procurement/requisitions"] = new { post = new { summary = "Create Purchase Requisition" } },
+            ["/api/v1/procurement/purchase-orders"] = new { get = new { summary = "List POs" }, post = new { summary = "Create PO (with optional PR and threshold check)" } },
+            ["/api/v1/procurement/purchase-orders/{poId}/approve"] = new { post = new { summary = "Approve PO enforcing Segregation of Duties" } },
+            ["/api/v1/procurement/purchase-orders/{poId}/cancel"] = new { post = new { summary = "Cancel PO before any GRN" } },
+            ["/api/v1/procurement/purchase-orders/{poId}/close-short"] = new { post = new { summary = "Close remaining PO short with audit reason" } },
+            ["/api/v1/procurement/purchase-orders/{poId}/grns"] = new { post = new { summary = "Post idempotent partial/full GRN with Inventory handoff" } },
+            ["/api/v1/procurement/supplier-invoices"] = new { post = new { summary = "Post Supplier Invoice with 3-way match and variance check" } },
+            ["/api/v1/procurement/supplier-invoices/{invoiceId}/approve-variance"] = new { post = new { summary = "Approve blocked price variance and emit AP outbox" } },
+            ["/api/v1/procurement/returns"] = new { post = new { summary = "Post Purchase Return with Inventory stock issue and Debit Note outbox" } },
+            ["/api/v1/procurement/outbox"] = new { get = new { summary = "Inspect Procurement AP/Debit Note outbox events" } }
         }
     }, new JsonSerializerOptions { WriteIndented = true });
 }

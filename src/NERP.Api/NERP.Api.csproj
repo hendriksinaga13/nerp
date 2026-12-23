@@ -11,5 +11,6 @@
     <ProjectReference Include="..\NERP.Modules.Identity\NERP.Modules.Identity.csproj" />
     <ProjectReference Include="..\NERP.Modules.MasterData\NERP.Modules.MasterData.csproj" />
     <ProjectReference Include="..\NERP.Modules.Inventory\NERP.Modules.Inventory.csproj" />
+    <ProjectReference Include="..\NERP.Modules.Procurement\NERP.Modules.Procurement.csproj" />
   </ItemGroup>
 </Project>
