@@ -67,7 +67,12 @@ public sealed class InventoryTabViewModel : WorkspaceTabViewModel
 {
     private readonly NerpDesktopApiClient _api;
     private readonly SensitiveActionModalState _reasonModal;
-    private string _lastActionStatus = string.Empty;
+    private Guid _warehouseId;
+    private Guid _productId;
+    private decimal _quantity = 10m;
+    private decimal _unitCost = 50_000m;
+    private bool _isLoading;
+    private string _lastActionStatus = "Siap menerima transaksi stok.";
 
     public InventoryTabViewModel(NerpDesktopApiClient api, bool canOverrideNegativeStock, SensitiveActionModalState reasonModal)
         : base("inventory", "Inventory & Ledger")
@@ -75,10 +80,72 @@ public sealed class InventoryTabViewModel : WorkspaceTabViewModel
         _api = api;
         _reasonModal = reasonModal;
         CanOverrideNegativeStock = canOverrideNegativeStock;
+        PostReceiptCommand = new AsyncRelayCommand(() => PostReceiptAsync());
+        RefreshBalancesCommand = new AsyncRelayCommand(RefreshBalancesAsync);
     }
 
     public bool CanOverrideNegativeStock { get; }
+    public ObservableCollection<InventoryBalanceDto> Balances { get; } = [];
+
+    public Guid WarehouseId { get => _warehouseId; set => SetProperty(ref _warehouseId, value); }
+    public Guid ProductId { get => _productId; set => SetProperty(ref _productId, value); }
+    public decimal Quantity { get => _quantity; set => SetProperty(ref _quantity, value); }
+    public decimal UnitCost { get => _unitCost; set => SetProperty(ref _unitCost, value); }
+    public bool IsLoading { get => _isLoading; private set => SetProperty(ref _isLoading, value); }
     public string LastActionStatus { get => _lastActionStatus; private set => SetProperty(ref _lastActionStatus, value); }
+
+    public AsyncRelayCommand PostReceiptCommand { get; }
+    public AsyncRelayCommand RefreshBalancesCommand { get; }
+
+    public async Task<bool> PostReceiptAsync()
+    {
+        if (WarehouseId == Guid.Empty || ProductId == Guid.Empty || Quantity <= 0m || UnitCost < 0m)
+        {
+            LastActionStatus = "Validasi gagal: WarehouseId, ProductId, Quantity (>0), dan UnitCost (>=0) wajib valid.";
+            return false;
+        }
+
+        IsLoading = true;
+        try
+        {
+            var res = await _api.PostInventoryReceiptAsync(WarehouseId, ProductId, Quantity, UnitCost);
+            if (!res.IsSuccess)
+            {
+                LastActionStatus = $"Gagal post receipt: {res.Problem?.Detail}";
+                return false;
+            }
+
+            await RefreshBalancesAsync();
+            LastActionStatus = $"Receipt {Quantity:0.##} unit berhasil diposting ke ledger.";
+            return true;
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    public async Task RefreshBalancesAsync()
+    {
+        IsLoading = true;
+        try
+        {
+            var res = await _api.ListInventoryBalancesAsync(
+                WarehouseId == Guid.Empty ? null : WarehouseId,
+                ProductId == Guid.Empty ? null : ProductId);
+
+            if (!res.IsSuccess || res.Value is null) return;
+
+            Balances.Clear();
+            foreach (var b in res.Value)
+                Balances.Add(b);
+            LastActionStatus = Balances.Count == 0 ? "Belum ada saldo stok." : $"Dimuat {Balances.Count} baris saldo stok.";
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
 
     public void RequestNegativeStockOverride(Func<string, Task> executeOverride)
     {
@@ -99,20 +166,142 @@ public sealed class InventoryTabViewModel : WorkspaceTabViewModel
 public sealed class ProcurementTabViewModel : WorkspaceTabViewModel
 {
     private readonly NerpDesktopApiClient _api;
+    private Guid _legalEntityId;
+    private Guid _branchId;
+    private Guid _warehouseId;
+    private Guid _supplierId;
+    private Guid _productId;
+    private decimal _quantity = 5m;
+    private decimal _unitPrice = 100_000m;
+    private PurchaseOrderSummaryDto? _selectedOrder;
+    private bool _isLoading;
+    private string _statusMessage = "Siap membuat Purchase Order.";
 
     public ProcurementTabViewModel(NerpDesktopApiClient api, bool canApprovePo) : base("procurement", "Procurement (P2P)")
     {
         _api = api;
         CanApprovePo = canApprovePo;
+        CreatePoCommand = new AsyncRelayCommand(() => CreatePoAsync());
+        ApproveSelectedPoCommand = new AsyncRelayCommand(() => ApproveSelectedPoAsync(), () => CanApprovePo && SelectedOrder is not null);
+        RefreshCommand = new AsyncRelayCommand(RefreshAsync);
     }
 
     public bool CanApprovePo { get; }
+    public ObservableCollection<PurchaseOrderSummaryDto> PurchaseOrders { get; } = [];
+
+    public Guid LegalEntityId { get => _legalEntityId; set => SetProperty(ref _legalEntityId, value); }
+    public Guid BranchId { get => _branchId; set => SetProperty(ref _branchId, value); }
+    public Guid WarehouseId { get => _warehouseId; set => SetProperty(ref _warehouseId, value); }
+    public Guid SupplierId { get => _supplierId; set => SetProperty(ref _supplierId, value); }
+    public Guid ProductId { get => _productId; set => SetProperty(ref _productId, value); }
+    public decimal Quantity { get => _quantity; set => SetProperty(ref _quantity, value); }
+    public decimal UnitPrice { get => _unitPrice; set => SetProperty(ref _unitPrice, value); }
+    public bool IsLoading { get => _isLoading; private set => SetProperty(ref _isLoading, value); }
+    public string StatusMessage { get => _statusMessage; private set => SetProperty(ref _statusMessage, value); }
+
+    public PurchaseOrderSummaryDto? SelectedOrder
+    {
+        get => _selectedOrder;
+        set
+        {
+            if (SetProperty(ref _selectedOrder, value))
+                ApproveSelectedPoCommand.RaiseCanExecuteChanged();
+        }
+    }
+
+    public AsyncRelayCommand CreatePoCommand { get; }
+    public AsyncRelayCommand ApproveSelectedPoCommand { get; }
+    public AsyncRelayCommand RefreshCommand { get; }
+
+    public async Task<bool> CreatePoAsync()
+    {
+        if (LegalEntityId == Guid.Empty || BranchId == Guid.Empty || WarehouseId == Guid.Empty || SupplierId == Guid.Empty || ProductId == Guid.Empty || Quantity <= 0m)
+        {
+            StatusMessage = "Validasi gagal: LegalEntity, Branch, Warehouse, Supplier, Product, dan Qty (>0) wajib diisi.";
+            return false;
+        }
+
+        IsLoading = true;
+        try
+        {
+            var res = await _api.CreatePurchaseOrderAsync(LegalEntityId, BranchId, WarehouseId, SupplierId, ProductId, Quantity, UnitPrice);
+            if (!res.IsSuccess)
+            {
+                StatusMessage = $"Gagal buat PO: {res.Problem?.Detail}";
+                return false;
+            }
+
+            await RefreshAsync();
+            StatusMessage = "Purchase Order berhasil dibuat.";
+            return true;
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    public async Task<bool> ApproveSelectedPoAsync()
+    {
+        if (!CanApprovePo || SelectedOrder is null) return false;
+
+        IsLoading = true;
+        try
+        {
+            var res = await _api.ApprovePurchaseOrderAsync(SelectedOrder.Id);
+            if (!res.IsSuccess)
+            {
+                StatusMessage = $"Approval ditolak ({res.Problem?.StatusCode}): {res.Problem?.Detail}";
+                return false;
+            }
+
+            await RefreshAsync();
+            StatusMessage = $"PO {SelectedOrder.DocNumber} berhasil di-approve.";
+            return true;
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    public async Task RefreshAsync()
+    {
+        IsLoading = true;
+        try
+        {
+            var res = await _api.ListPurchaseOrdersAsync();
+            if (!res.IsSuccess || res.Value is null) return;
+
+            PurchaseOrders.Clear();
+            foreach (var po in res.Value)
+                PurchaseOrders.Add(po);
+
+            SelectedOrder = PurchaseOrders.FirstOrDefault();
+            StatusMessage = PurchaseOrders.Count == 0 ? "Belum ada Purchase Order." : $"Dimuat {PurchaseOrders.Count} PO.";
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
 }
 
 public sealed class SalesO2cTabViewModel : WorkspaceTabViewModel
 {
     private readonly NerpDesktopApiClient _api;
     private readonly SensitiveActionModalState _reasonModal;
+    private Guid _legalEntityId;
+    private Guid _branchId;
+    private Guid _warehouseId;
+    private Guid _customerId;
+    private Guid _priceListId;
+    private Guid _productId;
+    private decimal _quantity = 2m;
+    private SalesOrderSummaryDto? _selectedOrder;
+    private PaperFormat _selectedPaperFormat = PaperFormat.A4;
+    private bool _isLoading;
+    private string _statusMessage = "Siap membuat Sales Order.";
     private string _lastPrintPreview = string.Empty;
 
     public SalesO2cTabViewModel(NerpDesktopApiClient api, bool canOverrideCredit, SensitiveActionModalState reasonModal)
@@ -121,10 +310,109 @@ public sealed class SalesO2cTabViewModel : WorkspaceTabViewModel
         _api = api;
         _reasonModal = reasonModal;
         CanOverrideCredit = canOverrideCredit;
+        CreateOrderCommand = new AsyncRelayCommand(() => CreateOrderAsync());
+        RefreshCommand = new AsyncRelayCommand(RefreshAsync);
+        PreviewSelectedInvoiceCommand = new RelayCommand(PreviewSelectedOrderInvoice, () => SelectedOrder is not null);
+        ReleaseCreditHoldCommand = new RelayCommand(() => { if (SelectedOrder is not null) RequestCreditOverride(SelectedOrder.Id); }, () => CanOverrideCredit && SelectedOrder is not null);
     }
 
     public bool CanOverrideCredit { get; }
+    public ObservableCollection<SalesOrderSummaryDto> SalesOrders { get; } = [];
+    public IReadOnlyList<PaperFormat> PaperFormats { get; } = [PaperFormat.A4, PaperFormat.HalfA4];
+
+    public Guid LegalEntityId { get => _legalEntityId; set => SetProperty(ref _legalEntityId, value); }
+    public Guid BranchId { get => _branchId; set => SetProperty(ref _branchId, value); }
+    public Guid WarehouseId { get => _warehouseId; set => SetProperty(ref _warehouseId, value); }
+    public Guid CustomerId { get => _customerId; set => SetProperty(ref _customerId, value); }
+    public Guid PriceListId { get => _priceListId; set => SetProperty(ref _priceListId, value); }
+    public Guid ProductId { get => _productId; set => SetProperty(ref _productId, value); }
+    public decimal Quantity { get => _quantity; set => SetProperty(ref _quantity, value); }
+    public PaperFormat SelectedPaperFormat { get => _selectedPaperFormat; set => SetProperty(ref _selectedPaperFormat, value); }
+    public bool IsLoading { get => _isLoading; private set => SetProperty(ref _isLoading, value); }
+    public string StatusMessage { get => _statusMessage; private set => SetProperty(ref _statusMessage, value); }
     public string LastPrintPreview { get => _lastPrintPreview; private set => SetProperty(ref _lastPrintPreview, value); }
+
+    public SalesOrderSummaryDto? SelectedOrder
+    {
+        get => _selectedOrder;
+        set
+        {
+            if (SetProperty(ref _selectedOrder, value))
+            {
+                PreviewSelectedInvoiceCommand.RaiseCanExecuteChanged();
+                ReleaseCreditHoldCommand.RaiseCanExecuteChanged();
+            }
+        }
+    }
+
+    public AsyncRelayCommand CreateOrderCommand { get; }
+    public AsyncRelayCommand RefreshCommand { get; }
+    public RelayCommand PreviewSelectedInvoiceCommand { get; }
+    public RelayCommand ReleaseCreditHoldCommand { get; }
+
+    public async Task<bool> CreateOrderAsync()
+    {
+        if (LegalEntityId == Guid.Empty || BranchId == Guid.Empty || WarehouseId == Guid.Empty || CustomerId == Guid.Empty || PriceListId == Guid.Empty || ProductId == Guid.Empty || Quantity <= 0m)
+        {
+            StatusMessage = "Validasi gagal: LegalEntity, Branch, Warehouse, Customer, PriceList, Product, dan Qty (>0) wajib diisi.";
+            return false;
+        }
+
+        IsLoading = true;
+        try
+        {
+            var res = await _api.CreateSalesOrderAsync(LegalEntityId, BranchId, WarehouseId, CustomerId, PriceListId, ProductId, Quantity);
+            if (!res.IsSuccess)
+            {
+                StatusMessage = $"Gagal buat Sales Order: {res.Problem?.Detail}";
+                return false;
+            }
+
+            await RefreshAsync();
+            PreviewSelectedOrderInvoice();
+            StatusMessage = "Sales Order berhasil dibuat.";
+            return true;
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    public async Task RefreshAsync()
+    {
+        IsLoading = true;
+        try
+        {
+            var res = await _api.ListSalesOrdersAsync();
+            if (!res.IsSuccess || res.Value is null) return;
+
+            SalesOrders.Clear();
+            foreach (var so in res.Value)
+                SalesOrders.Add(so);
+
+            SelectedOrder = SalesOrders.FirstOrDefault();
+            StatusMessage = SalesOrders.Count == 0 ? "Belum ada Sales Order." : $"Dimuat {SalesOrders.Count} Sales Order.";
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    public void PreviewSelectedOrderInvoice()
+    {
+        if (SelectedOrder is null) return;
+        var net = SelectedOrder.TotalAmount;
+        var ppn = Math.Round(net * 0.11m, 2, MidpointRounding.AwayFromZero);
+        BuildA4InvoicePreview(
+            "NERP Enterprise V3 Distributor",
+            SelectedOrder.DocNumber,
+            $"Customer {SelectedOrder.CustomerId:N}"[..18],
+            SelectedPaperFormat,
+            [new PrintableDocumentLine(1, "SO-LINE", $"Order {SelectedOrder.DocNumber}", 1m, "LOT", net, net)],
+            ppn);
+    }
 
     public void RequestCreditOverride(Guid salesOrderId)
     {
@@ -132,6 +420,7 @@ public sealed class SalesO2cTabViewModel : WorkspaceTabViewModel
         _reasonModal.Open("Konfirmasi Release Credit Hold (sales:credit:override)", async reason =>
         {
             await _api.ReleaseCreditHoldAsync(salesOrderId, reason);
+            await RefreshAsync();
         });
     }
 
@@ -147,6 +436,17 @@ public sealed class FinanceGlTabViewModel : WorkspaceTabViewModel
 {
     private readonly NerpDesktopApiClient _api;
     private readonly SensitiveActionModalState _reasonModal;
+    private Guid _legalEntityId;
+    private Guid _debitAccountId;
+    private Guid _creditAccountId;
+    private decimal _debitAmount = 1_000_000m;
+    private decimal _creditAmount = 1_000_000m;
+    private string _description = "Jurnal Operasional WPF";
+    private bool _isLoading;
+    private string _statusMessage = "Siap memposting jurnal GL seimbang (Dr == Cr).";
+    private decimal _trialBalanceTotalDebit;
+    private decimal _trialBalanceTotalCredit;
+    private bool _trialBalanceIsBalanced;
 
     public FinanceGlTabViewModel(NerpDesktopApiClient api, bool canReopenPeriod, SensitiveActionModalState reasonModal)
         : base("finance", "Finance & GL")
@@ -154,9 +454,93 @@ public sealed class FinanceGlTabViewModel : WorkspaceTabViewModel
         _api = api;
         _reasonModal = reasonModal;
         CanReopenPeriod = canReopenPeriod;
+        PostJournalCommand = new AsyncRelayCommand(() => PostJournalAsync());
+        LoadTrialBalanceCommand = new AsyncRelayCommand(LoadTrialBalanceAsync);
     }
 
     public bool CanReopenPeriod { get; }
+    public ObservableCollection<TrialBalanceRowDto> TrialBalanceRows { get; } = [];
+
+    public Guid LegalEntityId { get => _legalEntityId; set => SetProperty(ref _legalEntityId, value); }
+    public Guid DebitAccountId { get => _debitAccountId; set => SetProperty(ref _debitAccountId, value); }
+    public Guid CreditAccountId { get => _creditAccountId; set => SetProperty(ref _creditAccountId, value); }
+    public decimal DebitAmount { get => _debitAmount; set => SetProperty(ref _debitAmount, value); }
+    public decimal CreditAmount { get => _creditAmount; set => SetProperty(ref _creditAmount, value); }
+    public string Description { get => _description; set => SetProperty(ref _description, value); }
+    public bool IsLoading { get => _isLoading; private set => SetProperty(ref _isLoading, value); }
+    public string StatusMessage { get => _statusMessage; private set => SetProperty(ref _statusMessage, value); }
+    public decimal TrialBalanceTotalDebit { get => _trialBalanceTotalDebit; private set => SetProperty(ref _trialBalanceTotalDebit, value); }
+    public decimal TrialBalanceTotalCredit { get => _trialBalanceTotalCredit; private set => SetProperty(ref _trialBalanceTotalCredit, value); }
+    public bool TrialBalanceIsBalanced { get => _trialBalanceIsBalanced; private set => SetProperty(ref _trialBalanceIsBalanced, value); }
+
+    public AsyncRelayCommand PostJournalCommand { get; }
+    public AsyncRelayCommand LoadTrialBalanceCommand { get; }
+
+    public async Task<bool> PostJournalAsync(DateTimeOffset? postingDateUtc = null)
+    {
+        if (LegalEntityId == Guid.Empty || DebitAccountId == Guid.Empty || CreditAccountId == Guid.Empty)
+        {
+            StatusMessage = "Validasi gagal: LegalEntity, Akun Debit, dan Akun Kredit wajib diisi.";
+            return false;
+        }
+
+        if (DebitAmount <= 0m || DebitAmount != CreditAmount)
+        {
+            StatusMessage = $"Validasi gagal: Jurnal tidak seimbang (Debit {DebitAmount:N2} != Kredit {CreditAmount:N2}).";
+            return false;
+        }
+
+        IsLoading = true;
+        try
+        {
+            var res = await _api.PostJournalAsync(
+                LegalEntityId,
+                postingDateUtc ?? DateTimeOffset.UtcNow,
+                Description.Trim(),
+                DebitAccountId,
+                CreditAccountId,
+                DebitAmount);
+
+            if (!res.IsSuccess)
+            {
+                StatusMessage = $"Gagal post jurnal: {res.Problem?.Detail}";
+                return false;
+            }
+
+            await LoadTrialBalanceAsync();
+            StatusMessage = $"Jurnal GL seimbang ({DebitAmount:N2}) berhasil diposting.";
+            return true;
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
+
+    public async Task LoadTrialBalanceAsync()
+    {
+        if (LegalEntityId == Guid.Empty) return;
+
+        IsLoading = true;
+        try
+        {
+            var res = await _api.GetTrialBalanceAsync(LegalEntityId);
+            if (!res.IsSuccess || res.Value is null) return;
+
+            TrialBalanceRows.Clear();
+            foreach (var row in res.Value.Lines)
+                TrialBalanceRows.Add(row);
+
+            TrialBalanceTotalDebit = res.Value.TotalDebit;
+            TrialBalanceTotalCredit = res.Value.TotalCredit;
+            TrialBalanceIsBalanced = res.Value.IsBalanced;
+            StatusMessage = $"Trial Balance dimuat: Dr {TrialBalanceTotalDebit:N2} == Cr {TrialBalanceTotalCredit:N2} (Balanced: {TrialBalanceIsBalanced}).";
+        }
+        finally
+        {
+            IsLoading = false;
+        }
+    }
 
     public void RequestPeriodReopen(Guid periodId)
     {

@@ -1,14 +1,56 @@
 <UserControl x:Class="NERP.Desktop.Wpf.Views.ProcurementView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <StackPanel Margin="12">
-        <TextBlock Text="Procurement (Procure-to-Pay)" FontSize="18" FontWeight="Bold" Margin="0,0,0,8" />
-        <TextBlock Text="Alur PR -&gt; PO (SoD anti-self-approval) -&gt; Partial GRN -&gt; 3-Way Match Invoice -&gt; AP Outbox."
-                   Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,12" />
-        <StackPanel Orientation="Horizontal">
-            <Button Content="Approve PO (procurement:po:approve)"
-                    IsEnabled="{Binding CanApprovePo}"
-                    Padding="12,6" />
+    <DockPanel Margin="12">
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+            <TextBlock Text="Procurement (Procure-to-Pay)" FontSize="18" FontWeight="Bold" Margin="0,0,0,8" />
+            <WrapPanel Margin="0,0,0,8">
+                <StackPanel Margin="0,0,10,6" Width="180">
+                    <TextBlock Text="Legal Entity ID" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                    <TextBox Text="{Binding LegalEntityId, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                </StackPanel>
+                <StackPanel Margin="0,0,10,6" Width="180">
+                    <TextBlock Text="Branch ID" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                    <TextBox Text="{Binding BranchId, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                </StackPanel>
+                <StackPanel Margin="0,0,10,6" Width="180">
+                    <TextBlock Text="Warehouse ID" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                    <TextBox Text="{Binding WarehouseId, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                </StackPanel>
+                <StackPanel Margin="0,0,10,6" Width="180">
+                    <TextBlock Text="Supplier ID" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                    <TextBox Text="{Binding SupplierId, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                </StackPanel>
+                <StackPanel Margin="0,0,10,6" Width="180">
+                    <TextBlock Text="Product ID" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                    <TextBox Text="{Binding ProductId, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                </StackPanel>
+                <StackPanel Margin="0,0,10,6" Width="90">
+                    <TextBlock Text="Qty" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                    <TextBox Text="{Binding Quantity, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                </StackPanel>
+                <StackPanel Margin="0,0,10,6" Width="120">
+                    <TextBlock Text="Unit Price" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                    <TextBox Text="{Binding UnitPrice, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                </StackPanel>
+            </WrapPanel>
+            <StackPanel Orientation="Horizontal">
+                <Button Content="Buat PO Baru (F2)" Command="{Binding CreatePoCommand}" Padding="12,6" FontWeight="SemiBold" Margin="0,0,8,0" />
+                <Button Content="Approve PO Terpilih (SoD)" Command="{Binding ApproveSelectedPoCommand}" Padding="12,6" Margin="0,0,8,0" />
+                <Button Content="Refresh (F5)" Command="{Binding RefreshCommand}" Padding="12,6" />
+            </StackPanel>
+            <TextBlock Text="{Binding StatusMessage}" Foreground="{DynamicResource AccentBrush}" Margin="0,8,0,0" />
         </StackPanel>
-    </StackPanel>
+
+        <DataGrid ItemsSource="{Binding PurchaseOrders}" SelectedItem="{Binding SelectedOrder}" AutoGenerateColumns="False" IsReadOnly="True"
+                  Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="No. PO" Binding="{Binding DocNumber}" Width="160" />
+                <DataGridTextColumn Header="Supplier ID" Binding="{Binding SupplierId}" Width="220" />
+                <DataGridTextColumn Header="Mata Uang" Binding="{Binding CurrencyCode}" Width="90" />
+                <DataGridTextColumn Header="Total" Binding="{Binding TotalAmount, StringFormat=N2}" Width="140" />
+                <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="*" />
+            </DataGrid.Columns>
+        </DataGrid>
+    </DockPanel>
 </UserControl>

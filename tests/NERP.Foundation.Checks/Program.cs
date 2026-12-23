@@ -109,6 +109,11 @@ public static class Program
         RunCheck("PKG-001: Windows Inno Setup installer script, self-contained win-x64 build script, optional signing & SHA-256 checksum contract", CheckWindowsInstallerPackaging);
         await RunAsyncCheck("API-002: Dynamic OpenAPI 3.0.3 covers all Phase 1-10 endpoints + Rate Limiter enforces 429 on sensitive endpoints", CheckOpenApiAndRateLimitingAsync);
         RunCheck("GAP-001: 6 real WPF XAML UserControl views + EF Core/Npgsql DbContext + docker-compose.prod.yml + live PG16 DR drill script", CheckSkillGapClosureArtifacts);
+        await RunAsyncCheck("DESK-005: Live InventoryTabViewModel receipt posting & Balances DataGrid query via NERP.Api", CheckDesktopInventoryTabAsync);
+        await RunAsyncCheck("DESK-006: Live ProcurementTabViewModel PO creation & PurchaseOrders DataGrid load via NERP.Api", CheckDesktopProcurementTabAsync);
+        await RunAsyncCheck("DESK-007: Live SalesO2cTabViewModel SO creation & A4/Half-A4 Invoice Print Preview via NERP.Api", CheckDesktopSalesTabAsync);
+        await RunAsyncCheck("DESK-008: Live FinanceGlTabViewModel unbalanced guard, balanced GL journal post & Trial Balance DataGrid via NERP.Api", CheckDesktopFinanceTabAsync);
+        RunCheck("OPS-002: Production multi-stage Dockerfiles (non-root) & EF Core/Npgsql Core ERP decimal/RLS persistence contract", CheckProductionDockerfilesAndEfCoreContract);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -2392,6 +2397,168 @@ public static class Program
 
         var dbCtx = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Persistence.Postgres", "NerpPostgresDbContext.cs"));
         AssertTrue(dbCtx.Contains("app.current_tenant_id", StringComparison.Ordinal), "TenantRlsConnectionInterceptor missing app.current_tenant_id.");
+    }
+
+    private static async Task CheckDesktopInventoryTabAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("TEN_DINV", "Desktop Inv Corp", "dinvadmin", "dinv@corp.test", "StrongPass#123");
+
+        var store = new InMemoryTokenStore();
+        var api = new NerpDesktopApiClient(new HttpClient { BaseAddress = host.Client.BaseAddress }, store);
+        var shell = new ShellViewModel(api, store);
+        shell.Login.ServerUrl = host.Client.BaseAddress!.ToString();
+        shell.Login.TenantCode = "TEN_DINV";
+        shell.Login.Username = "dinvadmin";
+        shell.Login.Password = "StrongPass#123";
+        AssertTrue(await shell.Login.LoginAsync(), "Desktop Inv login failed.");
+
+        var invTab = (InventoryTabViewModel)shell.OpenOrFocusTab("inventory")!;
+        invTab.WarehouseId = Guid.NewGuid();
+        invTab.ProductId = Guid.NewGuid();
+        invTab.Quantity = 15m;
+        invTab.UnitCost = 20_000m;
+
+        AssertTrue(await invTab.PostReceiptAsync(), $"Desktop PostReceiptAsync failed: {invTab.LastActionStatus}");
+        AssertTrue(invTab.Balances.Any(b => b.ProductId == invTab.ProductId && b.OnHandQty == 15m), "InventoryTabViewModel Balances did not reflect posted 15 units.");
+    }
+
+    private static async Task CheckDesktopProcurementTabAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("TEN_DPROC", "Desktop Proc Corp", "dprocadmin", "dproc@corp.test", "StrongPass#123");
+
+        var store = new InMemoryTokenStore();
+        var api = new NerpDesktopApiClient(new HttpClient { BaseAddress = host.Client.BaseAddress }, store);
+        var shell = new ShellViewModel(api, store);
+        shell.Login.ServerUrl = host.Client.BaseAddress!.ToString();
+        shell.Login.TenantCode = "TEN_DPROC";
+        shell.Login.Username = "dprocadmin";
+        shell.Login.Password = "StrongPass#123";
+        AssertTrue(await shell.Login.LoginAsync(), "Desktop Proc login failed.");
+
+        var procTab = (ProcurementTabViewModel)shell.OpenOrFocusTab("procurement")!;
+        procTab.LegalEntityId = Guid.NewGuid();
+        procTab.BranchId = Guid.NewGuid();
+        procTab.WarehouseId = Guid.NewGuid();
+        procTab.SupplierId = Guid.NewGuid();
+        procTab.ProductId = Guid.NewGuid();
+        procTab.Quantity = 4m;
+        procTab.UnitPrice = 100_000m;
+
+        AssertTrue(await procTab.CreatePoAsync(), $"Desktop CreatePoAsync failed: {procTab.StatusMessage}");
+        AssertTrue(procTab.PurchaseOrders.Count == 1 && procTab.PurchaseOrders[0].TotalAmount == 400_000m, "ProcurementTabViewModel PO grid mismatch.");
+    }
+
+    private static async Task CheckDesktopSalesTabAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("TEN_DSALES", "Desktop Sales Corp", "dsalesadmin", "dsales@corp.test", "StrongPass#123");
+
+        var store = new InMemoryTokenStore();
+        var api = new NerpDesktopApiClient(new HttpClient { BaseAddress = host.Client.BaseAddress }, store);
+        var shell = new ShellViewModel(api, store);
+        shell.Login.ServerUrl = host.Client.BaseAddress!.ToString();
+        shell.Login.TenantCode = "TEN_DSALES";
+        shell.Login.Username = "dsalesadmin";
+        shell.Login.Password = "StrongPass#123";
+        AssertTrue(await shell.Login.LoginAsync(), "Desktop Sales login failed.");
+        var tok = store.Load()!.AccessToken;
+
+        // Seed MasterData product, customer, effective price list, and stock so Sales Order succeeds end-to-end
+        var uomId = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", tok, new { code = "PCS", name = "Pieces" });
+        var catId = await host.PostAndGetIdAsync("/api/v1/masterdata/categories", tok, new { code = "CAT", name = "Category" });
+        var brdId = await host.PostAndGetIdAsync("/api/v1/masterdata/brands", tok, new { code = "BRD", name = "Brand" });
+        var prodId = await host.PostAndGetIdAsync("/api/v1/masterdata/products", tok, new { sku = "SKU-DSO-1", name = "Desktop SO Item", baseUomId = uomId, categoryId = catId, brandId = brdId });
+        var custId = await host.PostAndGetIdAsync("/api/v1/masterdata/customers", tok, new { code = "CUST-DSO", name = "PT Customer Desktop", creditLimit = 50_000_000m, paymentTermsDays = 30 });
+        var plId = await host.PostAndGetIdAsync("/api/v1/masterdata/price-lists", tok, new { code = "PL-DSO", name = "Standard", currencyCode = "IDR", isDefault = true });
+        using (var pliResp = await host.Client.SendAsync(host.AuthPost($"/api/v1/masterdata/price-lists/{plId}/items", tok, new
+        {
+            productId = prodId,
+            unitPrice = 250_000m,
+            effectiveFromUtc = DateTimeOffset.UtcNow.AddDays(-1),
+            effectiveToUtc = DateTimeOffset.UtcNow.AddDays(30)
+        })))
+        {
+            AssertTrue(pliResp.StatusCode == HttpStatusCode.Created, "Seed price list item failed.");
+        }
+
+        var whId = Guid.NewGuid();
+        AssertTrue((await api.PostInventoryReceiptAsync(whId, prodId, 20m, 150_000m)).IsSuccess, "Seed stock failed.");
+
+        var salesTab = (SalesO2cTabViewModel)shell.OpenOrFocusTab("sales")!;
+        salesTab.LegalEntityId = Guid.NewGuid();
+        salesTab.BranchId = Guid.NewGuid();
+        salesTab.WarehouseId = whId;
+        salesTab.CustomerId = custId;
+        salesTab.PriceListId = plId;
+        salesTab.ProductId = prodId;
+        salesTab.Quantity = 2m;
+        salesTab.SelectedPaperFormat = PaperFormat.HalfA4;
+
+        AssertTrue(await salesTab.CreateOrderAsync(), $"Desktop CreateOrderAsync failed: {salesTab.StatusMessage}");
+        AssertTrue(salesTab.SalesOrders.Count == 1 && salesTab.SalesOrders[0].TotalAmount > 0m, "SalesO2cTabViewModel SO grid mismatch.");
+        AssertTrue(salesTab.LastPrintPreview.Contains("SALES INVOICE", StringComparison.Ordinal) && salesTab.LastPrintPreview.Contains("HalfA4", StringComparison.Ordinal),
+            "SalesO2cTabViewModel HalfA4 invoice preview missing.");
+    }
+
+    private static async Task CheckDesktopFinanceTabAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("TEN_DFIN", "Desktop Fin Corp", "dfinadmin", "dfin@corp.test", "StrongPass#123");
+
+        var store = new InMemoryTokenStore();
+        var api = new NerpDesktopApiClient(new HttpClient { BaseAddress = host.Client.BaseAddress }, store);
+        var shell = new ShellViewModel(api, store);
+        shell.Login.ServerUrl = host.Client.BaseAddress!.ToString();
+        shell.Login.TenantCode = "TEN_DFIN";
+        shell.Login.Username = "dfinadmin";
+        shell.Login.Password = "StrongPass#123";
+        AssertTrue(await shell.Login.LoginAsync(), "Desktop Fin login failed.");
+        var tok = store.Load()!.AccessToken;
+
+        var leId = Guid.NewGuid();
+        var cashId = await host.PostAndGetIdAsync("/api/v1/finance/accounts", tok, new { legalEntityId = leId, code = "1101", name = "Cash", accountType = AccountType.Asset });
+        var revId = await host.PostAndGetIdAsync("/api/v1/finance/accounts", tok, new { legalEntityId = leId, code = "4101", name = "Sales Revenue", accountType = AccountType.Revenue });
+        await host.PostAndGetIdAsync("/api/v1/finance/periods", tok, new
+        {
+            legalEntityId = leId,
+            code = "2026-12",
+            startDateUtc = DateTimeOffset.UtcNow.AddDays(-5),
+            endDateUtc = DateTimeOffset.UtcNow.AddDays(25)
+        });
+
+        var finTab = (FinanceGlTabViewModel)shell.OpenOrFocusTab("finance")!;
+        finTab.LegalEntityId = leId;
+        finTab.DebitAccountId = cashId;
+        finTab.CreditAccountId = revId;
+        finTab.DebitAmount = 1_500_000m;
+        finTab.CreditAmount = 1_000_000m; // intentionally unbalanced
+
+        AssertTrue(!await finTab.PostJournalAsync(), "FinanceGlTabViewModel must reject unbalanced journal client-side.");
+
+        finTab.CreditAmount = 1_500_000m;
+        AssertTrue(await finTab.PostJournalAsync(), $"FinanceGlTabViewModel balanced PostJournalAsync failed: {finTab.StatusMessage}");
+        AssertTrue(finTab.TrialBalanceIsBalanced && finTab.TrialBalanceTotalDebit == 1_500_000m && finTab.TrialBalanceRows.Count == 2,
+            "FinanceGlTabViewModel Trial Balance DataGrid mismatch.");
+    }
+
+    private static void CheckProductionDockerfilesAndEfCoreContract()
+    {
+        var repoRoot = FindRepoRoot();
+        var apiDocker = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Api", "Dockerfile"));
+        var workerDocker = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Worker", "Dockerfile"));
+        var dbCtx = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Persistence.Postgres", "NerpPostgresDbContext.cs"));
+        var diExt = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Persistence.Postgres", "PostgresPersistenceServiceCollectionExtensions.cs"));
+
+        AssertTrue(apiDocker.Contains("USER nerp", StringComparison.Ordinal) && apiDocker.Contains("HEALTHCHECK", StringComparison.Ordinal),
+            "NERP.Api Dockerfile must run as non-root user with HEALTHCHECK.");
+        AssertTrue(workerDocker.Contains("USER nerp", StringComparison.Ordinal),
+            "NERP.Worker Dockerfile must run as non-root user.");
+        AssertTrue(dbCtx.Contains("numeric(18,2)", StringComparison.Ordinal) && dbCtx.Contains("IsConcurrencyToken", StringComparison.Ordinal),
+            "NerpPostgresDbContext missing decimal numeric(18,2) or concurrency token configuration.");
+        AssertTrue(diExt.Contains("UseNpgsql", StringComparison.Ordinal) && diExt.Contains("AddInterceptors(rlsInterceptor)", StringComparison.Ordinal),
+            "PostgresPersistenceServiceCollectionExtensions missing UseNpgsql or TenantRlsConnectionInterceptor wiring.");
     }
 
     private static void RunCheck(string name, Action action)
