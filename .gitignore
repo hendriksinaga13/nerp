@@ -39,3 +39,5 @@ Thumbs.db
 # Build & installer packaging outputs
 artifacts/
 *.pfx
+deploy/.env.prod
+!deploy/.env.prod.example
