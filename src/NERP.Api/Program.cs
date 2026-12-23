@@ -60,6 +60,12 @@ public static class Program
             "server-secrets.json");
         builder.Configuration.AddJsonFile(programDataSecrets, optional: true, reloadOnChange: false);
 
+        var localAppDataSecrets = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "NERP.Enterprise.V3",
+            "server-secrets.json");
+        builder.Configuration.AddJsonFile(localAppDataSecrets, optional: true, reloadOnChange: false);
+
         builder.Logging.ClearProviders();
         builder.Logging.AddJsonConsole(options =>
         {

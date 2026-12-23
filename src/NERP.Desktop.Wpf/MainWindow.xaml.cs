@@ -32,6 +32,7 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         Loaded += async (_, _) =>
         {
             apiClient.BaseUrl = _shell.Login.ServerUrl;
+            await LocalServerBootstrapper.EnsureLocalServerRunningAsync(_shell.Login.ServerUrl);
             await _shell.FirstRunSetup.CheckIfSetupRequiredAsync();
         };
     }
