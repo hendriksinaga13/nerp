@@ -7,6 +7,8 @@ services:
       POSTGRES_DB: ${NERP_DB_NAME:-nerp_v3}
       POSTGRES_USER: ${NERP_DB_ADMIN_USER:-nerp_admin}
       POSTGRES_PASSWORD: ${NERP_DB_ADMIN_PASSWORD:?NERP_DB_ADMIN_PASSWORD is required}
+      NERP_DB_APP_USER: ${NERP_DB_APP_USER:-nerp_app}
+      NERP_DB_APP_PASSWORD: ${NERP_DB_APP_PASSWORD:?NERP_DB_APP_PASSWORD is required}
     command:
       - "postgres"
       - "-c"
@@ -24,6 +26,8 @@ services:
     volumes:
       - nerp_pg_data:/var/lib/postgresql/data
       - nerp_pg_wal:/var/lib/postgresql/wal_archive
+      - ./scripts/postgres-init:/docker-entrypoint-initdb.d:ro
+      - ./src:/nerp-migrations:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${NERP_DB_ADMIN_USER:-nerp_admin} -d ${NERP_DB_NAME:-nerp_v3}"]
       interval: 10s

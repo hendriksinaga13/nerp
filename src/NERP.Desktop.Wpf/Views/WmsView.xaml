@@ -1,0 +1,8 @@
+<UserControl x:Class="NERP.Desktop.Wpf.Views.WmsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel Margin="12">
+        <TextBlock Text="WMS — Bin Putaway, FEFO/FIFO Picking &amp; Cycle Count" FontSize="18" FontWeight="Bold" Margin="0,0,0,8" />
+        <TextBlock Text="{Binding StatusMessage}" Foreground="{DynamicResource AccentBrush}" />
+    </StackPanel>
+</UserControl>

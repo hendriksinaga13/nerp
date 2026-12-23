@@ -1,0 +1,23 @@
+<UserControl x:Class="NERP.Desktop.Wpf.Views.SfaConflictsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <DockPanel Margin="12">
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+            <TextBlock Text="SFA Offline Sync — Antrean ConflictReview (Non-LWW)" FontSize="18" FontWeight="Bold" Margin="0,0,0,6" />
+            <StackPanel Orientation="Horizontal">
+                <Button Content="Refresh Antrean Konflik (F5)" Command="{Binding RefreshCommand}" Padding="12,6" />
+                <TextBlock Text="{Binding StatusMessage}" VerticalAlignment="Center" Margin="12,0,0,0" Foreground="{DynamicResource AccentBrush}" />
+            </StackPanel>
+        </StackPanel>
+        <DataGrid ItemsSource="{Binding OpenConflicts}" AutoGenerateColumns="False" IsReadOnly="True"
+                  Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="Ticket ID" Binding="{Binding Id}" Width="210" />
+                <DataGridTextColumn Header="Device ID" Binding="{Binding DeviceId}" Width="210" />
+                <DataGridTextColumn Header="Entitas" Binding="{Binding EntityType}" Width="140" />
+                <DataGridTextColumn Header="Alasan Konflik" Binding="{Binding Reason}" Width="*" />
+                <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="100" />
+            </DataGrid.Columns>
+        </DataGrid>
+    </DockPanel>
+</UserControl>

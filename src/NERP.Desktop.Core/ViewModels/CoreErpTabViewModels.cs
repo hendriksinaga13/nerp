@@ -69,6 +69,7 @@ public sealed class InventoryTabViewModel : WorkspaceTabViewModel
     private readonly SensitiveActionModalState _reasonModal;
     private Guid _warehouseId;
     private Guid _productId;
+    private LookupItemDto? _selectedProduct;
     private decimal _quantity = 10m;
     private decimal _unitCost = 50_000m;
     private bool _isLoading;
@@ -82,13 +83,24 @@ public sealed class InventoryTabViewModel : WorkspaceTabViewModel
         CanOverrideNegativeStock = canOverrideNegativeStock;
         PostReceiptCommand = new AsyncRelayCommand(() => PostReceiptAsync());
         RefreshBalancesCommand = new AsyncRelayCommand(RefreshBalancesAsync);
+        LoadLookupsCommand = new AsyncRelayCommand(LoadLookupsAsync);
     }
 
     public bool CanOverrideNegativeStock { get; }
     public ObservableCollection<InventoryBalanceDto> Balances { get; } = [];
+    public ObservableCollection<LookupItemDto> ProductLookups { get; } = [];
 
     public Guid WarehouseId { get => _warehouseId; set => SetProperty(ref _warehouseId, value); }
     public Guid ProductId { get => _productId; set => SetProperty(ref _productId, value); }
+    public LookupItemDto? SelectedProduct
+    {
+        get => _selectedProduct;
+        set
+        {
+            if (SetProperty(ref _selectedProduct, value) && value is not null)
+                ProductId = value.Id;
+        }
+    }
     public decimal Quantity { get => _quantity; set => SetProperty(ref _quantity, value); }
     public decimal UnitCost { get => _unitCost; set => SetProperty(ref _unitCost, value); }
     public bool IsLoading { get => _isLoading; private set => SetProperty(ref _isLoading, value); }
@@ -96,6 +108,16 @@ public sealed class InventoryTabViewModel : WorkspaceTabViewModel
 
     public AsyncRelayCommand PostReceiptCommand { get; }
     public AsyncRelayCommand RefreshBalancesCommand { get; }
+    public AsyncRelayCommand LoadLookupsCommand { get; }
+
+    public async Task LoadLookupsAsync()
+    {
+        var res = await _api.ListProductLookupsAsync();
+        if (!res.IsSuccess || res.Value is null) return;
+        ProductLookups.Clear();
+        foreach (var item in res.Value) ProductLookups.Add(item);
+        if (SelectedProduct is null && ProductLookups.Count > 0) SelectedProduct = ProductLookups[0];
+    }
 
     public async Task<bool> PostReceiptAsync()
     {
@@ -188,12 +210,45 @@ public sealed class ProcurementTabViewModel : WorkspaceTabViewModel
 
     public bool CanApprovePo { get; }
     public ObservableCollection<PurchaseOrderSummaryDto> PurchaseOrders { get; } = [];
+    public ObservableCollection<LookupItemDto> SupplierLookups { get; } = [];
+    public ObservableCollection<LookupItemDto> ProductLookups { get; } = [];
+
+    private LookupItemDto? _selectedSupplier;
+    private LookupItemDto? _selectedProduct;
 
     public Guid LegalEntityId { get => _legalEntityId; set => SetProperty(ref _legalEntityId, value); }
     public Guid BranchId { get => _branchId; set => SetProperty(ref _branchId, value); }
     public Guid WarehouseId { get => _warehouseId; set => SetProperty(ref _warehouseId, value); }
     public Guid SupplierId { get => _supplierId; set => SetProperty(ref _supplierId, value); }
     public Guid ProductId { get => _productId; set => SetProperty(ref _productId, value); }
+    public LookupItemDto? SelectedSupplier
+    {
+        get => _selectedSupplier;
+        set { if (SetProperty(ref _selectedSupplier, value) && value is not null) SupplierId = value.Id; }
+    }
+    public LookupItemDto? SelectedProduct
+    {
+        get => _selectedProduct;
+        set { if (SetProperty(ref _selectedProduct, value) && value is not null) ProductId = value.Id; }
+    }
+
+    public async Task LoadLookupsAsync()
+    {
+        var sup = await _api.ListSupplierLookupsAsync();
+        if (sup.IsSuccess && sup.Value is not null)
+        {
+            SupplierLookups.Clear();
+            foreach (var s in sup.Value) SupplierLookups.Add(s);
+            if (SelectedSupplier is null && SupplierLookups.Count > 0) SelectedSupplier = SupplierLookups[0];
+        }
+        var prod = await _api.ListProductLookupsAsync();
+        if (prod.IsSuccess && prod.Value is not null)
+        {
+            ProductLookups.Clear();
+            foreach (var p in prod.Value) ProductLookups.Add(p);
+            if (SelectedProduct is null && ProductLookups.Count > 0) SelectedProduct = ProductLookups[0];
+        }
+    }
     public decimal Quantity { get => _quantity; set => SetProperty(ref _quantity, value); }
     public decimal UnitPrice { get => _unitPrice; set => SetProperty(ref _unitPrice, value); }
     public bool IsLoading { get => _isLoading; private set => SetProperty(ref _isLoading, value); }
@@ -318,7 +373,14 @@ public sealed class SalesO2cTabViewModel : WorkspaceTabViewModel
 
     public bool CanOverrideCredit { get; }
     public ObservableCollection<SalesOrderSummaryDto> SalesOrders { get; } = [];
+    public ObservableCollection<LookupItemDto> CustomerLookups { get; } = [];
+    public ObservableCollection<LookupItemDto> PriceListLookups { get; } = [];
+    public ObservableCollection<LookupItemDto> ProductLookups { get; } = [];
     public IReadOnlyList<PaperFormat> PaperFormats { get; } = [PaperFormat.A4, PaperFormat.HalfA4];
+
+    private LookupItemDto? _selectedCustomer;
+    private LookupItemDto? _selectedPriceList;
+    private LookupItemDto? _selectedProduct;
 
     public Guid LegalEntityId { get => _legalEntityId; set => SetProperty(ref _legalEntityId, value); }
     public Guid BranchId { get => _branchId; set => SetProperty(ref _branchId, value); }
@@ -326,6 +388,46 @@ public sealed class SalesO2cTabViewModel : WorkspaceTabViewModel
     public Guid CustomerId { get => _customerId; set => SetProperty(ref _customerId, value); }
     public Guid PriceListId { get => _priceListId; set => SetProperty(ref _priceListId, value); }
     public Guid ProductId { get => _productId; set => SetProperty(ref _productId, value); }
+    public LookupItemDto? SelectedCustomer
+    {
+        get => _selectedCustomer;
+        set { if (SetProperty(ref _selectedCustomer, value) && value is not null) CustomerId = value.Id; }
+    }
+    public LookupItemDto? SelectedPriceList
+    {
+        get => _selectedPriceList;
+        set { if (SetProperty(ref _selectedPriceList, value) && value is not null) PriceListId = value.Id; }
+    }
+    public LookupItemDto? SelectedProduct
+    {
+        get => _selectedProduct;
+        set { if (SetProperty(ref _selectedProduct, value) && value is not null) ProductId = value.Id; }
+    }
+
+    public async Task LoadLookupsAsync()
+    {
+        var custs = await _api.ListCustomerLookupsAsync();
+        if (custs.IsSuccess && custs.Value is not null)
+        {
+            CustomerLookups.Clear();
+            foreach (var c in custs.Value) CustomerLookups.Add(c);
+            if (SelectedCustomer is null && CustomerLookups.Count > 0) SelectedCustomer = CustomerLookups[0];
+        }
+        var pls = await _api.ListPriceListLookupsAsync();
+        if (pls.IsSuccess && pls.Value is not null)
+        {
+            PriceListLookups.Clear();
+            foreach (var pl in pls.Value) PriceListLookups.Add(pl);
+            if (SelectedPriceList is null && PriceListLookups.Count > 0) SelectedPriceList = PriceListLookups[0];
+        }
+        var prods = await _api.ListProductLookupsAsync();
+        if (prods.IsSuccess && prods.Value is not null)
+        {
+            ProductLookups.Clear();
+            foreach (var p in prods.Value) ProductLookups.Add(p);
+            if (SelectedProduct is null && ProductLookups.Count > 0) SelectedProduct = ProductLookups[0];
+        }
+    }
     public decimal Quantity { get => _quantity; set => SetProperty(ref _quantity, value); }
     public PaperFormat SelectedPaperFormat { get => _selectedPaperFormat; set => SetProperty(ref _selectedPaperFormat, value); }
     public bool IsLoading { get => _isLoading; private set => SetProperty(ref _isLoading, value); }
@@ -460,10 +562,35 @@ public sealed class FinanceGlTabViewModel : WorkspaceTabViewModel
 
     public bool CanReopenPeriod { get; }
     public ObservableCollection<TrialBalanceRowDto> TrialBalanceRows { get; } = [];
+    public ObservableCollection<LookupItemDto> AccountLookups { get; } = [];
+
+    private LookupItemDto? _selectedDebitAccount;
+    private LookupItemDto? _selectedCreditAccount;
 
     public Guid LegalEntityId { get => _legalEntityId; set => SetProperty(ref _legalEntityId, value); }
     public Guid DebitAccountId { get => _debitAccountId; set => SetProperty(ref _debitAccountId, value); }
     public Guid CreditAccountId { get => _creditAccountId; set => SetProperty(ref _creditAccountId, value); }
+    public LookupItemDto? SelectedDebitAccount
+    {
+        get => _selectedDebitAccount;
+        set { if (SetProperty(ref _selectedDebitAccount, value) && value is not null) DebitAccountId = value.Id; }
+    }
+    public LookupItemDto? SelectedCreditAccount
+    {
+        get => _selectedCreditAccount;
+        set { if (SetProperty(ref _selectedCreditAccount, value) && value is not null) CreditAccountId = value.Id; }
+    }
+
+    public async Task LoadLookupsAsync()
+    {
+        if (LegalEntityId == Guid.Empty) return;
+        var res = await _api.ListAccountLookupsAsync(LegalEntityId);
+        if (!res.IsSuccess || res.Value is null) return;
+        AccountLookups.Clear();
+        foreach (var a in res.Value) AccountLookups.Add(a);
+        if (SelectedDebitAccount is null && AccountLookups.Count > 0) SelectedDebitAccount = AccountLookups[0];
+        if (SelectedCreditAccount is null && AccountLookups.Count > 1) SelectedCreditAccount = AccountLookups[1];
+    }
     public decimal DebitAmount { get => _debitAmount; set => SetProperty(ref _debitAmount, value); }
     public decimal CreditAmount { get => _creditAmount; set => SetProperty(ref _creditAmount, value); }
     public string Description { get => _description; set => SetProperty(ref _description, value); }

@@ -14,6 +14,8 @@ public sealed class LoginViewModel : ViewModelBase
     private string _deviceName = Environment.MachineName;
     private string _connectionStatus = "Belum diuji";
     private bool _isConnectionHealthy;
+    private string _serverVersion = string.Empty;
+    private bool _isServerCompatible;
     private string _validationError = string.Empty;
     private bool _isReLoginModal;
 
@@ -40,59 +42,17 @@ public sealed class LoginViewModel : ViewModelBase
         }
     }
 
-    public string ServerUrl
-    {
-        get => _serverUrl;
-        set => SetProperty(ref _serverUrl, value);
-    }
-
-    public string TenantCode
-    {
-        get => _tenantCode;
-        set => SetProperty(ref _tenantCode, value);
-    }
-
-    public string Username
-    {
-        get => _username;
-        set => SetProperty(ref _username, value);
-    }
-
-    public string Password
-    {
-        get => _password;
-        set => SetProperty(ref _password, value);
-    }
-
-    public string DeviceName
-    {
-        get => _deviceName;
-        set => SetProperty(ref _deviceName, value);
-    }
-
-    public string ConnectionStatus
-    {
-        get => _connectionStatus;
-        private set => SetProperty(ref _connectionStatus, value);
-    }
-
-    public bool IsConnectionHealthy
-    {
-        get => _isConnectionHealthy;
-        private set => SetProperty(ref _isConnectionHealthy, value);
-    }
-
-    public string ValidationError
-    {
-        get => _validationError;
-        private set => SetProperty(ref _validationError, value);
-    }
-
-    public bool IsReLoginModal
-    {
-        get => _isReLoginModal;
-        set => SetProperty(ref _isReLoginModal, value);
-    }
+    public string ServerUrl { get => _serverUrl; set => SetProperty(ref _serverUrl, value); }
+    public string TenantCode { get => _tenantCode; set => SetProperty(ref _tenantCode, value); }
+    public string Username { get => _username; set => SetProperty(ref _username, value); }
+    public string Password { get => _password; set => SetProperty(ref _password, value); }
+    public string DeviceName { get => _deviceName; set => SetProperty(ref _deviceName, value); }
+    public string ConnectionStatus { get => _connectionStatus; private set => SetProperty(ref _connectionStatus, value); }
+    public bool IsConnectionHealthy { get => _isConnectionHealthy; private set => SetProperty(ref _isConnectionHealthy, value); }
+    public string ServerVersion { get => _serverVersion; private set => SetProperty(ref _serverVersion, value); }
+    public bool IsServerCompatible { get => _isServerCompatible; private set => SetProperty(ref _isServerCompatible, value); }
+    public string ValidationError { get => _validationError; private set => SetProperty(ref _validationError, value); }
+    public bool IsReLoginModal { get => _isReLoginModal; set => SetProperty(ref _isReLoginModal, value); }
 
     public AsyncRelayCommand TestConnectionCommand { get; }
     public AsyncRelayCommand LoginCommand { get; }
@@ -103,6 +63,7 @@ public sealed class LoginViewModel : ViewModelBase
         if (!Uri.TryCreate(ServerUrl, UriKind.Absolute, out _))
         {
             IsConnectionHealthy = false;
+            IsServerCompatible = false;
             ConnectionStatus = "URL server tidak valid.";
             return false;
         }
@@ -110,10 +71,27 @@ public sealed class LoginViewModel : ViewModelBase
         _api.BaseUrl = ServerUrl;
         var res = await _api.TestConnectionAsync();
         IsConnectionHealthy = res.IsSuccess;
-        ConnectionStatus = res.IsSuccess
-            ? "Terhubung (/ready OK)"
-            : $"Gagal terhubung: {res.Problem?.Detail ?? "Unknown error"}";
-        return res.IsSuccess;
+        if (!res.IsSuccess)
+        {
+            IsServerCompatible = false;
+            ConnectionStatus = $"Gagal terhubung: {res.Problem?.Detail ?? "Unknown error"}";
+            return false;
+        }
+
+        var info = await _api.CheckServerCompatibilityAsync();
+        if (info.IsSuccess && info.Value is not null)
+        {
+            ServerVersion = info.Value.Version;
+            IsServerCompatible = info.Value.Version.StartsWith("3.", StringComparison.Ordinal);
+            ConnectionStatus = IsServerCompatible
+                ? $"Terhubung (/ready OK) — Server v{ServerVersion} (Kompatibel)"
+                : $"Peringatan: Versi server v{ServerVersion} tidak kompatibel dengan Desktop V3.";
+            return IsServerCompatible;
+        }
+
+        IsServerCompatible = false;
+        ConnectionStatus = "Terhubung (/ready OK), tetapi /system/info tidak merespons.";
+        return false;
     }
 
     public async Task<bool> LoginAsync()

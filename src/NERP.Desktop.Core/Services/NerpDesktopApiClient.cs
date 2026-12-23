@@ -89,6 +89,28 @@ public sealed record TrialBalanceReportDto(
     bool IsBalanced,
     IReadOnlyList<TrialBalanceRowDto> Lines);
 
+public sealed record LookupItemDto(Guid Id, string Code, string Name)
+{
+    public string DisplayLabel => string.IsNullOrWhiteSpace(Code) ? Name : $"{Code} — {Name}";
+}
+
+public sealed record ServerInfoDto(string Product, string Version, IReadOnlyList<string> Modules);
+
+public sealed record SfaConflictDto(
+    Guid Id,
+    Guid DeviceId,
+    string EntityType,
+    string Reason,
+    string Status);
+
+public sealed record ExecutiveKpiSnapshotDto(
+    decimal SalesRevenue,
+    decimal CostOfGoodsSold,
+    decimal GrossProfit,
+    decimal GrossMarginPercent,
+    string ReportCode,
+    string ContentSha256);
+
 public sealed class NerpDesktopApiClient
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -465,6 +487,122 @@ public sealed class NerpDesktopApiClient
             root.GetProperty("totalCredit").GetDecimal(),
             root.GetProperty("isBalanced").GetBoolean(),
             rows));
+    }
+
+    // --- Version & Capability Negotiation (§11) ---
+    public async Task<ApiCallResult<ServerInfoDto>> CheckServerCompatibilityAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            using var resp = await _http.GetAsync(BuildUri("/api/v1/system/info"), ct);
+            if (!resp.IsSuccessStatusCode)
+            {
+                var prob = await ReadProblemAsync(resp, ct);
+                return new ApiCallResult<ServerInfoDto>(false, null, prob);
+            }
+
+            var root = await resp.Content.ReadFromJsonAsync<JsonElement>(JsonOptions, ct);
+            var product = root.GetProperty("product").GetString() ?? "NERP";
+            var version = root.GetProperty("version").GetString() ?? "0.0.0";
+            var modules = root.TryGetProperty("modules", out var mods) && mods.ValueKind == JsonValueKind.Array
+                ? mods.EnumerateArray().Select(x => x.GetString() ?? string.Empty).Where(s => s.Length > 0).ToArray()
+                : Array.Empty<string>();
+
+            return ApiCallResult<ServerInfoDto>.Ok(new ServerInfoDto(product, version, modules));
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        {
+            return ApiCallResult<ServerInfoDto>.Fail(0, "SERVER_INFO_UNREACHABLE", ex.Message);
+        }
+    }
+
+    // --- Zero-GUID Lookup Loaders ---
+    public Task<ApiCallResult<IReadOnlyList<LookupItemDto>>> ListProductLookupsAsync(CancellationToken ct = default) =>
+        ListLookupsAsync("/api/v1/masterdata/products", codeProp: "sku", nameProp: "name", ct);
+
+    public Task<ApiCallResult<IReadOnlyList<LookupItemDto>>> ListCustomerLookupsAsync(CancellationToken ct = default) =>
+        ListLookupsAsync("/api/v1/masterdata/customers", codeProp: "code", nameProp: "name", ct);
+
+    public Task<ApiCallResult<IReadOnlyList<LookupItemDto>>> ListSupplierLookupsAsync(CancellationToken ct = default) =>
+        ListLookupsAsync("/api/v1/masterdata/suppliers", codeProp: "code", nameProp: "name", ct);
+
+    public Task<ApiCallResult<IReadOnlyList<LookupItemDto>>> ListPriceListLookupsAsync(CancellationToken ct = default) =>
+        ListLookupsAsync("/api/v1/masterdata/price-lists", codeProp: "code", nameProp: "name", ct);
+
+    public Task<ApiCallResult<IReadOnlyList<LookupItemDto>>> ListAccountLookupsAsync(Guid legalEntityId, CancellationToken ct = default) =>
+        ListLookupsAsync($"/api/v1/finance/accounts?legalEntityId={legalEntityId}", codeProp: "code", nameProp: "name", ct);
+
+    private async Task<ApiCallResult<IReadOnlyList<LookupItemDto>>> ListLookupsAsync(string path, string codeProp, string nameProp, CancellationToken ct)
+    {
+        var res = await SendAuthenticatedAsync<JsonElement>(HttpMethod.Get, path, null, ct);
+        if (!res.IsSuccess) return new ApiCallResult<IReadOnlyList<LookupItemDto>>(false, null, res.Problem);
+
+        var items = new List<LookupItemDto>();
+        var root = res.Value;
+        var arr = root.ValueKind == JsonValueKind.Array
+            ? root
+            : (root.TryGetProperty("items", out var ip) ? ip : root);
+
+        if (arr.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var el in arr.EnumerateArray())
+            {
+                items.Add(new LookupItemDto(
+                    el.GetProperty("id").GetGuid(),
+                    el.TryGetProperty(codeProp, out var c) ? c.GetString() ?? string.Empty : string.Empty,
+                    el.TryGetProperty(nameProp, out var n) ? n.GetString() ?? string.Empty : string.Empty));
+            }
+        }
+        return ApiCallResult<IReadOnlyList<LookupItemDto>>.Ok(items);
+    }
+
+    // --- Extended Modules: SFA Conflicts & Executive BI ---
+    public async Task<ApiCallResult<IReadOnlyList<SfaConflictDto>>> ListOpenSfaConflictsAsync(CancellationToken ct = default)
+    {
+        var res = await SendAuthenticatedAsync<JsonElement>(HttpMethod.Get, "/api/v1/sfa/conflicts?onlyOpen=true", null, ct);
+        if (!res.IsSuccess) return new ApiCallResult<IReadOnlyList<SfaConflictDto>>(false, null, res.Problem);
+
+        var list = new List<SfaConflictDto>();
+        if (res.Value.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var el in res.Value.EnumerateArray())
+            {
+                list.Add(new SfaConflictDto(
+                    el.GetProperty("id").GetGuid(),
+                    el.TryGetProperty("deviceId", out var d) ? d.GetGuid() : Guid.Empty,
+                    el.TryGetProperty("entityType", out var et) ? et.GetString() ?? "" : "",
+                    el.TryGetProperty("conflictReason", out var r) ? r.GetString() ?? "" : "",
+                    el.TryGetProperty("status", out var s) ? s.ToString() : "Open"));
+            }
+        }
+        return ApiCallResult<IReadOnlyList<SfaConflictDto>>.Ok(list);
+    }
+
+    public async Task<ApiCallResult<ExecutiveKpiSnapshotDto>> GenerateExecutiveKpiAsync(
+        decimal salesRevenue, decimal costOfGoodsSold, int sourceRowCount = 100, CancellationToken ct = default)
+    {
+        var res = await SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, "/api/v1/bi/reports/executive-snapshot", new
+        {
+            branchId = (Guid?)null,
+            salesRevenue,
+            costOfGoodsSold,
+            stockAging = new { bucket0To30 = salesRevenue * 0.2m, bucket31To60 = 0m, bucket61To90 = 0m, bucketOver90 = 0m },
+            arAging = new { bucket0To30 = salesRevenue * 0.15m, bucket31To60 = 0m, bucket61To90 = 0m, bucketOver90 = 0m },
+            apAging = new { bucket0To30 = costOfGoodsSold * 0.15m, bucket31To60 = 0m, bucket61To90 = 0m, bucketOver90 = 0m },
+            sourceRowCount
+        }, ct);
+
+        if (!res.IsSuccess) return new ApiCallResult<ExecutiveKpiSnapshotDto>(false, null, res.Problem);
+
+        var root = res.Value;
+        var lineage = root.GetProperty("lineage");
+        return ApiCallResult<ExecutiveKpiSnapshotDto>.Ok(new ExecutiveKpiSnapshotDto(
+            root.GetProperty("salesRevenue").GetDecimal(),
+            root.GetProperty("costOfGoodsSold").GetDecimal(),
+            root.GetProperty("grossProfit").GetDecimal(),
+            root.GetProperty("grossMarginPercent").GetDecimal(),
+            lineage.GetProperty("reportCode").GetString() ?? "EXEC_KPI_SNAPSHOT",
+            lineage.GetProperty("contentSha256").GetString() ?? string.Empty));
     }
 
     public async Task<ApiCallResult<T>> SendAuthenticatedAsync<T>(HttpMethod method, string path, object? payload, CancellationToken ct = default)
