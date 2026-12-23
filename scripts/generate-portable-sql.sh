@@ -9,6 +9,7 @@ mkdir -p "$(dirname "$OUT_FILE")"
 
 MIGRATIONS=(
   "src/NERP.Modules.Platform/Persistence/Migrations/001_platform_schema_and_rls.sql"
+  "src/NERP.Modules.Platform/Persistence/Migrations/002_module_documents_and_sequences_rls.sql"
   "src/NERP.Modules.Identity/Persistence/Migrations/001_iam_schema_and_rls.sql"
   "src/NERP.Modules.MasterData/Persistence/Migrations/001_masterdata_schema_and_rls.sql"
   "src/NERP.Modules.Inventory/Persistence/Migrations/001_inventory_schema_and_rls.sql"
