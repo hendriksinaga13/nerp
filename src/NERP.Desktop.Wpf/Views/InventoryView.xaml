@@ -1,0 +1,15 @@
+<UserControl x:Class="NERP.Desktop.Wpf.Views.InventoryView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel Margin="12">
+        <TextBlock Text="Inventory &amp; Append-Only Stock Ledger" FontSize="18" FontWeight="Bold" Margin="0,0,0,8" />
+        <TextBlock Text="Kebijakan MWA/FIFO + Anti-Negative Stock aktif. Koreksi stok hanya melalui Reversal / Adjustment beralasan."
+                   Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,12" />
+        <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+            <Button Content="Negative Stock Override (RBAC)"
+                    IsEnabled="{Binding CanOverrideNegativeStock}"
+                    Padding="12,6" />
+        </StackPanel>
+        <TextBlock Text="{Binding LastActionStatus}" Foreground="{DynamicResource AccentBrush}" />
+    </StackPanel>
+</UserControl>

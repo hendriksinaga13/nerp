@@ -1,5 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using NERP.Api.Adapters;
 using NERP.Api.Endpoints;
@@ -127,6 +129,49 @@ public static class Program
             };
         });
 
+        var sensitivePermitLimit = int.TryParse(builder.Configuration["Nerp:Security:SensitiveRateLimitPerMinute"], out var parsedLimit) && parsedLimit > 0
+            ? parsedLimit
+            : 60;
+
+        builder.Services.AddRateLimiter(options =>
+        {
+            options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            options.OnRejected = async (context, ct) =>
+            {
+                context.HttpContext.Response.ContentType = "application/problem+json";
+                await context.HttpContext.Response.WriteAsJsonAsync(new
+                {
+                    type = "https://nerp.internal/errors/rate_limit_exceeded",
+                    title = "RATE_LIMIT_EXCEEDED",
+                    status = StatusCodes.Status429TooManyRequests,
+                    detail = "Too many requests to sensitive endpoint. Please retry later.",
+                    correlationId = context.HttpContext.TraceIdentifier
+                }, ct);
+            };
+
+            options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(httpContext =>
+            {
+                var path = httpContext.Request.Path.Value ?? string.Empty;
+                var isSensitive = path.StartsWith("/api/v1/auth/login", StringComparison.OrdinalIgnoreCase)
+                                  || path.StartsWith("/api/v1/sfa/sync/batch", StringComparison.OrdinalIgnoreCase)
+                                  || path.StartsWith("/api/v1/tax/faktur-pajak/export", StringComparison.OrdinalIgnoreCase);
+
+                if (!isSensitive)
+                {
+                    return RateLimitPartition.GetNoLimiter("general");
+                }
+
+                var key = $"{httpContext.Connection.RemoteIpAddress}:{path.ToLowerInvariant()}";
+                return RateLimitPartition.GetFixedWindowLimiter(key, _ => new FixedWindowRateLimiterOptions
+                {
+                    PermitLimit = sensitivePermitLimit,
+                    Window = TimeSpan.FromMinutes(1),
+                    QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                    QueueLimit = 0
+                });
+            });
+        });
+
         builder.Services.AddHealthChecks()
             .AddCheck("self", () => HealthCheckResult.Healthy("NERP.Api process is alive."), tags: ["live"])
             .AddCheck("configuration", () =>
@@ -135,7 +180,7 @@ public static class Program
                     builder.Configuration["Nerp:Database:ConnectionString"]
                     ?? builder.Configuration["NERP_DB_CONNECTION_STRING"]);
                 return HealthCheckResult.Healthy(
-                    dbConfigured ? "Database connection string configured." : "Phase 2 in-memory RLS-mirror mode (EF Core + Npgsql ready for NuGet restore).");
+                    dbConfigured ? "Database connection string configured." : "In-memory RLS-mirror mode (EF Core + Npgsql PostgreSQL 16 ready via NERP.Persistence.Postgres).");
             }, tags: ["ready"]);
 
         var app = builder.Build();
@@ -143,6 +188,7 @@ public static class Program
         app.UseMiddleware<CorrelationIdMiddleware>();
         app.UseExceptionHandler();
         app.UseStatusCodePages();
+        app.UseRateLimiter();
         app.UseMiddleware<JwtTenantAuthMiddleware>();
 
         app.MapGet("/live", async (HealthCheckService checks, CancellationToken ct) =>
@@ -175,7 +221,7 @@ public static class Program
             {
                 status = report.Status.ToString(),
                 service = "NERP.Api",
-                version = "3.0.0-alpha.2",
+                version = "3.0.0-rc.1",
                 checkedAtUtc = DateTimeOffset.UtcNow,
                 checks = report.Entries.ToDictionary(e => e.Key, e => new { status = e.Value.Status.ToString(), description = e.Value.Description })
             }, statusCode: report.Status == HealthStatus.Healthy ? StatusCodes.Status200OK : StatusCodes.Status503ServiceUnavailable);
@@ -193,7 +239,7 @@ public static class Program
             {
                 desktop = "C# WPF (MVVM)",
                 backend = "ASP.NET Core 8",
-                database = "PostgreSQL (Shared Schema + RLS)",
+                database = "PostgreSQL 16 (Shared Schema + FORCE RLS)",
                 orm = "EF Core + Npgsql"
             },
             environment = env.EnvironmentName,
@@ -210,45 +256,55 @@ public static class Program
         v1.MapPhase9SfaSyncEndpoints();
         v1.MapPhase10Endpoints();
 
-        app.MapGet("/openapi/v1.json", () => Results.Text(OpenApiDocumentJson, "application/json"));
+        app.MapGet("/openapi/v1.json", (EndpointDataSource endpointDataSource) =>
+        {
+            var paths = new SortedDictionary<string, Dictionary<string, object>>(StringComparer.Ordinal);
+            foreach (var endpoint in endpointDataSource.Endpoints.OfType<RouteEndpoint>())
+            {
+                var rawPattern = endpoint.RoutePattern.RawText;
+                if (string.IsNullOrWhiteSpace(rawPattern) || rawPattern.Equals("/openapi/v1.json", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                var normalized = "/" + rawPattern.TrimStart('/');
+                var methods = endpoint.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods ?? ["GET"];
+
+                if (!paths.TryGetValue(normalized, out var ops))
+                {
+                    ops = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+                    paths[normalized] = ops;
+                }
+
+                foreach (var method in methods)
+                {
+                    ops[method.ToLowerInvariant()] = new
+                    {
+                        summary = $"{method.ToUpperInvariant()} {normalized}",
+                        responses = new Dictionary<string, object>
+                        {
+                            ["200"] = new { description = "Success" },
+                            ["401"] = new { description = "Unauthorized" },
+                            ["403"] = new { description = "Forbidden / Tenant or RBAC Scope Violation" },
+                            ["429"] = new { description = "Rate Limit Exceeded (Sensitive Endpoints)" }
+                        }
+                    };
+                }
+            }
+
+            var doc = new
+            {
+                openapi = "3.0.3",
+                info = new
+                {
+                    title = "NERP Enterprise V3 API",
+                    version = "3.0.0-rc.1",
+                    description = "Complete Phase 1–10 Modular Monolith REST API contract (Platform, IAM, MasterData, Inventory, Procurement, Sales O2C, Finance GL, WMS, Distribution, SFA Sync, Indonesia Tax/Coretax, Promotions, Integration Hub, BI)."
+                },
+                paths
+            };
+
+            return Results.Text(JsonSerializer.Serialize(doc, new JsonSerializerOptions { WriteIndented = true }), "application/json");
+        });
 
         return app;
     }
-
-    private static readonly string OpenApiDocumentJson = JsonSerializer.Serialize(new
-    {
-        openapi = "3.0.3",
-        info = new
-        {
-            title = "NERP Enterprise V3 API",
-            version = "v1",
-            description = "Phase 1-7 (Foundation, Platform/IAM, Master Data, Inventory, Procurement, Sales O2C, Finance/GL) API contract."
-        },
-        paths = new Dictionary<string, object>
-        {
-            ["/live"] = new { get = new { summary = "Liveness probe" } },
-            ["/ready"] = new { get = new { summary = "Readiness probe" } },
-            ["/health"] = new { get = new { summary = "Aggregated health status" } },
-            ["/api/v1/system/info"] = new { get = new { summary = "System & stack metadata" } },
-            ["/api/v1/platform/tenants"] = new { post = new { summary = "Provision tenant & bootstrap admin" } },
-            ["/api/v1/auth/login"] = new { post = new { summary = "Authenticate user with tenantCode and register device" } },
-            ["/api/v1/auth/refresh"] = new { post = new { summary = "Rotate refresh token with family reuse detection" } },
-            ["/api/v1/auth/me"] = new { get = new { summary = "Current authenticated principal, permissions, and scopes" } },
-            ["/api/v1/finance/accounts"] = new { get = new { summary = "List COA accounts" }, post = new { summary = "Create COA account" } },
-            ["/api/v1/finance/cost-centers"] = new { post = new { summary = "Create cost center" } },
-            ["/api/v1/finance/periods"] = new { post = new { summary = "Create fiscal period" } },
-            ["/api/v1/finance/periods/{periodId}/close"] = new { post = new { summary = "Close fiscal period" } },
-            ["/api/v1/finance/periods/{periodId}/reopen"] = new { post = new { summary = "Reopen closed period (finance:period:reopen + reason)" } },
-            ["/api/v1/finance/journals"] = new { get = new { summary = "List posted GL journals" }, post = new { summary = "Post balanced append-only GL journal" } },
-            ["/api/v1/finance/journals/{journalId}/reverse"] = new { post = new { summary = "Post append-only GL reversal journal" } },
-            ["/api/v1/finance/cash-bank"] = new { post = new { summary = "Create cash/bank treasury account" } },
-            ["/api/v1/finance/ar/invoices"] = new { post = new { summary = "Record AR invoice with auto GL journal" } },
-            ["/api/v1/finance/ap/bills"] = new { post = new { summary = "Record AP bill with auto GL journal" } },
-            ["/api/v1/finance/settlements"] = new { post = new { summary = "Post AR receipt or AP payment with auto GL journal" } },
-            ["/api/v1/finance/reconcile-subledger"] = new { get = new { summary = "Reconcile AR/AP subledger open balances against GL control account" } },
-            ["/api/v1/finance/reports/trial-balance"] = new { get = new { summary = "Generate balanced Trial Balance" } },
-            ["/api/v1/finance/reports/profit-and-loss"] = new { get = new { summary = "Generate Profit & Loss statement" } },
-            ["/api/v1/finance/reports/balance-sheet"] = new { get = new { summary = "Generate Balance Sheet verifying Assets == Liabilities + Equity" } }
-        }
-    }, new JsonSerializerOptions { WriteIndented = true });
 }

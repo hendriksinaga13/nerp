@@ -1,0 +1,14 @@
+<UserControl x:Class="NERP.Desktop.Wpf.Views.ProcurementView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel Margin="12">
+        <TextBlock Text="Procurement (Procure-to-Pay)" FontSize="18" FontWeight="Bold" Margin="0,0,0,8" />
+        <TextBlock Text="Alur PR -&gt; PO (SoD anti-self-approval) -&gt; Partial GRN -&gt; 3-Way Match Invoice -&gt; AP Outbox."
+                   Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,12" />
+        <StackPanel Orientation="Horizontal">
+            <Button Content="Approve PO (procurement:po:approve)"
+                    IsEnabled="{Binding CanApprovePo}"
+                    Padding="12,6" />
+        </StackPanel>
+    </StackPanel>
+</UserControl>

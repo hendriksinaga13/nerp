@@ -1,0 +1,14 @@
+<UserControl x:Class="NERP.Desktop.Wpf.Views.FinanceGlView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel Margin="12">
+        <TextBlock Text="Finance, Treasury &amp; General Ledger" FontSize="18" FontWeight="Bold" Margin="0,0,0,8" />
+        <TextBlock Text="Append-only GL Journals (Dr == Cr), Fiscal Period Lock, Subledger Reconciliation, Trial Balance, P&amp;L, Balance Sheet."
+                   Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,12" />
+        <StackPanel Orientation="Horizontal">
+            <Button Content="Reopen Closed Period (finance:period:reopen)"
+                    IsEnabled="{Binding CanReopenPeriod}"
+                    Padding="12,6" />
+        </StackPanel>
+    </StackPanel>
+</UserControl>

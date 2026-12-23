@@ -1,6 +1,8 @@
 <Window x:Class="NERP.Desktop.Wpf.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="clr-namespace:NERP.Desktop.Core.ViewModels;assembly=NERP.Desktop.Core"
+        xmlns:views="clr-namespace:NERP.Desktop.Wpf.Views"
         Title="NERP Enterprise V3 — Core ERP Desktop"
         Height="820" Width="1360"
         WindowStartupLocation="CenterScreen"
@@ -8,6 +10,26 @@
         Foreground="{DynamicResource PrimaryTextBrush}"
         PreviewTextInput="OnWindowPreviewTextInput"
         PreviewKeyDown="OnWindowPreviewKeyDown">
+    <Window.Resources>
+        <DataTemplate DataType="{x:Type vm:MasterDataTabViewModel}">
+            <views:MasterDataView />
+        </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:InventoryTabViewModel}">
+            <views:InventoryView />
+        </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:ProcurementTabViewModel}">
+            <views:ProcurementView />
+        </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:SalesO2cTabViewModel}">
+            <views:SalesO2cView />
+        </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:FinanceGlTabViewModel}">
+            <views:FinanceGlView />
+        </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:IndonesiaTaxTabViewModel}">
+            <views:IndonesiaTaxView />
+        </DataTemplate>
+    </Window.Resources>
     <Window.InputBindings>
         <KeyBinding Key="D1" Modifiers="Alt" Command="{Binding OpenModuleCommand}" CommandParameter="masterdata" />
         <KeyBinding Key="D2" Modifiers="Alt" Command="{Binding OpenModuleCommand}" CommandParameter="inventory" />
@@ -90,16 +112,6 @@
                             </StackPanel>
                         </DataTemplate>
                     </TabControl.ItemTemplate>
-                    <TabControl.ContentTemplate>
-                        <DataTemplate>
-                            <Border Padding="16" Background="{DynamicResource SurfaceBrush}">
-                                <StackPanel>
-                                    <TextBlock Text="{Binding Title}" FontSize="20" FontWeight="Bold" Margin="0,0,0,8" />
-                                    <TextBlock Text="Keyboard-First &amp; USB Barcode HID siap digunakan (Alt+1..6 pindah modul, Enter pindah kolom)." Foreground="{DynamicResource MutedTextBrush}" />
-                                </StackPanel>
-                            </Border>
-                        </DataTemplate>
-                    </TabControl.ContentTemplate>
                 </TabControl>
             </DockPanel>
         </Grid>
