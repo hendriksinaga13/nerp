@@ -2,21 +2,14 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using NERP.Desktop.Core.Services;
 
 namespace NERP.Desktop.Wpf.Services;
-
-public sealed record StoredSessionTokens(
-    string AccessToken,
-    string RefreshToken,
-    Guid TenantId,
-    Guid UserId,
-    Guid DeviceId,
-    string Username);
 
 /// <summary>
 /// Encrypts session tokens at rest using Windows DPAPI (CurrentUser scope). Never stores plaintext tokens.
 /// </summary>
-public sealed class DpapiTokenStore
+public sealed class DpapiTokenStore : ITokenStore
 {
     private readonly string _tokenFilePath;
 
@@ -40,9 +33,7 @@ public sealed class DpapiTokenStore
     public StoredSessionTokens? Load()
     {
         if (!File.Exists(_tokenFilePath))
-        {
             return null;
-        }
 
         try
         {
@@ -59,8 +50,6 @@ public sealed class DpapiTokenStore
     public void Clear()
     {
         if (File.Exists(_tokenFilePath))
-        {
             File.Delete(_tokenFilePath);
-        }
     }
 }

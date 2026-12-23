@@ -1,39 +1,93 @@
+using System.ComponentModel;
 using System.Net.Http;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using NERP.Desktop.Core.Services;
+using NERP.Desktop.Core.ViewModels;
 using NERP.Desktop.Wpf.Services;
-using NERP.Desktop.Wpf.ViewModels;
 
 namespace NERP.Desktop.Wpf;
 
-public partial class MainWindow : Window
+public partial class MainWindow : Window, INotifyPropertyChanged
 {
-    private readonly MainViewModel _viewModel;
+    private readonly ShellViewModel _shell;
 
     public MainWindow()
     {
         InitializeComponent();
+
         var tokenStore = new DpapiTokenStore();
-        _viewModel = new MainViewModel(new NerpApiClient(new HttpClient(), tokenStore));
-        DataContext = _viewModel;
-    }
-
-    private async void OnCheckHealthClick(object sender, RoutedEventArgs e) =>
-        await _viewModel.CheckHealthAsync(CancellationToken.None);
-
-    private async void OnLoginClick(object sender, RoutedEventArgs e)
-    {
-        await _viewModel.LoginAsync(PasswordInput.Password, CancellationToken.None);
-        PasswordInput.Clear();
-    }
-
-    private async void OnLegalEntityChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_viewModel.SelectedLegalEntity is not null)
+        var apiClient = new NerpDesktopApiClient(new HttpClient(), tokenStore);
+        _shell = new ShellViewModel(apiClient, tokenStore);
+        _shell.PropertyChanged += OnShellPropertyChanged;
+        _shell.Login.PropertyChanged += (_, e) =>
         {
-            await _viewModel.LoadBranchesAsync(CancellationToken.None);
+            if (e.PropertyName == nameof(LoginViewModel.IsReLoginModal))
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ShowLoginOverlay)));
+        };
+
+        DataContext = _shell;
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public bool ShowLoginOverlay => !_shell.IsAuthenticated || _shell.Login.IsReLoginModal;
+
+    private void OnShellPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ShellViewModel.IsAuthenticated))
+        {
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ShowLoginOverlay)));
+        }
+        else if (e.PropertyName == nameof(ShellViewModel.IsDarkTheme))
+        {
+            ApplyTheme(_shell.IsDarkTheme);
         }
     }
 
-    private void OnLogoutClick(object sender, RoutedEventArgs e) => _viewModel.Logout();
+    private static void ApplyTheme(bool isDark)
+    {
+        var uri = new Uri(isDark ? "Themes/DarkTheme.xaml" : "Themes/LightTheme.xaml", UriKind.Relative);
+        var dicts = Application.Current.Resources.MergedDictionaries;
+        dicts.Clear();
+        dicts.Add(new ResourceDictionary { Source = uri });
+    }
+
+    private void OnPasswordChanged(object sender, RoutedEventArgs e)
+    {
+        if (sender is PasswordBox pb)
+            _shell.Login.Password = pb.Password;
+    }
+
+    private void OnWindowPreviewTextInput(object sender, TextCompositionEventArgs e)
+    {
+        if (!string.IsNullOrEmpty(e.Text))
+            _shell.BarcodeBuffer.ProcessKey(e.Text[0], isEnter: false, DateTimeOffset.UtcNow);
+    }
+
+    private void OnWindowPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter)
+        {
+            if (_shell.BarcodeBuffer.ProcessKey('\r', isEnter: true, DateTimeOffset.UtcNow))
+            {
+                e.Handled = true;
+                return;
+            }
+
+            // Keyboard-first: Enter moves focus to next input field when inside TextBox
+            if (Keyboard.FocusedElement is TextBox { AcceptsReturn: false } tb)
+            {
+                tb.MoveFocus(new TraversalRequest(FocusNavigationDirection.Next));
+                e.Handled = true;
+            }
+        }
+    }
+
+    private void OnCancelSensitiveActionClick(object sender, RoutedEventArgs e) =>
+        _shell.SensitiveActionModal.Cancel();
+
+    private async void OnConfirmSensitiveActionClick(object sender, RoutedEventArgs e) =>
+        await _shell.SensitiveActionModal.ConfirmAsync();
 }
