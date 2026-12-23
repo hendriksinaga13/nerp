@@ -1,6 +1,8 @@
 # Blueprint Resmi — NERP SFA Android (Kotlin Native, Standar Internasional)
 
 > **Dokumen Arsitektur, Kerangka Kerja Standar Internasional, Peta Fitur, Kontrak API, dan Quality Gates untuk Aplikasi Mobile Sales Force Automation (`mobile/nerp-sfa-android/`).**
+>
+> **Rencana Eksekusi Terkunci (Locked)**: Lihat [`SFA_IMPLEMENTATION_PLAN.md`](SFA_IMPLEMENTATION_PLAN.md).
 
 ---
 
