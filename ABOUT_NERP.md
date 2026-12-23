@@ -133,7 +133,7 @@ Untuk panduan langkah demi langkah setiap mode di atas, lihat [`INSTALLATION.md`
 | **Shared & Testing** | C# .NET 8 | `NERP.Domain.Shared`, `NERP.BuildingBlocks.Application`, `NERP.Foundation.Checks` |
 | **Packaging & Infra** | Inno Setup 6, Docker, Caddy | Self-contained `win-x64` `.exe` + SHA-256 + `docker-compose.cloud.yml` |
 
-> **Catatan Koeksistensi Legacy (ADR-023)**: Modul Kotlin lama (`nerp-*`) di repository dipertahankan tanpa diubah selama masa transisi sesuai keputusan arsitektur [`ADR-023`](docs/adr/ADR-023-phase1-foundation-and-coexistence.md).
+> **Catatan Koeksistensi Legacy (ADR-023)**: Modul Kotlin lama (`legacy-kotlin/nerp-*`) dipisahkan ke folder khusus `legacy-kotlin/` sebagai arsip referensi sesuai keputusan arsitektur [`ADR-023`](docs/adr/ADR-023-phase1-foundation-and-coexistence.md), sementara aplikasi mobile **NERP SFA Android (Kotlin Native)** aktif berada di `mobile/nerp-sfa-android/`.
 
 ---
 
