@@ -111,12 +111,26 @@ public sealed class ShellViewModel : ViewModelBase
     private WorkspaceTabViewModel? _activeTab;
     private ProblemBannerState _problemBanner = ProblemBannerState.Hidden;
 
-    public ShellViewModel(NerpDesktopApiClient api, ITokenStore tokenStore)
+    public ShellViewModel(NerpDesktopApiClient api, ITokenStore tokenStore, IClientConfigStore? configStore = null)
     {
         _api = api;
         _tokenStore = tokenStore;
+        var cfgStore = configStore ?? new InMemoryClientConfigStore();
+        var savedCfg = cfgStore.Load();
+
         Login = new LoginViewModel(api);
+        if (!string.IsNullOrWhiteSpace(savedCfg.DefaultServerUrl))
+            Login.ServerUrl = savedCfg.DefaultServerUrl;
+        if (!string.IsNullOrWhiteSpace(savedCfg.LastTenantCode))
+            Login.TenantCode = savedCfg.LastTenantCode;
         Login.LoginSucceeded += OnLoginSucceeded;
+
+        FirstRunSetup = new FirstRunSetupViewModel(api, cfgStore);
+        FirstRunSetup.SetupCompleted += (_, info) =>
+        {
+            Login.TenantCode = info.CompanyCode;
+            Login.Username = info.AdminUsername;
+        };
 
         _api.ApiProblemOccurred += (_, p) =>
             ProblemBanner = new ProblemBannerState(true, p.StatusCode, p.Title, p.Detail, p.CorrelationId);
@@ -151,6 +165,7 @@ public sealed class ShellViewModel : ViewModelBase
     }
 
     public LoginViewModel Login { get; }
+    public FirstRunSetupViewModel FirstRunSetup { get; }
     public BarcodeScannerBuffer BarcodeBuffer { get; }
     public SensitiveActionModalState SensitiveActionModal { get; } = new();
     public IReadOnlyList<NavigationItemViewModel> NavigationItems { get; }

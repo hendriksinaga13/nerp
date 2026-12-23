@@ -1,5 +1,7 @@
-; NERP Enterprise V3 — Windows Desktop Installer (Inno Setup 6)
-; Self-Contained win-x64 (.NET 8 Desktop Runtime bundled — zero prerequisite install on customer PCs)
+; NERP Enterprise V3 — Zero-Code Dual-Mode Windows Setup Wizard (Inno Setup 6)
+; Supports:
+;   1) Client Saja (Cloud / LAN) — Desktop WPF pre-configured with Server URL
+;   2) Server + Client (All-in-One Kantor) — Desktop WPF + NERP.Api Windows Service + Auto JWT Secret + LAN Firewall
 
 #ifndef MyAppVersion
   #define MyAppVersion "3.0.0-rc.1"
@@ -7,6 +9,10 @@
 
 #ifndef PublishDir
   #define PublishDir "..\..\artifacts\publish\win-x64"
+#endif
+
+#ifndef ApiPublishDir
+  #define ApiPublishDir "..\..\artifacts\publish\api-win-x64"
 #endif
 
 #ifndef OutputDir
@@ -39,6 +45,14 @@ UninstallDisplayIcon={app}\{#MyAppExeName}
 CloseApplications=yes
 RestartApplications=no
 
+[Types]
+Name: "client"; Description: "Client Saja (Hubungkan ke Server Cloud / LAN)"
+Name: "allinone"; Description: "Server + Client (All-in-One Komputer Utama Kantor)"
+
+[Components]
+Name: "client"; Description: "NERP Enterprise V3 Desktop Client"; Types: client allinone; Flags: fixed
+Name: "server"; Description: "NERP Local API Server (Windows Service Auto-Start)"; Types: allinone
+
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
@@ -46,7 +60,9 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "Create a &Desktop shortcut"; GroupDescription: "Additional shortcuts:"
 
 [Files]
-Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#PublishDir}\*"; DestDir: "{app}"; Components: client; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#ApiPublishDir}\*"; DestDir: "{app}\server"; Components: server; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "install-local-api-service.ps1"; DestDir: "{app}\server"; Components: server; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
@@ -54,4 +70,40 @@ Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\server\install-local-api-service.ps1"" -ApiExePath ""{app}\server\NERP.Api.exe"" -Port 8080"; Components: server; Flags: runhidden waituntilterminated
 Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent
+
+[Code]
+var
+  ServerUrlPage: TInputQueryWizardPage;
+
+procedure InitializeWizard;
+begin
+  ServerUrlPage := CreateInputQueryPage(wpSelectComponents,
+    'Konfigurasi Server NERP Enterprise V3',
+    'Masukkan alamat server NERP Anda (otomatis disimpan tanpa perlu edit file manual).',
+    'Jika Anda memilih Server + Client (All-in-One), biarkan http://localhost:8080.');
+  ServerUrlPage.Add('Server API URL:', False);
+  ServerUrlPage.Values[0] := 'http://localhost:8080';
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ConfigJson: string;
+  ModeStr: string;
+begin
+  if CurStep = ssPostInstall then
+  begin
+    if WizardIsComponentSelected('server') then
+      ModeStr := 'AllInOne'
+    else
+      ModeStr := 'Client';
+
+    ConfigJson := '{' + #13#10 +
+      '  "defaultServerUrl": "' + ServerUrlPage.Values[0] + '",' + #13#10 +
+      '  "lastTenantCode": "",' + #13#10 +
+      '  "installMode": "' + ModeStr + '"' + #13#10 +
+      '}';
+    SaveStringToFile(ExpandConstant('{app}\client-config.json'), ConfigJson, False);
+  end;
+end;
