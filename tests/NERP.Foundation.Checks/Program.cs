@@ -12,6 +12,8 @@ using NERP.Modules.Inventory.Domain;
 using NERP.Modules.MasterData.Application;
 using NERP.Modules.Platform.Application;
 using NERP.Modules.Procurement.Application;
+using NERP.Modules.Sales.Application;
+using NERP.Modules.Sales.Domain;
 
 namespace NERP.Foundation.Checks;
 
@@ -22,7 +24,7 @@ public static class Program
 
     public static async Task<int> Main()
     {
-        Console.WriteLine("=== NERP Enterprise V3 — Phase 1..5 Verification Suite ===");
+        Console.WriteLine("=== NERP Enterprise V3 — Phase 1..6 Verification Suite ===");
 
         // Architecture, Domain & SQL Checks
         RunCheck("ARCH-001: NERP.Domain.Shared has zero AspNetCore/EFCore/WPF/Api references", CheckDomainIsolation);
@@ -32,6 +34,7 @@ public static class Program
         RunCheck("ARCH-005: MasterData module is strictly decoupled from Platform, Identity, Api, and Worker", CheckMasterDataDecoupling);
         RunCheck("ARCH-006: Inventory module is strictly decoupled from Platform, Identity, MasterData, Api, and Worker", CheckInventoryDecoupling);
         RunCheck("ARCH-007: Procurement module is strictly decoupled from Platform, Identity, MasterData, Inventory, Api, and Worker", CheckProcurementDecoupling);
+        RunCheck("ARCH-008: Sales module is strictly decoupled from all other domain modules, Api, and Worker", CheckSalesDecoupling);
         RunCheck("DOM-001: Money enforces same currency and decimal precision", CheckMoneyInvariants);
         RunCheck("DOM-002: PagedRequest caps MaxPageSize and enforces sort allowlist", CheckPagedRequestInvariants);
         RunCheck("DOM-003: OutboxMessage preserves tenant and correlation identity", CheckOutboxMessageContract);
@@ -40,8 +43,9 @@ public static class Program
         RunCheck("SQL-002: PostgreSQL MasterData migration enforces fail-closed RLS and decimal-only money", CheckMasterDataSqlScript);
         RunCheck("SQL-003: PostgreSQL Inventory migration enforces fail-closed RLS and append-only ledger trigger", CheckInventorySqlScript);
         RunCheck("SQL-004: PostgreSQL Procurement migration enforces fail-closed RLS and decimal-only money", CheckProcurementSqlScript);
+        RunCheck("SQL-005: PostgreSQL Sales migration enforces fail-closed RLS and decimal-only money", CheckSalesSqlScript);
 
-        // Live HTTP Integration Checks (Phase 1..5)
+        // Live HTTP Integration Checks (Phase 1..6)
         await RunAsyncCheck("API-001: Live HTTP /live, /ready, /health, /api/v1/system/info, /openapi/v1.json + CorrelationId", CheckPhase1ApiAsync);
         await RunAsyncCheck("SEC-002: Cross-tenant isolation + X-Tenant-Id header spoof rejection (403) + audit redaction", CheckCrossTenantAndSpoofingAsync);
         await RunAsyncCheck("SEC-003: Scoped RBAC permission & branch escalation denial (403)", CheckScopedRbacEscalationAsync);
@@ -57,6 +61,9 @@ public static class Program
         await RunAsyncCheck("PROC-001: PR -> PO above threshold -> SoD blocks self-approval (403) -> Manager approves + Multi-currency & DocNumber", CheckProcurementApprovalSodAsync);
         await RunAsyncCheck("PROC-002: Partial GRN #1 + #2 -> Live Inventory receipt + Over-receipt blocked (409) + Cancel-after-GRN blocked (409)", CheckProcurementPartialGrnAndOverReceiptAsync);
         await RunAsyncCheck("PROC-003: 3-Way Match (qty over-bill 409, price variance block -> Finance approve -> AP outbox) + Purchase Return + Tenant Isolation", CheckProcurement3WayMatchAndReturnAsync);
+        await RunAsyncCheck("SALES-001: Quotation expiry (409), single-use SQ->SO conversion (409), authoritative pricing & discount approval", CheckSalesQuotationAndDiscountAsync);
+        await RunAsyncCheck("SALES-002: Credit Hold (exceeds CreditLimit) -> unauthorized release (403) -> sales:credit:override releases & reserves -> Cancel releases reserve", CheckSalesCreditHoldAndCancelAsync);
+        await RunAsyncCheck("SALES-003: Partial DO #1+#2 (releases reserve + deducts OnHand), over-delivery (409), Invoice over-bill (409), Sales Return (Restock+Damaged) + AR Outbox + Tenant Isolation", CheckSalesDeliveryInvoiceReturnAsync);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -894,6 +901,227 @@ public static class Program
         // Cross-tenant isolation: Tenant 4 sees 0 POs from Tenant 3
         using var t4Pos = await host.Client.SendAsync(host.AuthGet("/api/v1/procurement/purchase-orders", admin4.AccessToken));
         AssertTrue((await t4Pos.Content.ReadFromJsonAsync<JsonElement>()).GetArrayLength() == 0, "CROSS-TENANT LEAK: Tenant 4 saw Tenant 3 POs!");
+    }
+
+    private static void CheckSalesDecoupling()
+    {
+        var refs = typeof(SalesService).Assembly.GetReferencedAssemblies().Select(a => a.Name ?? string.Empty).ToArray();
+        AssertTrue(!refs.Contains("NERP.Modules.Platform"), "Sales must not reference Platform.");
+        AssertTrue(!refs.Contains("NERP.Modules.Identity"), "Sales must not reference Identity.");
+        AssertTrue(!refs.Contains("NERP.Modules.MasterData"), "Sales must not reference MasterData.");
+        AssertTrue(!refs.Contains("NERP.Modules.Inventory"), "Sales must not reference Inventory.");
+        AssertTrue(!refs.Contains("NERP.Modules.Procurement"), "Sales must not reference Procurement.");
+        AssertTrue(!refs.Contains("NERP.Api"), "Sales must not reference Api.");
+        AssertTrue(!refs.Contains("NERP.Worker"), "Sales must not reference Worker.");
+    }
+
+    private static void CheckSalesSqlScript()
+    {
+        var repoRoot = FindRepoRoot();
+        var sql = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Modules.Sales", "Persistence", "Migrations", "001_sales_schema_and_rls.sql"));
+        AssertTrue(sql.Contains("ENABLE ROW LEVEL SECURITY", StringComparison.Ordinal), "Sales SQL missing ENABLE RLS.");
+        AssertTrue(sql.Contains("FORCE ROW LEVEL SECURITY", StringComparison.Ordinal), "Sales SQL missing FORCE RLS.");
+        AssertTrue(sql.Contains("app.current_tenant_id", StringComparison.Ordinal), "Sales SQL missing app.current_tenant_id.");
+        AssertTrue(!sql.Contains("DOUBLE PRECISION", StringComparison.OrdinalIgnoreCase) && !sql.Contains(" FLOAT", StringComparison.OrdinalIgnoreCase),
+            "Sales SQL must not use FLOAT/DOUBLE.");
+    }
+
+    private static async Task<(Guid LeId, Guid WhId, Guid CustId, Guid ProdId, Guid PriceListId)> SeedSalesFixtureAsync(TestApiHost host, string token, decimal creditLimit, decimal unitPrice, decimal initialStock)
+    {
+        var leId = Guid.NewGuid();
+        var whId = Guid.NewGuid();
+        var pcsId = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", token, new { code = "PCS", name = "Pieces" });
+        var catId = await host.PostAndGetIdAsync("/api/v1/masterdata/categories", token, new { code = "GEN", name = "General" });
+        var brId = await host.PostAndGetIdAsync("/api/v1/masterdata/brands", token, new { code = "BRD", name = "Brand" });
+        var prodId = await host.PostAndGetIdAsync("/api/v1/masterdata/products", token, new { sku = "SKU-SALES-1", name = "Produk Sales 1", categoryId = catId, brandId = brId, baseUomId = pcsId });
+        var custId = await host.PostAndGetIdAsync("/api/v1/masterdata/customers", token, new { code = "CUST-S1", name = "Toko Sales", taxId = (string?)null, territoryCode = "JKT", creditLimitAmount = creditLimit, currencyCode = "IDR", paymentTermsDays = 30 });
+        var plId = await host.PostAndGetIdAsync("/api/v1/masterdata/price-lists", token, new { code = "STD", name = "Standard", currencyCode = "IDR", isDefault = true });
+        await host.PostAndGetIdAsync($"/api/v1/masterdata/price-lists/{plId}/items", token, new { productId = prodId, uomId = pcsId, unitPrice, validFromUtc = DateTimeOffset.UtcNow.AddDays(-10), validToUtc = (DateTimeOffset?)null });
+
+        using var rcpt = await host.Client.SendAsync(host.AuthPost("/api/v1/inventory/receipts", token, new
+        {
+            warehouseId = whId, productId = prodId, qty = initialStock, unitCost = unitPrice * 0.7m, idempotencyKey = $"seed-{Guid.NewGuid():N}"
+        }));
+        AssertTrue(rcpt.StatusCode == HttpStatusCode.Created, "Seed sales inventory failed.");
+        return (leId, whId, custId, prodId, plId);
+    }
+
+    private static async Task CheckSalesQuotationAndDiscountAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DIST-S1", "PT Sales 1", "admin_s1", "s1@dist.id", "SalesStrongPass!2026");
+        var admin = await host.LoginAsync("DIST-S1", "admin_s1", "SalesStrongPass!2026", "dev-s1", "S1 WPF");
+        var (leId, whId, custId, prodId, plId) = await SeedSalesFixtureAsync(host, admin.AccessToken, creditLimit: 50_000_000m, unitPrice: 100_000m, initialStock: 50m);
+
+        // Configure maxDiscount = 5%, tax = 11%
+        using var pol = await host.Client.SendAsync(host.AuthPut("/api/v1/sales/policy", admin.AccessToken, new { legalEntityId = leId, maxDiscountPercent = 5m, defaultTaxRatePercent = 11m, currencyCode = "IDR" }));
+        AssertTrue(pol.StatusCode == HttpStatusCode.OK, "Set sales policy failed.");
+
+        // 1. Expired quotation cannot convert -> 409 Conflict
+        var expSqId = await host.PostAndGetIdAsync("/api/v1/sales/quotations", admin.AccessToken, new
+        {
+            legalEntityId = leId, branchId = Guid.NewGuid(), warehouseId = whId, customerId = custId, priceListId = plId,
+            validUntilUtc = DateTimeOffset.UtcNow.AddDays(-1), taxRateOverride = (decimal?)null,
+            lines = new[] { new { productId = prodId, qty = 2m, discountPercent = 0m } }
+        });
+        using var convExp = await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/quotations/{expSqId}/convert", admin.AccessToken, new { }));
+        AssertTrue(convExp.StatusCode == HttpStatusCode.Conflict, "Expired quotation must return 409.");
+
+        // 2. Valid quotation with 10% discount (> 5% max) -> converts ONCE to PendingDiscountApproval; 2nd convert -> 409 Conflict!
+        var sqId = await host.PostAndGetIdAsync("/api/v1/sales/quotations", admin.AccessToken, new
+        {
+            legalEntityId = leId, branchId = Guid.NewGuid(), warehouseId = whId, customerId = custId, priceListId = plId,
+            validUntilUtc = DateTimeOffset.UtcNow.AddDays(7), taxRateOverride = (decimal?)null,
+            lines = new[] { new { productId = prodId, qty = 5m, discountPercent = 10m } }
+        });
+
+        using var conv1 = await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/quotations/{sqId}/convert", admin.AccessToken, new { }));
+        AssertTrue(conv1.StatusCode == HttpStatusCode.Created, "Valid quotation conversion failed.");
+        var soJson = await conv1.Content.ReadFromJsonAsync<JsonElement>();
+        var soId = soJson.GetProperty("id").GetGuid();
+        AssertTrue(soJson.GetProperty("status").GetInt32() == (int)SalesOrderStatus.PendingDiscountApproval, "Expected PendingDiscountApproval status.");
+        AssertTrue(soJson.GetProperty("subtotalAmount").GetDecimal() == 450_000m, "Authoritative net subtotal mismatch (5 * 100k * 0.9 = 450k).");
+
+        using var conv2 = await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/quotations/{sqId}/convert", admin.AccessToken, new { }));
+        AssertTrue(conv2.StatusCode == HttpStatusCode.Conflict, "Second conversion of same quotation must return 409.");
+
+        // Approve discount -> Confirmed + reserves 5 units in Inventory
+        using var appDisc = await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/orders/{soId}/approve-discount", admin.AccessToken, new { }));
+        AssertTrue(appDisc.StatusCode == HttpStatusCode.OK, "Discount approval failed.");
+        AssertTrue((await appDisc.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("status").GetInt32() == (int)SalesOrderStatus.Confirmed, "Expected Confirmed after discount approval.");
+    }
+
+    private static async Task CheckSalesCreditHoldAndCancelAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DIST-S2", "PT Sales 2", "admin_s2", "s2@dist.id", "Sales2StrongPass!2026");
+        var admin = await host.LoginAsync("DIST-S2", "admin_s2", "Sales2StrongPass!2026", "dev-s2", "S2 WPF");
+        // Customer credit limit = 500,000 IDR; order = 10 * 100,000 = 1,000,000 IDR -> CreditHold!
+        var (leId, whId, custId, prodId, plId) = await SeedSalesFixtureAsync(host, admin.AccessToken, creditLimit: 500_000m, unitPrice: 100_000m, initialStock: 20m);
+
+        using var soResp = await host.Client.SendAsync(host.AuthPost("/api/v1/sales/orders", admin.AccessToken, new
+        {
+            legalEntityId = leId, branchId = Guid.NewGuid(), warehouseId = whId, customerId = custId, priceListId = plId,
+            taxRateOverride = 0m, lines = new[] { new { productId = prodId, qty = 10m, discountPercent = 0m } }
+        }));
+        AssertTrue(soResp.StatusCode == HttpStatusCode.Created, "SO creation failed.");
+        var soJson = await soResp.Content.ReadFromJsonAsync<JsonElement>();
+        var soId = soJson.GetProperty("id").GetGuid();
+        AssertTrue(soJson.GetProperty("status").GetInt32() == (int)SalesOrderStatus.CreditHold, "Order exceeding credit limit must enter CreditHold.");
+
+        // Admin without explicit sales:credit:override permission -> 403 Forbidden
+        using var denyRelease = await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/orders/{soId}/release-credit-hold", admin.AccessToken, new { reason = "Override attempt" }));
+        AssertTrue(denyRelease.StatusCode == HttpStatusCode.Forbidden, "Release credit hold without sales:credit:override must return 403.");
+
+        // Finance Director with sales:credit:override -> releases CreditHold & reserves 10 units!
+        using var createFin = await host.Client.SendAsync(host.AuthPost("/api/v1/iam/users", admin.AccessToken, new
+        {
+            username = "fin_dir", email = "fin@dist.id", password = "FinStrongPass!2026", roleCode = "FIN_DIR",
+            permissions = new[] { PermissionCodes.SalesRead, PermissionCodes.SalesCreditOverride }
+        }));
+        AssertTrue(createFin.StatusCode == HttpStatusCode.Created, "Create finance director failed.");
+        var fin = await host.LoginAsync("DIST-S2", "fin_dir", "FinStrongPass!2026", "dev-fin", "FIN WPF");
+
+        using var okRelease = await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/orders/{soId}/release-credit-hold", fin.AccessToken, new { reason = "BG/Bank Guarantee verified" }));
+        AssertTrue(okRelease.StatusCode == HttpStatusCode.OK, "Authorized credit hold release failed.");
+
+        // Verify Inventory reserved 10 units (available = 10 of 20)
+        using var balRes = await host.Client.SendAsync(host.AuthGet($"/api/v1/inventory/balances?warehouseId={whId}&productId={prodId}", admin.AccessToken));
+        AssertTrue((await balRes.Content.ReadFromJsonAsync<JsonElement>())[0].GetProperty("reservedQty").GetDecimal() == 10m, "Expected 10 reserved units after credit hold release.");
+
+        // Cancel SO before any DO -> automatically releases reservation back to 0!
+        using var cancelResp = await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/orders/{soId}/cancel", admin.AccessToken, new { reason = "Customer postponed" }));
+        AssertTrue(cancelResp.StatusCode == HttpStatusCode.OK, "Cancel SO failed.");
+
+        using var balAfterCancel = await host.Client.SendAsync(host.AuthGet($"/api/v1/inventory/balances?warehouseId={whId}&productId={prodId}", admin.AccessToken));
+        AssertTrue((await balAfterCancel.Content.ReadFromJsonAsync<JsonElement>())[0].GetProperty("reservedQty").GetDecimal() == 0m, "Reservation was not released on SO cancellation!");
+    }
+
+    private static async Task CheckSalesDeliveryInvoiceReturnAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DIST-S3", "PT Sales 3", "admin_s3", "s3@dist.id", "Sales3StrongPass!2026");
+        await host.ProvisionTenantAsync("DIST-S4", "PT Sales 4", "admin_s4", "s4@dist.id", "Sales4StrongPass!2026");
+        var admin3 = await host.LoginAsync("DIST-S3", "admin_s3", "Sales3StrongPass!2026", "dev-s3", "S3 WPF");
+        var admin4 = await host.LoginAsync("DIST-S4", "admin_s4", "Sales4StrongPass!2026", "dev-s4", "S4 WPF");
+
+        var (leId, whId, custId, prodId, plId) = await SeedSalesFixtureAsync(host, admin3.AccessToken, creditLimit: 50_000_000m, unitPrice: 100_000m, initialStock: 20m);
+
+        // Create Confirmed SO for 10 units (reserves 10 of 20)
+        var soId = await host.PostAndGetIdAsync("/api/v1/sales/orders", admin3.AccessToken, new
+        {
+            legalEntityId = leId, branchId = Guid.NewGuid(), warehouseId = whId, customerId = custId, priceListId = plId,
+            taxRateOverride = 11m, lines = new[] { new { productId = prodId, qty = 10m, discountPercent = 0m } }
+        });
+
+        // Partial DO #1: 6 units
+        using var do1 = await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/orders/{soId}/deliveries", admin3.AccessToken, new
+        {
+            lines = new[] { new { productId = prodId, deliveredQty = 6m } }, idempotencyKey = "do-s3-1"
+        }));
+        AssertTrue(do1.StatusCode == HttpStatusCode.Created, "Partial DO #1 failed.");
+
+        // Partial DO #2: 4 units (total 10 -> FullyDelivered)
+        using var do2 = await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/orders/{soId}/deliveries", admin3.AccessToken, new
+        {
+            lines = new[] { new { productId = prodId, deliveredQty = 4m } }, idempotencyKey = "do-s3-2"
+        }));
+        AssertTrue(do2.StatusCode == HttpStatusCode.Created, "Partial DO #2 failed.");
+
+        // Over-delivery DO #3 -> 409 Conflict!
+        using var doOver = await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/orders/{soId}/deliveries", admin3.AccessToken, new
+        {
+            lines = new[] { new { productId = prodId, deliveredQty = 1m } }, idempotencyKey = "do-s3-3"
+        }));
+        AssertTrue(doOver.StatusCode == HttpStatusCode.Conflict, "Over-delivery must return 409.");
+
+        // Inventory must now have OnHand = 10 (20 - 10) and Reserved = 0!
+        using var balAfterDo = await host.Client.SendAsync(host.AuthGet($"/api/v1/inventory/balances?warehouseId={whId}&productId={prodId}", admin3.AccessToken));
+        var balJson = (await balAfterDo.Content.ReadFromJsonAsync<JsonElement>())[0];
+        AssertTrue(balJson.GetProperty("onHandQty").GetDecimal() == 10m && balJson.GetProperty("reservedQty").GetDecimal() == 0m,
+            "Inventory OnHand/Reserved mismatch after DOs.");
+
+        // Over-invoicing (11 > 10 delivered) -> 409 Conflict!
+        using var invOver = await host.Client.SendAsync(host.AuthPost("/api/v1/sales/invoices", admin3.AccessToken, new
+        {
+            salesOrderId = soId, lines = new[] { new { productId = prodId, invoicedQty = 11m } }
+        }));
+        AssertTrue(invOver.StatusCode == HttpStatusCode.Conflict, "Over-invoicing must return 409.");
+
+        // Valid Invoice for 10 units -> emits sales.invoice.posted_for_ar (subtotal 1,000,000 + 11% tax = 1,110,000)
+        using var invOk = await host.Client.SendAsync(host.AuthPost("/api/v1/sales/invoices", admin3.AccessToken, new
+        {
+            salesOrderId = soId, lines = new[] { new { productId = prodId, invoicedQty = 10m } }
+        }));
+        AssertTrue(invOk.StatusCode == HttpStatusCode.Created, "Sales invoice creation failed.");
+        AssertTrue((await invOk.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("totalAmount").GetDecimal() == 1_110_000m, "Invoice total with 11% tax mismatch.");
+
+        // Sales Return: 2 RestockOnHand + 1 Damaged -> OnHand becomes 12, Damaged becomes 1, emits sales.return.credit_note_ready
+        using var sret = await host.Client.SendAsync(host.AuthPost("/api/v1/sales/returns", admin3.AccessToken, new
+        {
+            salesOrderId = soId,
+            lines = new[]
+            {
+                new { productId = prodId, returnedQty = 2m, condition = (int)ReturnCondition.RestockOnHand },
+                new { productId = prodId, returnedQty = 1m, condition = (int)ReturnCondition.Damaged }
+            },
+            reason = "2 unopened excess + 1 dented box",
+            idempotencyKey = "sret-s3-1"
+        }));
+        AssertTrue(sret.StatusCode == HttpStatusCode.Created, "Sales return failed.");
+
+        using var balAfterRet = await host.Client.SendAsync(host.AuthGet($"/api/v1/inventory/balances?warehouseId={whId}&productId={prodId}", admin3.AccessToken));
+        var balRetJson = (await balAfterRet.Content.ReadFromJsonAsync<JsonElement>())[0];
+        AssertTrue(balRetJson.GetProperty("onHandQty").GetDecimal() == 12m && balRetJson.GetProperty("damagedQty").GetDecimal() == 1m,
+            "Inventory OnHand/Damaged buckets mismatch after Sales Return.");
+
+        // Verify 2 outbox events (sales.invoice.posted_for_ar + sales.return.credit_note_ready)
+        using var outbox = await host.Client.SendAsync(host.AuthGet("/api/v1/sales/outbox", admin3.AccessToken));
+        AssertTrue((await outbox.Content.ReadFromJsonAsync<JsonElement>()).GetArrayLength() == 2, "Expected 2 Sales outbox events.");
+
+        // Cross-tenant isolation: Tenant 4 sees 0 orders from Tenant 3
+        using var t4Orders = await host.Client.SendAsync(host.AuthGet("/api/v1/sales/orders", admin4.AccessToken));
+        AssertTrue((await t4Orders.Content.ReadFromJsonAsync<JsonElement>()).GetArrayLength() == 0, "CROSS-TENANT LEAK: Tenant 4 saw Tenant 3 Sales Orders!");
     }
 
     private static string FindRepoRoot()

@@ -29,6 +29,14 @@ public static class PermissionCodes
     public const string ProcurementInvoicePost = "procurement:invoice:post";
     public const string ProcurementVarianceApprove = "procurement:variance:approve";
     public const string ProcurementReturnPost = "procurement:return:post";
+    public const string SalesRead = "sales:read";
+    public const string SalesQuotationWrite = "sales:quotation:write";
+    public const string SalesOrderWrite = "sales:order:write";
+    public const string SalesDiscountApprove = "sales:discount:approve";
+    public const string SalesCreditOverride = "sales:credit:override";
+    public const string SalesDeliveryPost = "sales:delivery:post";
+    public const string SalesInvoicePost = "sales:invoice:post";
+    public const string SalesReturnPost = "sales:return:post";
 
     public static readonly IReadOnlyList<string> TenantAdminDefaults =
     [
@@ -55,7 +63,14 @@ public static class PermissionCodes
         ProcurementGrnPost,
         ProcurementInvoicePost,
         ProcurementVarianceApprove,
-        ProcurementReturnPost
+        ProcurementReturnPost,
+        SalesRead,
+        SalesQuotationWrite,
+        SalesOrderWrite,
+        SalesDiscountApprove,
+        SalesDeliveryPost,
+        SalesInvoicePost,
+        SalesReturnPost
     ];
 }
 
