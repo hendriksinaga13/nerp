@@ -107,6 +107,8 @@ public static class Program
         await RunAsyncCheck("DESK-003: Desktop MasterData + Indonesia Tax (DPP Nilai Lain 11/12) + Coretax CSV/XML + A4 Print Preview", CheckDesktopMasterDataAndTaxAsync);
         await RunAsyncCheck("DESK-004: Desktop ProblemDetails CorrelationId Banner + Sensitive Action Mandatory Reason Modal", CheckDesktopErrorBannerAndReasonModalAsync);
         RunCheck("PKG-001: Windows Inno Setup installer script, self-contained win-x64 build script, optional signing & SHA-256 checksum contract", CheckWindowsInstallerPackaging);
+        await RunAsyncCheck("API-002: Dynamic OpenAPI 3.0.3 covers all Phase 1-10 endpoints + Rate Limiter enforces 429 on sensitive endpoints", CheckOpenApiAndRateLimitingAsync);
+        RunCheck("GAP-001: 6 real WPF XAML UserControl views + EF Core/Npgsql DbContext + docker-compose.prod.yml + live PG16 DR drill script", CheckSkillGapClosureArtifacts);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -2310,6 +2312,86 @@ public static class Program
         AssertTrue(ps1.Contains("--self-contained true", StringComparison.Ordinal), "Build script must publish self-contained runtime.");
         AssertTrue(ps1.Contains("NERP_CODESIGN_PFX", StringComparison.Ordinal), "Build script must read code signing cert from env var.");
         AssertTrue(ps1.Contains("Get-FileHash", StringComparison.Ordinal) && ps1.Contains("SHA256", StringComparison.Ordinal), "Build script must generate SHA-256 checksum.");
+    }
+
+    private static async Task CheckOpenApiAndRateLimitingAsync()
+    {
+        // Start host with low sensitive rate limit (3/min) to verify 429 Too Many Requests deterministically
+        var ephemeralSecret = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(48));
+        var app = NERP.Api.Program.BuildApplication([
+            "--urls", "http://127.0.0.1:0",
+            "--Nerp:Security:JwtSecret", ephemeralSecret,
+            "--Nerp:Security:OperatorApiKey", "test-operator-key-phase2",
+            "--Nerp:Security:SensitiveRateLimitPerMinute", "3",
+            "--Logging:LogLevel:Default", "Warning"
+        ]);
+        await app.StartAsync();
+        try
+        {
+            using var client = new HttpClient { BaseAddress = new Uri(app.Urls.First()) };
+
+            // 1) Dynamic OpenAPI 3.0.3 includes Phase 1..10 routes
+            var openApiJson = await client.GetStringAsync("/openapi/v1.json");
+            using var doc = JsonDocument.Parse(openApiJson);
+            var paths = doc.RootElement.GetProperty("paths");
+            AssertTrue(paths.EnumerateObject().Count() >= 45, $"Expected >= 45 OpenAPI paths, got {paths.EnumerateObject().Count()}.");
+            AssertTrue(paths.TryGetProperty("/api/v1/tax/faktur-pajak", out _), "OpenAPI missing Phase 10 tax route.");
+            AssertTrue(paths.TryGetProperty("/api/v1/sfa/sync/batch", out _), "OpenAPI missing Phase 9 SFA sync route.");
+            AssertTrue(paths.TryGetProperty("/api/v1/bi/reports/executive-snapshot", out _), "OpenAPI missing Phase 10 BI route.");
+
+            // 2) Rate Limiter triggers 429 Too Many Requests with ProblemDetails + correlationId on 4th login attempt
+            HttpResponseMessage? fourth = null;
+            for (var i = 0; i < 4; i++)
+            {
+                var resp = await client.PostAsJsonAsync("/api/v1/auth/login", new
+                {
+                    tenantCode = "NONEXIST",
+                    username = "u",
+                    password = "p",
+                    deviceKey = "d",
+                    deviceName = "n"
+                });
+                if (i == 3) fourth = resp;
+                else resp.Dispose();
+            }
+
+            using var finalResp = fourth!;
+            AssertTrue(finalResp.StatusCode == HttpStatusCode.TooManyRequests, $"Expected 429 TooManyRequests on 4th sensitive call, got {(int)finalResp.StatusCode}.");
+            var body = await finalResp.Content.ReadFromJsonAsync<JsonElement>();
+            AssertTrue(body.GetProperty("title").GetString() == "RATE_LIMIT_EXCEEDED", "Rate limit ProblemDetails title mismatch.");
+            AssertTrue(!string.IsNullOrWhiteSpace(body.GetProperty("correlationId").GetString()), "Rate limit ProblemDetails missing correlationId.");
+        }
+        finally
+        {
+            await app.StopAsync();
+            await app.DisposeAsync();
+        }
+    }
+
+    private static void CheckSkillGapClosureArtifacts()
+    {
+        var repoRoot = FindRepoRoot();
+        var requiredFiles = new[]
+        {
+            Path.Combine(repoRoot, "docker-compose.prod.yml"),
+            Path.Combine(repoRoot, "scripts", "verify-postgres-and-dr-drill.sh"),
+            Path.Combine(repoRoot, "src", "NERP.Persistence.Postgres", "NERP.Persistence.Postgres.csproj"),
+            Path.Combine(repoRoot, "src", "NERP.Persistence.Postgres", "NerpPostgresDbContext.cs"),
+            Path.Combine(repoRoot, "src", "NERP.Desktop.Wpf", "Views", "MasterDataView.xaml"),
+            Path.Combine(repoRoot, "src", "NERP.Desktop.Wpf", "Views", "InventoryView.xaml"),
+            Path.Combine(repoRoot, "src", "NERP.Desktop.Wpf", "Views", "ProcurementView.xaml"),
+            Path.Combine(repoRoot, "src", "NERP.Desktop.Wpf", "Views", "SalesO2cView.xaml"),
+            Path.Combine(repoRoot, "src", "NERP.Desktop.Wpf", "Views", "FinanceGlView.xaml"),
+            Path.Combine(repoRoot, "src", "NERP.Desktop.Wpf", "Views", "IndonesiaTaxView.xaml")
+        };
+
+        foreach (var path in requiredFiles)
+        {
+            AssertTrue(File.Exists(path), $"Missing SKILL.md gap closure artifact: {path}");
+        }
+
+        var dbCtx = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Persistence.Postgres", "NerpPostgresDbContext.cs"));
+        AssertTrue(dbCtx.Contains("app.current_tenant_id", StringComparison.Ordinal), "TenantRlsConnectionInterceptor missing app.current_tenant_id.");
     }
 
     private static void RunCheck(string name, Action action)

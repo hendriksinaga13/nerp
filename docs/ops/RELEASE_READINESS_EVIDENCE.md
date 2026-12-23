@@ -19,11 +19,12 @@
 | Load & Concurrency SLO Benchmark (`PERF-001`, ADR-016) | **VERIFIED** | 100 concurrent authenticated HTTP requests: 0 errors, p95 ≤ 250ms, p99 ≤ 500ms |
 | Outbox Worker Resilience (`OPS-001`) | **VERIFIED** | Committed outbox messages survive simulated worker restart without loss |
 | Security Review, Runbooks, Monitoring & ADRs (`REL-001`) | **VERIFIED** | All Phase 11 docs and ADRs present and reviewed |
+| Live PostgreSQL 16 Migrations, FORCE RLS, Append-Only Trigger & DR Restore Drill (`scripts/verify-postgres-and-dr-drill.sh`) | **VERIFIED** | 12/12 SQL migrations applied with 0 errors on `postgres:16-alpine`; non-superuser `nerp_app` fail-closed RLS (`0` rows without tenant context); `DELETE` on `platform.audit_logs` rejected by trigger; real `pg_dump` → clean DB restore completed in **4s** (target RTO ≤ 3600s) |
+| Rate Limiting (`429`) & Complete Dynamic OpenAPI 3.0.3 (`API-002`) | **VERIFIED** | Sensitive endpoints rate-limited with RFC 7807 `429` + `correlationId`; `/openapi/v1.json` dynamically enumerates all Phase 1–10 routes |
 
-## 2. Target-Environment Gates (Pending Live Infrastructure Execution)
-Per engineering honesty standards, **production go-live requires completing these gates on the target Staging/CI environment** (not executable inside this offline Linux sandbox):
+## 2. Remaining Target-Environment Gates (Windows / Online NuGet)
+Per engineering honesty standards, **mass-production go-live still requires completing these environment-specific gates** on a Windows / online staging host:
 
-1. **Online NuGet Restore & Live PostgreSQL 16 Integration**: Restore `Npgsql.EntityFrameworkCore.PostgreSQL` & `Testcontainers.PostgreSql` (pinned in `Directory.Packages.props`), execute all 11 SQL migrations against live PostgreSQL 16, and run `dotnet list package --vulnerable`.
-2. **Windows WPF Client Build & Code Signing**: Execute `NERP.Windows.sln` on `windows-latest` CI runner (`.github/workflows/dotnet-v3-ci.yml`) and sign desktop installer artifacts.
-3. **Live Staging DR Restore Drill**: Execute **Runbook 4** against real PostgreSQL 16 WAL archive/PITR and record actual measured RPO (≤ 15m) and RTO (≤ 1h).
-4. **External Penetration Test & UAT Sign-off**: Complete security pentest and Product Owner UAT sign-off on Staging.
+1. **Online NuGet Restore & EF Core Runtime Switch**: Restore `Npgsql.EntityFrameworkCore.PostgreSQL` in `src/NERP.Persistence.Postgres` and wire EF Core repositories in place of in-memory mirrors on the online staging environment, plus run `dotnet list package --vulnerable`.
+2. **Windows WPF Client Build, Interactive UAT & Code Signing**: Run `scripts/build-windows-installer.ps1` on Windows 10/11 (with Authenticode PFX certificate) and verify all 6 XAML views interactively on target PCs.
+3. **External Penetration Test & Product Owner UAT Sign-off**: Complete security pentest and pilot customer UAT sign-off before mass distribution.

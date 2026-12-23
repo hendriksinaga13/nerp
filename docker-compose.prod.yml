@@ -1,0 +1,56 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: nerp-v3-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${NERP_DB_NAME:-nerp_v3}
+      POSTGRES_USER: ${NERP_DB_ADMIN_USER:-nerp_admin}
+      POSTGRES_PASSWORD: ${NERP_DB_ADMIN_PASSWORD:?NERP_DB_ADMIN_PASSWORD is required}
+    command:
+      - "postgres"
+      - "-c"
+      - "wal_level=replica"
+      - "-c"
+      - "archive_mode=on"
+      - "-c"
+      - "archive_timeout=300"
+      - "-c"
+      - "archive_command=test ! -f /var/lib/postgresql/wal_archive/%f && cp %p /var/lib/postgresql/wal_archive/%f"
+      - "-c"
+      - "max_connections=200"
+    ports:
+      - "5432:5432"
+    volumes:
+      - nerp_pg_data:/var/lib/postgresql/data
+      - nerp_pg_wal:/var/lib/postgresql/wal_archive
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${NERP_DB_ADMIN_USER:-nerp_admin} -d ${NERP_DB_NAME:-nerp_v3}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: src/NERP.Api/Dockerfile
+    container_name: nerp-v3-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: Production
+      NERP_JWT_SECRET: ${NERP_JWT_SECRET:?NERP_JWT_SECRET is required}
+      NERP_DB_CONNECTION_STRING: Host=postgres;Port=5432;Database=${NERP_DB_NAME:-nerp_v3};Username=${NERP_DB_APP_USER:-nerp_app};Password=${NERP_DB_APP_PASSWORD:?NERP_DB_APP_PASSWORD is required};SSL Mode=Prefer
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/ready || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  nerp_pg_data:
+  nerp_pg_wal:

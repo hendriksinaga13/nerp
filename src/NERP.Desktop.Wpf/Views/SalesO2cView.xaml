@@ -1,0 +1,17 @@
+<UserControl x:Class="NERP.Desktop.Wpf.Views.SalesO2cView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <DockPanel Margin="12">
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+            <TextBlock Text="Sales (Order-to-Cash) &amp; A4/Half-A4 Print Preview" FontSize="18" FontWeight="Bold" Margin="0,0,0,6" />
+            <StackPanel Orientation="Horizontal">
+                <Button Content="Release Credit Hold (sales:credit:override)"
+                        IsEnabled="{Binding CanOverrideCredit}"
+                        Padding="12,6" />
+            </StackPanel>
+        </StackPanel>
+        <TextBox Text="{Binding LastPrintPreview, Mode=OneWay}" IsReadOnly="True"
+                 FontFamily="Consolas" VerticalScrollBarVisibility="Auto"
+                 Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource PrimaryTextBrush}" />
+    </DockPanel>
+</UserControl>

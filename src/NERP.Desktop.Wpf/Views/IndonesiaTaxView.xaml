@@ -1,0 +1,27 @@
+<UserControl x:Class="NERP.Desktop.Wpf.Views.IndonesiaTaxView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <DockPanel Margin="12">
+        <TextBlock DockPanel.Dock="Top" Text="Pajak Indonesia (PPN 11%/12% DPP Nilai Lain, PPh &amp; Coretax)" FontSize="18" FontWeight="Bold" Margin="0,0,0,10" />
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1.2*" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <DataGrid Grid.Column="0" ItemsSource="{Binding IssuedInvoices}" AutoGenerateColumns="False" IsReadOnly="True" Margin="0,0,10,0">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="NSFP" Binding="{Binding NsfpNumber}" Width="160" />
+                    <DataGridTextColumn Header="Pembeli" Binding="{Binding BuyerName}" Width="*" />
+                    <DataGridTextColumn Header="DPP Nilai Lain" Binding="{Binding DppNilaiLainAmount, StringFormat=N0}" Width="120" />
+                    <DataGridTextColumn Header="PPN" Binding="{Binding PpnAmount, StringFormat=N0}" Width="110" />
+                    <DataGridTextColumn Header="Total" Binding="{Binding TotalPayableAmount, StringFormat=N0}" Width="120" />
+                </DataGrid.Columns>
+            </DataGrid>
+
+            <TextBox Grid.Column="1" Text="{Binding LastA4Preview, Mode=OneWay}" IsReadOnly="True"
+                     FontFamily="Consolas" VerticalScrollBarVisibility="Auto"
+                     Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource PrimaryTextBrush}" />
+        </Grid>
+    </DockPanel>
+</UserControl>
