@@ -51,6 +51,44 @@ public sealed record TaxInvoiceDto(
     decimal PphAmount,
     decimal TotalPayableAmount);
 
+public sealed record InventoryBalanceDto(
+    Guid WarehouseId,
+    Guid ProductId,
+    string? LotNo,
+    decimal OnHandQty,
+    decimal ReservedQty,
+    decimal AvailableQty,
+    decimal AverageUnitCost);
+
+public sealed record PurchaseOrderSummaryDto(
+    Guid Id,
+    string DocNumber,
+    Guid SupplierId,
+    string CurrencyCode,
+    decimal TotalAmount,
+    string Status);
+
+public sealed record SalesOrderSummaryDto(
+    Guid Id,
+    string DocNumber,
+    Guid CustomerId,
+    string CurrencyCode,
+    decimal TotalAmount,
+    string Status);
+
+public sealed record TrialBalanceRowDto(
+    Guid AccountId,
+    string AccountCode,
+    string AccountName,
+    decimal TotalDebit,
+    decimal TotalCredit);
+
+public sealed record TrialBalanceReportDto(
+    decimal TotalDebit,
+    decimal TotalCredit,
+    bool IsBalanced,
+    IReadOnlyList<TrialBalanceRowDto> Lines);
+
 public sealed class NerpDesktopApiClient
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -263,6 +301,171 @@ public sealed class NerpDesktopApiClient
 
     public Task<ApiCallResult<JsonElement>> ReopenFiscalPeriodAsync(Guid periodId, string reason, CancellationToken ct = default) =>
         SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, $"/api/v1/finance/periods/{periodId}/reopen", new { reason }, ct);
+
+    // --- Inventory ---
+    public Task<ApiCallResult<JsonElement>> PostInventoryReceiptAsync(
+        Guid warehouseId, Guid productId, decimal qty, decimal unitCost, string currencyCode = "IDR", string? idempotencyKey = null, CancellationToken ct = default) =>
+        SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, "/api/v1/inventory/receipts", new
+        {
+            warehouseId,
+            productId,
+            qty,
+            unitCost,
+            currencyCode,
+            sourceDocumentType = "WPF_RECEIPT",
+            sourceDocumentNo = $"RCV-{DateTimeOffset.UtcNow:yyyyMMddHHmmss}",
+            idempotencyKey = idempotencyKey ?? Guid.NewGuid().ToString("N")
+        }, ct);
+
+    public async Task<ApiCallResult<IReadOnlyList<InventoryBalanceDto>>> ListInventoryBalancesAsync(Guid? warehouseId = null, Guid? productId = null, CancellationToken ct = default)
+    {
+        var qs = new List<string>();
+        if (warehouseId.HasValue) qs.Add($"warehouseId={warehouseId.Value}");
+        if (productId.HasValue) qs.Add($"productId={productId.Value}");
+        var path = qs.Count > 0 ? "/api/v1/inventory/balances?" + string.Join('&', qs) : "/api/v1/inventory/balances";
+
+        var res = await SendAuthenticatedAsync<JsonElement>(HttpMethod.Get, path, null, ct);
+        if (!res.IsSuccess) return new ApiCallResult<IReadOnlyList<InventoryBalanceDto>>(false, null, res.Problem);
+
+        var items = new List<InventoryBalanceDto>();
+        if (res.Value.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var el in res.Value.EnumerateArray())
+            {
+                items.Add(new InventoryBalanceDto(
+                    el.GetProperty("warehouseId").GetGuid(),
+                    el.GetProperty("productId").GetGuid(),
+                    el.TryGetProperty("lotNo", out var lot) && lot.ValueKind == JsonValueKind.String ? lot.GetString() : null,
+                    el.GetProperty("onHandQty").GetDecimal(),
+                    el.TryGetProperty("reservedQty", out var r) ? r.GetDecimal() : 0m,
+                    el.TryGetProperty("availableQty", out var a) ? a.GetDecimal() : el.GetProperty("onHandQty").GetDecimal(),
+                    el.TryGetProperty("averageUnitCost", out var c) ? c.GetDecimal() : 0m));
+            }
+        }
+        return ApiCallResult<IReadOnlyList<InventoryBalanceDto>>.Ok(items);
+    }
+
+    // --- Procurement ---
+    public Task<ApiCallResult<JsonElement>> CreatePurchaseOrderAsync(
+        Guid legalEntityId, Guid branchId, Guid warehouseId, Guid supplierId, Guid productId, decimal qty, decimal unitPrice, string currencyCode = "IDR", CancellationToken ct = default) =>
+        SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, "/api/v1/procurement/purchase-orders", new
+        {
+            legalEntityId,
+            branchId,
+            warehouseId,
+            supplierId,
+            requisitionId = (Guid?)null,
+            currencyCode,
+            exchangeRate = 1m,
+            lines = new[] { new { productId, orderedQty = qty, unitPrice } }
+        }, ct);
+
+    public Task<ApiCallResult<JsonElement>> ApprovePurchaseOrderAsync(Guid poId, CancellationToken ct = default) =>
+        SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, $"/api/v1/procurement/purchase-orders/{poId}/approve", new { }, ct);
+
+    public async Task<ApiCallResult<IReadOnlyList<PurchaseOrderSummaryDto>>> ListPurchaseOrdersAsync(CancellationToken ct = default)
+    {
+        var res = await SendAuthenticatedAsync<JsonElement>(HttpMethod.Get, "/api/v1/procurement/purchase-orders", null, ct);
+        if (!res.IsSuccess) return new ApiCallResult<IReadOnlyList<PurchaseOrderSummaryDto>>(false, null, res.Problem);
+
+        var list = new List<PurchaseOrderSummaryDto>();
+        if (res.Value.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var el in res.Value.EnumerateArray())
+            {
+                list.Add(new PurchaseOrderSummaryDto(
+                    el.GetProperty("id").GetGuid(),
+                    el.TryGetProperty("docNumber", out var dn) ? dn.GetString() ?? "" : "",
+                    el.GetProperty("supplierId").GetGuid(),
+                    el.TryGetProperty("currencyCode", out var cc) ? cc.GetString() ?? "IDR" : "IDR",
+                    el.TryGetProperty("totalAmount", out var ta) ? ta.GetDecimal() : 0m,
+                    el.TryGetProperty("status", out var st) ? st.ToString() : ""));
+            }
+        }
+        return ApiCallResult<IReadOnlyList<PurchaseOrderSummaryDto>>.Ok(list);
+    }
+
+    // --- Sales O2C ---
+    public Task<ApiCallResult<JsonElement>> CreateSalesOrderAsync(
+        Guid legalEntityId, Guid branchId, Guid warehouseId, Guid customerId, Guid priceListId, Guid productId, decimal qty, decimal discountPercent = 0m, CancellationToken ct = default) =>
+        SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, "/api/v1/sales/orders", new
+        {
+            legalEntityId,
+            branchId,
+            warehouseId,
+            customerId,
+            priceListId,
+            taxRateOverride = (decimal?)null,
+            lines = new[] { new { productId, qty, discountPercent } }
+        }, ct);
+
+    public async Task<ApiCallResult<IReadOnlyList<SalesOrderSummaryDto>>> ListSalesOrdersAsync(CancellationToken ct = default)
+    {
+        var res = await SendAuthenticatedAsync<JsonElement>(HttpMethod.Get, "/api/v1/sales/orders", null, ct);
+        if (!res.IsSuccess) return new ApiCallResult<IReadOnlyList<SalesOrderSummaryDto>>(false, null, res.Problem);
+
+        var list = new List<SalesOrderSummaryDto>();
+        if (res.Value.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var el in res.Value.EnumerateArray())
+            {
+                list.Add(new SalesOrderSummaryDto(
+                    el.GetProperty("id").GetGuid(),
+                    el.TryGetProperty("docNumber", out var dn) ? dn.GetString() ?? "" : "",
+                    el.GetProperty("customerId").GetGuid(),
+                    el.TryGetProperty("currencyCode", out var cc) ? cc.GetString() ?? "IDR" : "IDR",
+                    el.TryGetProperty("totalAmount", out var ta) ? ta.GetDecimal() : 0m,
+                    el.TryGetProperty("status", out var st) ? st.ToString() : ""));
+            }
+        }
+        return ApiCallResult<IReadOnlyList<SalesOrderSummaryDto>>.Ok(list);
+    }
+
+    // --- Finance GL ---
+    public Task<ApiCallResult<JsonElement>> PostJournalAsync(
+        Guid legalEntityId, DateTimeOffset postingDateUtc, string description, Guid debitAccountId, Guid creditAccountId, decimal amount, string currencyCode = "IDR", CancellationToken ct = default) =>
+        SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, "/api/v1/finance/journals", new
+        {
+            legalEntityId,
+            postingDateUtc,
+            currencyCode,
+            description,
+            sourceDocType = "WPF_JV",
+            sourceDocId = $"JV-{DateTimeOffset.UtcNow:yyyyMMddHHmmss}",
+            lines = new object[]
+            {
+                new { accountId = debitAccountId, debitAmount = amount, creditAmount = 0m, memo = description },
+                new { accountId = creditAccountId, debitAmount = 0m, creditAmount = amount, memo = description }
+            },
+            idempotencyKey = Guid.NewGuid().ToString("N")
+        }, ct);
+
+    public async Task<ApiCallResult<TrialBalanceReportDto>> GetTrialBalanceAsync(Guid legalEntityId, CancellationToken ct = default)
+    {
+        var res = await SendAuthenticatedAsync<JsonElement>(HttpMethod.Get, $"/api/v1/finance/reports/trial-balance?legalEntityId={legalEntityId}", null, ct);
+        if (!res.IsSuccess) return new ApiCallResult<TrialBalanceReportDto>(false, null, res.Problem);
+
+        var root = res.Value;
+        var rows = new List<TrialBalanceRowDto>();
+        if (root.TryGetProperty("lines", out var linesEl) && linesEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var el in linesEl.EnumerateArray())
+            {
+                rows.Add(new TrialBalanceRowDto(
+                    el.GetProperty("accountId").GetGuid(),
+                    el.GetProperty("accountCode").GetString() ?? "",
+                    el.GetProperty("accountName").GetString() ?? "",
+                    el.GetProperty("totalDebit").GetDecimal(),
+                    el.GetProperty("totalCredit").GetDecimal()));
+            }
+        }
+
+        return ApiCallResult<TrialBalanceReportDto>.Ok(new TrialBalanceReportDto(
+            root.GetProperty("totalDebit").GetDecimal(),
+            root.GetProperty("totalCredit").GetDecimal(),
+            root.GetProperty("isBalanced").GetBoolean(),
+            rows));
+    }
 
     public async Task<ApiCallResult<T>> SendAuthenticatedAsync<T>(HttpMethod method, string path, object? payload, CancellationToken ct = default)
     {

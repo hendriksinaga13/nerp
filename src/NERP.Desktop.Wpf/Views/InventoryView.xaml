@@ -1,15 +1,45 @@
 <UserControl x:Class="NERP.Desktop.Wpf.Views.InventoryView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <StackPanel Margin="12">
-        <TextBlock Text="Inventory &amp; Append-Only Stock Ledger" FontSize="18" FontWeight="Bold" Margin="0,0,0,8" />
-        <TextBlock Text="Kebijakan MWA/FIFO + Anti-Negative Stock aktif. Koreksi stok hanya melalui Reversal / Adjustment beralasan."
-                   Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,12" />
-        <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-            <Button Content="Negative Stock Override (RBAC)"
-                    IsEnabled="{Binding CanOverrideNegativeStock}"
-                    Padding="12,6" />
+    <DockPanel Margin="12">
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+            <TextBlock Text="Inventory &amp; Append-Only Stock Ledger" FontSize="18" FontWeight="Bold" Margin="0,0,0,8" />
+            <WrapPanel Margin="0,0,0,8">
+                <StackPanel Margin="0,0,10,6" Width="210">
+                    <TextBlock Text="Warehouse ID" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                    <TextBox Text="{Binding WarehouseId, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                </StackPanel>
+                <StackPanel Margin="0,0,10,6" Width="210">
+                    <TextBlock Text="Product ID" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                    <TextBox Text="{Binding ProductId, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                </StackPanel>
+                <StackPanel Margin="0,0,10,6" Width="100">
+                    <TextBlock Text="Quantity" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                    <TextBox Text="{Binding Quantity, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                </StackPanel>
+                <StackPanel Margin="0,0,10,6" Width="130">
+                    <TextBlock Text="Unit Cost (IDR)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                    <TextBox Text="{Binding UnitCost, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                </StackPanel>
+            </WrapPanel>
+            <StackPanel Orientation="Horizontal">
+                <Button Content="Post Receipt (Ctrl+S)" Command="{Binding PostReceiptCommand}" Padding="12,6" FontWeight="SemiBold" Margin="0,0,8,0" />
+                <Button Content="Refresh Saldo (F5)" Command="{Binding RefreshBalancesCommand}" Padding="12,6" Margin="0,0,8,0" />
+                <Button Content="Negative Stock Override (RBAC)" IsEnabled="{Binding CanOverrideNegativeStock}" Padding="12,6" />
+            </StackPanel>
+            <TextBlock Text="{Binding LastActionStatus}" Foreground="{DynamicResource AccentBrush}" Margin="0,8,0,0" />
         </StackPanel>
-        <TextBlock Text="{Binding LastActionStatus}" Foreground="{DynamicResource AccentBrush}" />
-    </StackPanel>
+
+        <DataGrid ItemsSource="{Binding Balances}" AutoGenerateColumns="False" IsReadOnly="True"
+                  Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}">
+            <DataGrid.Columns>
+                <DataGridTextColumn Header="Warehouse ID" Binding="{Binding WarehouseId}" Width="220" />
+                <DataGridTextColumn Header="Product ID" Binding="{Binding ProductId}" Width="220" />
+                <DataGridTextColumn Header="On-Hand" Binding="{Binding OnHandQty, StringFormat=N2}" Width="100" />
+                <DataGridTextColumn Header="Reserved" Binding="{Binding ReservedQty, StringFormat=N2}" Width="100" />
+                <DataGridTextColumn Header="Available" Binding="{Binding AvailableQty, StringFormat=N2}" Width="100" />
+                <DataGridTextColumn Header="Avg Cost" Binding="{Binding AverageUnitCost, StringFormat=N2}" Width="*" />
+            </DataGrid.Columns>
+        </DataGrid>
+    </DockPanel>
 </UserControl>
