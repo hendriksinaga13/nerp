@@ -123,6 +123,7 @@ public static class Program
         RunCheck("SETUP-003: Dual-Mode Inno Setup wizard ([Components], client-config.json, NerpV3Api service, zero hardcoded secrets)", CheckDualModeInstallerContract);
         RunCheck("CLOUD-001: Hardened Cloud stack (Caddy HTTPS 80/443 only, internal-only PG16, HSTS, installer Cloud URL pre-fill)", CheckCloudStackAndInstallerPreFill);
         RunCheck("DB-001: EF Core 8 + Npgsql runtime switch (AddNerpPostgresPersistence, HttpContextTenantContextAccessor, Postgres repos)", CheckEfCorePostgresSwitchContract);
+        RunCheck("DB-002: All 12/12 domain modules wired to EF Core 8 + Npgsql + RLS module_documents & document_sequences", CheckAllTwelveModulesPostgresPersistence);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -2787,6 +2788,44 @@ public static class Program
         AssertTrue(File.Exists(pgPlat) && File.Exists(pgComp), "Missing EF Core/Npgsql repository implementations.");
         AssertTrue(diExt.Contains("AddPooledDbContextFactory<NerpPostgresDbContext>", StringComparison.Ordinal) && diExt.Contains("PostgresPlatformRepository", StringComparison.Ordinal),
             "AddNerpPostgresPersistence must register pooled DbContextFactory and replace InMemory repositories.");
+    }
+
+    private static void CheckAllTwelveModulesPostgresPersistence()
+    {
+        var repoRoot = FindRepoRoot();
+        var pgDir = Path.Combine(repoRoot, "src", "NERP.Persistence.Postgres");
+        var diExt = File.ReadAllText(Path.Combine(pgDir, "PostgresPersistenceServiceCollectionExtensions.cs"));
+        var mig = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Modules.Platform", "Persistence", "Migrations", "002_module_documents_and_sequences_rls.sql"));
+        var portable = File.ReadAllText(Path.Combine(repoRoot, "deploy", "nerp-v3-portable-bootstrap.sql"));
+
+        var expectedRepos = new[]
+        {
+            "PostgresPlatformRepository",
+            "PostgresIdentityRepository",
+            "PostgresMasterDataRepository",
+            "PostgresInventoryRepository",
+            "PostgresProcurementRepository",
+            "PostgresSalesRepository",
+            "PostgresFinanceRepository",
+            "PostgresWarehouseRepository",
+            "PostgresDistributionRepository",
+            "PostgresSfaSyncRepository",
+            "PostgresCompliancePromotionsRepository",
+            "PostgresIntegrationsBiRepository"
+        };
+
+        foreach (var repo in expectedRepos)
+        {
+            AssertTrue(File.Exists(Path.Combine(pgDir, $"{repo}.cs")), $"Missing EF Core/Npgsql repository file: {repo}.cs");
+            AssertTrue(diExt.Contains(repo, StringComparison.Ordinal), $"AddNerpPostgresPersistence missing DI replacement for {repo}.");
+        }
+
+        AssertTrue(mig.Contains("ALTER TABLE platform.module_documents FORCE ROW LEVEL SECURITY", StringComparison.Ordinal),
+            "002_module_documents_and_sequences_rls.sql must enforce FORCE ROW LEVEL SECURITY on platform.module_documents.");
+        AssertTrue(mig.Contains("ALTER TABLE platform.document_sequences FORCE ROW LEVEL SECURITY", StringComparison.Ordinal),
+            "002_module_documents_and_sequences_rls.sql must enforce FORCE ROW LEVEL SECURITY on platform.document_sequences.");
+        AssertTrue(portable.Contains("CREATE TABLE IF NOT EXISTS platform.module_documents", StringComparison.Ordinal),
+            "deploy/nerp-v3-portable-bootstrap.sql must include platform.module_documents.");
     }
 
     private static void RunCheck(string name, Action action)

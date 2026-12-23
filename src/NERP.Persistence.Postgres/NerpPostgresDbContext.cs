@@ -60,6 +60,26 @@ public sealed class TenantRlsConnectionInterceptor : DbConnectionInterceptor
 public sealed record OutboxRecordEntity(
     Guid Id, Guid TenantId, string EventType, string PayloadJson, string CorrelationId, DateTimeOffset OccurredAtUtc, int AttemptCount, DateTimeOffset? ProcessedAtUtc, string? LastError);
 
+public sealed class ModuleDocumentEntity
+{
+    public Guid TenantId { get; set; }
+    public string ModuleName { get; set; } = string.Empty;
+    public string EntityType { get; set; } = string.Empty;
+    public string EntityId { get; set; } = string.Empty;
+    public string? NaturalKey { get; set; }
+    public string? ParentId { get; set; }
+    public string PayloadJson { get; set; } = "{}";
+    public DateTimeOffset UpdatedAtUtc { get; set; }
+}
+
+public sealed class DocumentSequenceEntity
+{
+    public Guid TenantId { get; set; }
+    public string SequenceKey { get; set; } = string.Empty;
+    public long CurrentValue { get; set; }
+    public DateTimeOffset UpdatedAtUtc { get; set; }
+}
+
 public sealed class NerpPostgresDbContext : DbContext
 {
     public NerpPostgresDbContext(DbContextOptions<NerpPostgresDbContext> options) : base(options)
@@ -72,6 +92,8 @@ public sealed class NerpPostgresDbContext : DbContext
     public DbSet<Warehouse> Warehouses => Set<Warehouse>();
     public DbSet<AuditLogEntry> AuditLogs => Set<AuditLogEntry>();
     public DbSet<OutboxRecordEntity> OutboxMessages => Set<OutboxRecordEntity>();
+    public DbSet<ModuleDocumentEntity> ModuleDocuments => Set<ModuleDocumentEntity>();
+    public DbSet<DocumentSequenceEntity> DocumentSequences => Set<DocumentSequenceEntity>();
     public DbSet<TaxRule> TaxRules => Set<TaxRule>();
     public DbSet<TaxInvoice> TaxInvoices => Set<TaxInvoice>();
     public DbSet<PromotionRule> PromotionRules => Set<PromotionRule>();
@@ -234,6 +256,30 @@ public sealed class NerpPostgresDbContext : DbContext
             b.Property(x => x.EffectiveFromUtc).HasColumnName("effective_from_utc");
             b.Property(x => x.EffectiveToUtc).HasColumnName("effective_to_utc");
             b.Property(x => x.IsActive).HasColumnName("is_active");
+        });
+
+        modelBuilder.Entity<ModuleDocumentEntity>(b =>
+        {
+            b.ToTable("module_documents", "platform");
+            b.HasKey(x => new { x.TenantId, x.ModuleName, x.EntityType, x.EntityId });
+            b.Property(x => x.TenantId).HasColumnName("tenant_id");
+            b.Property(x => x.ModuleName).HasColumnName("module_name").HasMaxLength(64).IsRequired();
+            b.Property(x => x.EntityType).HasColumnName("entity_type").HasMaxLength(64).IsRequired();
+            b.Property(x => x.EntityId).HasColumnName("entity_id").HasMaxLength(256).IsRequired();
+            b.Property(x => x.NaturalKey).HasColumnName("natural_key").HasMaxLength(256);
+            b.Property(x => x.ParentId).HasColumnName("parent_id").HasMaxLength(256);
+            b.Property(x => x.PayloadJson).HasColumnName("payload_json").HasColumnType("jsonb").IsRequired();
+            b.Property(x => x.UpdatedAtUtc).HasColumnName("updated_at_utc");
+        });
+
+        modelBuilder.Entity<DocumentSequenceEntity>(b =>
+        {
+            b.ToTable("document_sequences", "platform");
+            b.HasKey(x => new { x.TenantId, x.SequenceKey });
+            b.Property(x => x.TenantId).HasColumnName("tenant_id");
+            b.Property(x => x.SequenceKey).HasColumnName("sequence_key").HasMaxLength(200).IsRequired();
+            b.Property(x => x.CurrentValue).HasColumnName("current_value");
+            b.Property(x => x.UpdatedAtUtc).HasColumnName("updated_at_utc");
         });
     }
 }

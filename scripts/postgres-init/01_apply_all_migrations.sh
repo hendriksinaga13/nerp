@@ -4,9 +4,10 @@ set -eu
 MIG_ROOT="${NERP_MIGRATIONS_ROOT:-/nerp-migrations}"
 APP_USER="${NERP_DB_APP_USER:-nerp_app}"
 
-echo "[NERP-INIT] Applying 12 NERP Enterprise V3 PostgreSQL migrations..."
+echo "[NERP-INIT] Applying 13 NERP Enterprise V3 PostgreSQL migrations..."
 for rel in \
   "NERP.Modules.Platform/Persistence/Migrations/001_platform_schema_and_rls.sql" \
+  "NERP.Modules.Platform/Persistence/Migrations/002_module_documents_and_sequences_rls.sql" \
   "NERP.Modules.Identity/Persistence/Migrations/001_iam_schema_and_rls.sql" \
   "NERP.Modules.MasterData/Persistence/Migrations/001_masterdata_schema_and_rls.sql" \
   "NERP.Modules.Inventory/Persistence/Migrations/001_inventory_schema_and_rls.sql" \
