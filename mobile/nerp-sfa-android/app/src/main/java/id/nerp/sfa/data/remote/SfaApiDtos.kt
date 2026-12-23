@@ -1,0 +1,107 @@
+package id.nerp.sfa.data.remote
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+
+@Serializable
+data class LoginRequest(
+    val tenantCode: String,
+    val username: String,
+    val password: String,
+    val deviceKey: String,
+    val deviceName: String
+)
+
+@Serializable
+data class AuthTokenResponse(
+    val accessToken: String,
+    val accessTokenExpiresAtUtc: String,
+    val refreshToken: String,
+    val tenantId: String,
+    val userId: String,
+    val deviceId: String,
+    val mustChangePassword: Boolean = false,
+    val permissions: List<String> = emptyList()
+)
+
+@Serializable
+data class OfflineSyncPolicyDto(
+    val tenantId: String,
+    val maxOfflineGraceHours: Int,
+    val maxOfflineOrderExposure: JsonElement,
+    val updatedAtUtc: String
+)
+
+@Serializable
+data class IncomingSyncEventInputDto(
+    val clientEventId: String,
+    val localSequence: Long,
+    val commandType: String,
+    val payloadJson: String,
+    val monetaryAmount: JsonElement,
+    val clientCreatedAtUtc: String,
+    val hasVersionConflict: Boolean = false
+)
+
+@Serializable
+data class SubmitSyncBatchRequest(
+    val events: List<IncomingSyncEventInputDto>
+)
+
+@Serializable
+data class SyncEventOutcomeDto(
+    val clientEventId: String,
+    val localSequence: Long,
+    val status: String,
+    val reason: String? = null,
+    val conflictTicketId: String? = null
+)
+
+@Serializable
+data class SyncBatchResponseDto(
+    val deviceId: String,
+    val totalReceived: Int,
+    val appliedCount: Int,
+    val duplicateCount: Int,
+    val conflictCount: Int,
+    val rejectedCount: Int,
+    val outcomes: List<SyncEventOutcomeDto> = emptyList()
+)
+
+@Serializable
+data class DeviceSyncHealthDto(
+    val tenantId: String,
+    val deviceId: String,
+    val lastLocalSequence: Long,
+    val appliedCount: Long,
+    val duplicateCount: Long,
+    val pendingConflictsCount: Long,
+    val lastSyncedAtUtc: String
+)
+
+@Serializable
+data class CustomerDto(
+    val id: String,
+    val code: String,
+    val name: String,
+    val creditLimit: JsonElement? = null,
+    val paymentTermsDays: Int = 0
+)
+
+@Serializable
+data class ProductDto(
+    val id: String,
+    val sku: String,
+    val name: String,
+    val baseUomId: String = "",
+    val isActive: Boolean = true
+)
+
+@Serializable
+data class PriceListDto(
+    val id: String,
+    val code: String,
+    val name: String,
+    val currencyCode: String = "IDR",
+    val isDefault: Boolean = false
+)
