@@ -7,7 +7,7 @@
 ## Locked Decisions
 1. **Bounded Module**: `NERP.Modules.SfaSync` (PostgreSQL schema `sfa`, fail-closed RLS) strictly decoupled from all other domain modules.
 2. **Approved Offline Commands (`ADR-012`)**:
-   - **Permitted offline**: `SalesVisitCheckIn`, `DraftSalesOrder`, `FieldCollectionReceipt` (pending verification), `ProofOfDelivery`.
+   - **Permitted offline**: `SalesVisitCheckIn`, `OutletRegistration` (New Outlet Opening / pending verification), `DraftSalesOrder`, `FieldCollectionReceipt` (pending verification), `ProofOfDelivery`.
    - **Explicitly forbidden offline**: GL journal posting, final stock ledger mutation, credit override, period close/reopen (`RejectedPolicy` / `SFA_COMMAND_FORBIDDEN_OFFLINE`).
 3. **Edge Topology & Inbox Deduplication (`ADR-013`)**:
    - Queue-only client with encrypted read-only local cache.
