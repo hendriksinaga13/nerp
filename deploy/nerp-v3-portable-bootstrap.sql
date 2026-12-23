@@ -1,0 +1,1529 @@
+-- =============================================================================
+-- NERP Enterprise V3 — 100% Portable PostgreSQL 16 Bootstrap SQL (12 Schemas)
+-- =============================================================================
+-- Vendor-neutral standard PostgreSQL 16 DDL (ZERO vendor lock-in):
+--   Works identically on Supabase, AWS RDS, Neon, Railway, Render, VPS Linux,
+--   Docker, and Windows PostgreSQL.
+--
+-- Usage:
+--   1. Supabase SQL Editor : Copy-paste & Run this entire file.
+--   2. Any PostgreSQL CLI  : psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f deploy/nerp-v3-portable-bootstrap.sql
+--
+-- After running this schema file, create your least-privilege runtime role
+-- (NOSUPERUSER NOBYPASSRLS) with your own strong password:
+--   CREATE ROLE nerp_app LOGIN PASSWORD '<STRONG_PASSWORD>' NOSUPERUSER NOBYPASSRLS;
+--   GRANT USAGE ON SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi TO nerp_app;
+--   GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi TO nerp_app;
+-- =============================================================================
+
+BEGIN;
+
+-- -----------------------------------------------------------------------------
+-- Source: src/NERP.Modules.Platform/Persistence/Migrations/001_platform_schema_and_rls.sql
+-- -----------------------------------------------------------------------------
+-- NERP Enterprise V3 — Phase 2 Platform Schema & Fail-Closed PostgreSQL RLS
+-- Executed by dedicated migrator role; runtime application connects with non-superuser role `nerp_app`.
+
+CREATE SCHEMA IF NOT EXISTS platform;
+
+CREATE TABLE IF NOT EXISTS platform.tenants (
+    id              UUID PRIMARY KEY,
+    code            VARCHAR(64) NOT NULL UNIQUE,
+    name            VARCHAR(200) NOT NULL,
+    isolation_tier  VARCHAR(32) NOT NULL DEFAULT 'SHARED_RLS',
+    is_active       BOOLEAN NOT NULL DEFAULT TRUE,
+    version         BIGINT NOT NULL DEFAULT 0,
+    created_at_utc  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by      VARCHAR(128) NOT NULL,
+    updated_at_utc  TIMESTAMPTZ,
+    updated_by      VARCHAR(128)
+);
+
+CREATE TABLE IF NOT EXISTS platform.legal_entities (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL REFERENCES platform.tenants(id),
+    code            VARCHAR(64) NOT NULL,
+    name            VARCHAR(200) NOT NULL,
+    tax_id          VARCHAR(64),
+    base_currency   CHAR(3) NOT NULL DEFAULT 'IDR',
+    is_active       BOOLEAN NOT NULL DEFAULT TRUE,
+    version         BIGINT NOT NULL DEFAULT 0,
+    created_at_utc  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by      VARCHAR(128) NOT NULL,
+    updated_at_utc  TIMESTAMPTZ,
+    updated_by      VARCHAR(128),
+    CONSTRAINT uq_platform_legal_entities_tenant_code UNIQUE (tenant_id, code)
+);
+
+CREATE TABLE IF NOT EXISTS platform.branches (
+    id               UUID PRIMARY KEY,
+    tenant_id        UUID NOT NULL REFERENCES platform.tenants(id),
+    legal_entity_id  UUID NOT NULL REFERENCES platform.legal_entities(id),
+    code             VARCHAR(64) NOT NULL,
+    name             VARCHAR(200) NOT NULL,
+    timezone_iana    VARCHAR(64) NOT NULL DEFAULT 'Asia/Jakarta',
+    is_active        BOOLEAN NOT NULL DEFAULT TRUE,
+    version          BIGINT NOT NULL DEFAULT 0,
+    created_at_utc   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by       VARCHAR(128) NOT NULL,
+    updated_at_utc   TIMESTAMPTZ,
+    updated_by       VARCHAR(128),
+    CONSTRAINT uq_platform_branches_tenant_code UNIQUE (tenant_id, code)
+);
+
+CREATE TABLE IF NOT EXISTS platform.warehouses (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL REFERENCES platform.tenants(id),
+    branch_id       UUID NOT NULL REFERENCES platform.branches(id),
+    code            VARCHAR(64) NOT NULL,
+    name            VARCHAR(200) NOT NULL,
+    is_active       BOOLEAN NOT NULL DEFAULT TRUE,
+    version         BIGINT NOT NULL DEFAULT 0,
+    created_at_utc  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by      VARCHAR(128) NOT NULL,
+    updated_at_utc  TIMESTAMPTZ,
+    updated_by      VARCHAR(128),
+    CONSTRAINT uq_platform_warehouses_tenant_code UNIQUE (tenant_id, code)
+);
+
+CREATE TABLE IF NOT EXISTS platform.tenant_settings (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL REFERENCES platform.tenants(id),
+    setting_key     VARCHAR(128) NOT NULL,
+    setting_value   TEXT NOT NULL,
+    version         BIGINT NOT NULL DEFAULT 0,
+    updated_at_utc  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_by      VARCHAR(128) NOT NULL,
+    CONSTRAINT uq_platform_tenant_settings UNIQUE (tenant_id, setting_key)
+);
+
+CREATE TABLE IF NOT EXISTS platform.feature_flags (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL REFERENCES platform.tenants(id),
+    flag_key        VARCHAR(128) NOT NULL,
+    is_enabled      BOOLEAN NOT NULL DEFAULT FALSE,
+    updated_at_utc  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_by      VARCHAR(128) NOT NULL,
+    CONSTRAINT uq_platform_feature_flags UNIQUE (tenant_id, flag_key)
+);
+
+CREATE TABLE IF NOT EXISTS platform.audit_logs (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL REFERENCES platform.tenants(id),
+    actor_user_id   UUID,
+    device_id       VARCHAR(128),
+    correlation_id  VARCHAR(128) NOT NULL,
+    action          VARCHAR(128) NOT NULL,
+    entity_type     VARCHAR(128) NOT NULL,
+    entity_id       VARCHAR(128) NOT NULL,
+    before_json     JSONB,
+    after_json      JSONB,
+    reason          TEXT,
+    ip_address      VARCHAR(64),
+    occurred_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS ix_platform_audit_logs_tenant_time
+    ON platform.audit_logs (tenant_id, occurred_at_utc DESC);
+
+-- Append-only guard for platform.audit_logs
+CREATE OR REPLACE FUNCTION platform.prevent_audit_log_mutation()
+RETURNS TRIGGER AS $$
+BEGIN
+    RAISE EXCEPTION 'platform.audit_logs is append-only; UPDATE and DELETE are prohibited.';
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_platform_audit_logs_immutable ON platform.audit_logs;
+CREATE TRIGGER trg_platform_audit_logs_immutable
+BEFORE UPDATE OR DELETE ON platform.audit_logs
+FOR EACH ROW EXECUTE FUNCTION platform.prevent_audit_log_mutation();
+
+-- Fail-closed PostgreSQL Row-Level Security (missing app.current_tenant_id => 0 rows)
+ALTER TABLE platform.legal_entities ENABLE ROW LEVEL SECURITY;
+ALTER TABLE platform.legal_entities FORCE ROW LEVEL SECURITY;
+CREATE POLICY rls_platform_legal_entities_tenant ON platform.legal_entities
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+ALTER TABLE platform.branches ENABLE ROW LEVEL SECURITY;
+ALTER TABLE platform.branches FORCE ROW LEVEL SECURITY;
+CREATE POLICY rls_platform_branches_tenant ON platform.branches
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+ALTER TABLE platform.warehouses ENABLE ROW LEVEL SECURITY;
+ALTER TABLE platform.warehouses FORCE ROW LEVEL SECURITY;
+CREATE POLICY rls_platform_warehouses_tenant ON platform.warehouses
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+ALTER TABLE platform.tenant_settings ENABLE ROW LEVEL SECURITY;
+ALTER TABLE platform.tenant_settings FORCE ROW LEVEL SECURITY;
+CREATE POLICY rls_platform_tenant_settings_tenant ON platform.tenant_settings
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+ALTER TABLE platform.feature_flags ENABLE ROW LEVEL SECURITY;
+ALTER TABLE platform.feature_flags FORCE ROW LEVEL SECURITY;
+CREATE POLICY rls_platform_feature_flags_tenant ON platform.feature_flags
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+ALTER TABLE platform.audit_logs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE platform.audit_logs FORCE ROW LEVEL SECURITY;
+CREATE POLICY rls_platform_audit_logs_tenant ON platform.audit_logs
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+
+-- -----------------------------------------------------------------------------
+-- Source: src/NERP.Modules.Identity/Persistence/Migrations/001_iam_schema_and_rls.sql
+-- -----------------------------------------------------------------------------
+-- NERP Enterprise V3 — Phase 2 Identity (IAM) Schema & Fail-Closed PostgreSQL RLS
+
+CREATE SCHEMA IF NOT EXISTS iam;
+
+CREATE TABLE IF NOT EXISTS iam.users (
+    id                   UUID PRIMARY KEY,
+    tenant_id            UUID NOT NULL,
+    username             VARCHAR(128) NOT NULL,
+    email                VARCHAR(256) NOT NULL,
+    password_hash        TEXT NOT NULL,
+    must_change_password BOOLEAN NOT NULL DEFAULT TRUE,
+    is_active            BOOLEAN NOT NULL DEFAULT TRUE,
+    version              BIGINT NOT NULL DEFAULT 0,
+    created_at_utc       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by           VARCHAR(128) NOT NULL,
+    updated_at_utc       TIMESTAMPTZ,
+    updated_by           VARCHAR(128),
+    CONSTRAINT uq_iam_users_tenant_username UNIQUE (tenant_id, username),
+    CONSTRAINT uq_iam_users_tenant_email UNIQUE (tenant_id, email)
+);
+
+CREATE TABLE IF NOT EXISTS iam.roles (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL,
+    code            VARCHAR(64) NOT NULL,
+    name            VARCHAR(128) NOT NULL,
+    is_system       BOOLEAN NOT NULL DEFAULT FALSE,
+    version         BIGINT NOT NULL DEFAULT 0,
+    created_at_utc  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_iam_roles_tenant_code UNIQUE (tenant_id, code)
+);
+
+CREATE TABLE IF NOT EXISTS iam.role_permissions (
+    tenant_id       UUID NOT NULL,
+    role_id         UUID NOT NULL REFERENCES iam.roles(id),
+    permission_code VARCHAR(128) NOT NULL,
+    PRIMARY KEY (tenant_id, role_id, permission_code)
+);
+
+CREATE TABLE IF NOT EXISTS iam.user_role_assignments (
+    id               UUID PRIMARY KEY,
+    tenant_id        UUID NOT NULL,
+    user_id          UUID NOT NULL REFERENCES iam.users(id),
+    role_id          UUID NOT NULL REFERENCES iam.roles(id),
+    legal_entity_id  UUID,
+    branch_id        UUID,
+    warehouse_id     UUID,
+    created_at_utc   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS iam.devices (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL,
+    user_id         UUID NOT NULL REFERENCES iam.users(id),
+    device_key      VARCHAR(128) NOT NULL,
+    device_name     VARCHAR(200) NOT NULL,
+    fingerprint     VARCHAR(256),
+    is_revoked      BOOLEAN NOT NULL DEFAULT FALSE,
+    revoked_at_utc  TIMESTAMPTZ,
+    revoked_reason  TEXT,
+    last_seen_utc   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_at_utc  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_iam_devices_tenant_user_key UNIQUE (tenant_id, user_id, device_key)
+);
+
+CREATE TABLE IF NOT EXISTS iam.refresh_tokens (
+    id                    UUID PRIMARY KEY,
+    tenant_id             UUID NOT NULL,
+    user_id               UUID NOT NULL REFERENCES iam.users(id),
+    device_id             UUID NOT NULL REFERENCES iam.devices(id),
+    token_family_id       UUID NOT NULL,
+    token_hash            VARCHAR(128) NOT NULL UNIQUE,
+    expires_at_utc        TIMESTAMPTZ NOT NULL,
+    used_at_utc           TIMESTAMPTZ,
+    replaced_by_token_id  UUID,
+    revoked_at_utc        TIMESTAMPTZ,
+    revoked_reason        TEXT,
+    created_at_utc        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS ix_iam_refresh_tokens_family
+    ON iam.refresh_tokens (tenant_id, token_family_id);
+
+-- Fail-closed PostgreSQL Row-Level Security
+ALTER TABLE iam.users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE iam.users FORCE ROW LEVEL SECURITY;
+CREATE POLICY rls_iam_users_tenant ON iam.users
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+ALTER TABLE iam.roles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE iam.roles FORCE ROW LEVEL SECURITY;
+CREATE POLICY rls_iam_roles_tenant ON iam.roles
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+ALTER TABLE iam.role_permissions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE iam.role_permissions FORCE ROW LEVEL SECURITY;
+CREATE POLICY rls_iam_role_permissions_tenant ON iam.role_permissions
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+ALTER TABLE iam.user_role_assignments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE iam.user_role_assignments FORCE ROW LEVEL SECURITY;
+CREATE POLICY rls_iam_user_role_assignments_tenant ON iam.user_role_assignments
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+ALTER TABLE iam.devices ENABLE ROW LEVEL SECURITY;
+ALTER TABLE iam.devices FORCE ROW LEVEL SECURITY;
+CREATE POLICY rls_iam_devices_tenant ON iam.devices
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+ALTER TABLE iam.refresh_tokens ENABLE ROW LEVEL SECURITY;
+ALTER TABLE iam.refresh_tokens FORCE ROW LEVEL SECURITY;
+CREATE POLICY rls_iam_refresh_tokens_tenant ON iam.refresh_tokens
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+
+-- -----------------------------------------------------------------------------
+-- Source: src/NERP.Modules.MasterData/Persistence/Migrations/001_masterdata_schema_and_rls.sql
+-- -----------------------------------------------------------------------------
+-- NERP Enterprise V3 — Phase 3 Master Data & Product Schema + Fail-Closed PostgreSQL RLS
+
+CREATE SCHEMA IF NOT EXISTS masterdata;
+
+CREATE TABLE IF NOT EXISTS masterdata.uoms (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL,
+    code            VARCHAR(32) NOT NULL,
+    name            VARCHAR(128) NOT NULL,
+    is_active       BOOLEAN NOT NULL DEFAULT TRUE,
+    version         BIGINT NOT NULL DEFAULT 0,
+    created_at_utc  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by      VARCHAR(128) NOT NULL,
+    CONSTRAINT uq_masterdata_uoms_tenant_code UNIQUE (tenant_id, code)
+);
+
+CREATE TABLE IF NOT EXISTS masterdata.categories (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL,
+    code            VARCHAR(64) NOT NULL,
+    name            VARCHAR(160) NOT NULL,
+    parent_id       UUID REFERENCES masterdata.categories(id),
+    is_active       BOOLEAN NOT NULL DEFAULT TRUE,
+    version         BIGINT NOT NULL DEFAULT 0,
+    created_at_utc  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by      VARCHAR(128) NOT NULL,
+    CONSTRAINT uq_masterdata_categories_tenant_code UNIQUE (tenant_id, code)
+);
+
+CREATE TABLE IF NOT EXISTS masterdata.brands (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL,
+    code            VARCHAR(64) NOT NULL,
+    name            VARCHAR(160) NOT NULL,
+    is_active       BOOLEAN NOT NULL DEFAULT TRUE,
+    version         BIGINT NOT NULL DEFAULT 0,
+    created_at_utc  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by      VARCHAR(128) NOT NULL,
+    CONSTRAINT uq_masterdata_brands_tenant_code UNIQUE (tenant_id, code)
+);
+
+CREATE TABLE IF NOT EXISTS masterdata.products (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL,
+    sku             VARCHAR(64) NOT NULL,
+    name            VARCHAR(240) NOT NULL,
+    category_id     UUID NOT NULL REFERENCES masterdata.categories(id),
+    brand_id        UUID NOT NULL REFERENCES masterdata.brands(id),
+    base_uom_id     UUID NOT NULL REFERENCES masterdata.uoms(id),
+    tracking_mode   VARCHAR(32) NOT NULL DEFAULT 'NONE',
+    tax_class_code  VARCHAR(32) NOT NULL DEFAULT 'STANDARD',
+    is_active       BOOLEAN NOT NULL DEFAULT TRUE,
+    version         BIGINT NOT NULL DEFAULT 0,
+    created_at_utc  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by      VARCHAR(128) NOT NULL,
+    updated_at_utc  TIMESTAMPTZ,
+    updated_by      VARCHAR(128),
+    CONSTRAINT uq_masterdata_products_tenant_sku UNIQUE (tenant_id, sku)
+);
+
+CREATE TABLE IF NOT EXISTS masterdata.product_uom_conversions (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL,
+    product_id      UUID NOT NULL REFERENCES masterdata.products(id),
+    from_uom_id     UUID NOT NULL REFERENCES masterdata.uoms(id),
+    to_uom_id       UUID NOT NULL REFERENCES masterdata.uoms(id),
+    factor          NUMERIC(18,6) NOT NULL CHECK (factor > 0),
+    CONSTRAINT ck_masterdata_uom_conv_distinct CHECK (from_uom_id <> to_uom_id),
+    CONSTRAINT uq_masterdata_uom_conv UNIQUE (tenant_id, product_id, from_uom_id, to_uom_id)
+);
+
+CREATE TABLE IF NOT EXISTS masterdata.product_barcodes (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL,
+    product_id      UUID NOT NULL REFERENCES masterdata.products(id),
+    uom_id          UUID NOT NULL REFERENCES masterdata.uoms(id),
+    barcode         VARCHAR(128) NOT NULL,
+    is_primary      BOOLEAN NOT NULL DEFAULT FALSE,
+    CONSTRAINT uq_masterdata_barcodes_tenant_code UNIQUE (tenant_id, barcode)
+);
+
+CREATE TABLE IF NOT EXISTS masterdata.customers (
+    id                  UUID PRIMARY KEY,
+    tenant_id           UUID NOT NULL,
+    code                VARCHAR(64) NOT NULL,
+    name                VARCHAR(240) NOT NULL,
+    tax_id              VARCHAR(64),
+    territory_code      VARCHAR(64),
+    credit_limit_amount NUMERIC(18,2) NOT NULL DEFAULT 0 CHECK (credit_limit_amount >= 0),
+    currency_code       CHAR(3) NOT NULL DEFAULT 'IDR',
+    payment_terms_days  INT NOT NULL DEFAULT 0 CHECK (payment_terms_days >= 0),
+    is_active           BOOLEAN NOT NULL DEFAULT TRUE,
+    version             BIGINT NOT NULL DEFAULT 0,
+    created_at_utc      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by          VARCHAR(128) NOT NULL,
+    CONSTRAINT uq_masterdata_customers_tenant_code UNIQUE (tenant_id, code)
+);
+
+CREATE TABLE IF NOT EXISTS masterdata.suppliers (
+    id                  UUID PRIMARY KEY,
+    tenant_id           UUID NOT NULL,
+    code                VARCHAR(64) NOT NULL,
+    name                VARCHAR(240) NOT NULL,
+    tax_id              VARCHAR(64),
+    currency_code       CHAR(3) NOT NULL DEFAULT 'IDR',
+    payment_terms_days  INT NOT NULL DEFAULT 0 CHECK (payment_terms_days >= 0),
+    is_active           BOOLEAN NOT NULL DEFAULT TRUE,
+    version             BIGINT NOT NULL DEFAULT 0,
+    created_at_utc      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by          VARCHAR(128) NOT NULL,
+    CONSTRAINT uq_masterdata_suppliers_tenant_code UNIQUE (tenant_id, code)
+);
+
+CREATE TABLE IF NOT EXISTS masterdata.price_lists (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL,
+    code            VARCHAR(64) NOT NULL,
+    name            VARCHAR(160) NOT NULL,
+    currency_code   CHAR(3) NOT NULL DEFAULT 'IDR',
+    is_default      BOOLEAN NOT NULL DEFAULT FALSE,
+    is_active       BOOLEAN NOT NULL DEFAULT TRUE,
+    version         BIGINT NOT NULL DEFAULT 0,
+    created_at_utc  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by      VARCHAR(128) NOT NULL,
+    CONSTRAINT uq_masterdata_price_lists_tenant_code UNIQUE (tenant_id, code)
+);
+
+CREATE TABLE IF NOT EXISTS masterdata.price_list_items (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL,
+    price_list_id   UUID NOT NULL REFERENCES masterdata.price_lists(id),
+    product_id      UUID NOT NULL REFERENCES masterdata.products(id),
+    uom_id          UUID NOT NULL REFERENCES masterdata.uoms(id),
+    unit_price      NUMERIC(18,4) NOT NULL CHECK (unit_price >= 0),
+    currency_code   CHAR(3) NOT NULL DEFAULT 'IDR',
+    valid_from_utc  TIMESTAMPTZ NOT NULL,
+    valid_to_utc    TIMESTAMPTZ,
+    version         BIGINT NOT NULL DEFAULT 0,
+    CONSTRAINT ck_masterdata_price_dates CHECK (valid_to_utc IS NULL OR valid_to_utc > valid_from_utc)
+);
+
+-- Fail-closed PostgreSQL Row-Level Security across all masterdata tables
+DO $$
+DECLARE
+    tbl TEXT;
+BEGIN
+    FOREACH tbl IN ARRAY ARRAY[
+        'uoms', 'categories', 'brands', 'products',
+        'product_uom_conversions', 'product_barcodes',
+        'customers', 'suppliers', 'price_lists', 'price_list_items'
+    ]
+    LOOP
+        EXECUTE format('ALTER TABLE masterdata.%I ENABLE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('ALTER TABLE masterdata.%I FORCE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format(
+            'CREATE POLICY rls_masterdata_%I_tenant ON masterdata.%I USING (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid);',
+            tbl, tbl
+        );
+    END LOOP;
+END $$;
+
+
+-- -----------------------------------------------------------------------------
+-- Source: src/NERP.Modules.Inventory/Persistence/Migrations/001_inventory_schema_and_rls.sql
+-- -----------------------------------------------------------------------------
+-- NERP Enterprise V3 — Phase 4 Inventory Ledger, Cost Layers, Transfers, Outbox & Fail-Closed RLS
+
+CREATE SCHEMA IF NOT EXISTS inventory;
+
+CREATE TABLE IF NOT EXISTS inventory.stock_ledger_entries (
+    id                  UUID PRIMARY KEY,
+    tenant_id           UUID NOT NULL,
+    warehouse_id        UUID NOT NULL,
+    product_id          UUID NOT NULL,
+    lot_no              VARCHAR(128) NOT NULL DEFAULT '',
+    expiry_date         DATE,
+    serial_no           VARCHAR(128),
+    movement_type       VARCHAR(32) NOT NULL,
+    bucket              VARCHAR(32) NOT NULL DEFAULT 'ON_HAND',
+    qty_delta           NUMERIC(18,6) NOT NULL,
+    unit_cost           NUMERIC(18,4) NOT NULL,
+    total_cost          NUMERIC(18,4) NOT NULL,
+    currency_code       CHAR(3) NOT NULL DEFAULT 'IDR',
+    costing_method      VARCHAR(32) NOT NULL DEFAULT 'MOVING_WEIGHTED_AVERAGE',
+    source_doc_type     VARCHAR(64) NOT NULL,
+    source_doc_id       VARCHAR(128) NOT NULL,
+    reverses_entry_id   UUID REFERENCES inventory.stock_ledger_entries(id),
+    reason_code         VARCHAR(128),
+    idempotency_key     VARCHAR(128) NOT NULL,
+    correlation_id      VARCHAR(128) NOT NULL,
+    actor               VARCHAR(128) NOT NULL,
+    occurred_at_utc     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_inventory_ledger_idempotency UNIQUE (tenant_id, idempotency_key, movement_type, warehouse_id, product_id, lot_no)
+);
+
+CREATE INDEX IF NOT EXISTS ix_inventory_ledger_lookup
+    ON inventory.stock_ledger_entries (tenant_id, warehouse_id, product_id, lot_no, occurred_at_utc);
+
+-- Append-only guard for inventory.stock_ledger_entries
+CREATE OR REPLACE FUNCTION inventory.prevent_stock_ledger_mutation()
+RETURNS TRIGGER AS $$
+BEGIN
+    RAISE EXCEPTION 'inventory.stock_ledger_entries is append-only; UPDATE and DELETE are prohibited.';
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_inventory_ledger_immutable ON inventory.stock_ledger_entries;
+CREATE TRIGGER trg_inventory_ledger_immutable
+BEFORE UPDATE OR DELETE ON inventory.stock_ledger_entries
+FOR EACH ROW EXECUTE FUNCTION inventory.prevent_stock_ledger_mutation();
+
+CREATE TABLE IF NOT EXISTS inventory.stock_balances (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL,
+    warehouse_id    UUID NOT NULL,
+    product_id      UUID NOT NULL,
+    lot_no          VARCHAR(128) NOT NULL DEFAULT '',
+    expiry_date     DATE,
+    on_hand_qty     NUMERIC(18,6) NOT NULL DEFAULT 0,
+    reserved_qty    NUMERIC(18,6) NOT NULL DEFAULT 0 CHECK (reserved_qty >= 0),
+    in_transit_qty  NUMERIC(18,6) NOT NULL DEFAULT 0 CHECK (in_transit_qty >= 0),
+    damaged_qty     NUMERIC(18,6) NOT NULL DEFAULT 0 CHECK (damaged_qty >= 0),
+    avg_unit_cost   NUMERIC(18,4) NOT NULL DEFAULT 0 CHECK (avg_unit_cost >= 0),
+    currency_code   CHAR(3) NOT NULL DEFAULT 'IDR',
+    version         BIGINT NOT NULL DEFAULT 0,
+    updated_at_utc  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_inventory_balance_key UNIQUE (tenant_id, warehouse_id, product_id, lot_no)
+);
+
+CREATE TABLE IF NOT EXISTS inventory.fifo_cost_layers (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL,
+    warehouse_id    UUID NOT NULL,
+    product_id      UUID NOT NULL,
+    lot_no          VARCHAR(128) NOT NULL DEFAULT '',
+    ledger_entry_id UUID NOT NULL REFERENCES inventory.stock_ledger_entries(id),
+    original_qty    NUMERIC(18,6) NOT NULL CHECK (original_qty > 0),
+    remaining_qty   NUMERIC(18,6) NOT NULL CHECK (remaining_qty >= 0),
+    unit_cost       NUMERIC(18,4) NOT NULL CHECK (unit_cost >= 0),
+    currency_code   CHAR(3) NOT NULL DEFAULT 'IDR',
+    received_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS inventory.stock_transfers (
+    id                      UUID PRIMARY KEY,
+    tenant_id               UUID NOT NULL,
+    source_warehouse_id     UUID NOT NULL,
+    destination_warehouse_id UUID NOT NULL,
+    product_id              UUID NOT NULL,
+    lot_no                  VARCHAR(128) NOT NULL DEFAULT '',
+    issued_qty              NUMERIC(18,6) NOT NULL CHECK (issued_qty > 0),
+    received_qty            NUMERIC(18,6) NOT NULL DEFAULT 0 CHECK (received_qty >= 0),
+    shortage_qty            NUMERIC(18,6) NOT NULL DEFAULT 0 CHECK (shortage_qty >= 0),
+    unit_cost               NUMERIC(18,4) NOT NULL CHECK (unit_cost >= 0),
+    currency_code           CHAR(3) NOT NULL DEFAULT 'IDR',
+    status                  VARCHAR(32) NOT NULL DEFAULT 'IN_TRANSIT',
+    shortage_reason         TEXT,
+    issued_at_utc           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    received_at_utc         TIMESTAMPTZ,
+    version                 BIGINT NOT NULL DEFAULT 0,
+    CONSTRAINT ck_inventory_transfer_warehouses CHECK (source_warehouse_id <> destination_warehouse_id)
+);
+
+CREATE TABLE IF NOT EXISTS inventory.outbox_messages (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL,
+    event_type      VARCHAR(128) NOT NULL,
+    payload_json    JSONB NOT NULL,
+    correlation_id  VARCHAR(128) NOT NULL,
+    occurred_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    attempt_count   INT NOT NULL DEFAULT 0,
+    processed_at_utc TIMESTAMPTZ,
+    last_error      TEXT
+);
+
+-- Fail-closed PostgreSQL Row-Level Security across all inventory tables
+DO $$
+DECLARE
+    tbl TEXT;
+BEGIN
+    FOREACH tbl IN ARRAY ARRAY[
+        'stock_ledger_entries', 'stock_balances', 'fifo_cost_layers',
+        'stock_transfers', 'outbox_messages'
+    ]
+    LOOP
+        EXECUTE format('ALTER TABLE inventory.%I ENABLE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('ALTER TABLE inventory.%I FORCE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format(
+            'CREATE POLICY rls_inventory_%I_tenant ON inventory.%I USING (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid);',
+            tbl, tbl
+        );
+    END LOOP;
+END $$;
+
+
+-- -----------------------------------------------------------------------------
+-- Source: src/NERP.Modules.Procurement/Persistence/Migrations/001_procurement_schema_and_rls.sql
+-- -----------------------------------------------------------------------------
+-- NERP Enterprise V3 — Phase 5 Procurement Schema, P2P Tables, Document Sequences & Fail-Closed RLS
+
+CREATE SCHEMA IF NOT EXISTS procurement;
+
+CREATE TABLE IF NOT EXISTS procurement.document_sequences (
+    tenant_id       UUID NOT NULL,
+    legal_entity_id UUID NOT NULL,
+    doc_type        VARCHAR(32) NOT NULL,
+    fiscal_year     INT NOT NULL,
+    last_number     BIGINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (tenant_id, legal_entity_id, doc_type, fiscal_year)
+);
+
+CREATE TABLE IF NOT EXISTS procurement.policies (
+    tenant_id                       UUID NOT NULL,
+    legal_entity_id                 UUID NOT NULL,
+    approval_threshold_amount       NUMERIC(18,4) NOT NULL DEFAULT 10000000 CHECK (approval_threshold_amount >= 0),
+    price_variance_tolerance_pct    NUMERIC(9,4) NOT NULL DEFAULT 2.0000 CHECK (price_variance_tolerance_pct >= 0),
+    currency_code                   CHAR(3) NOT NULL DEFAULT 'IDR',
+    updated_at_utc                  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (tenant_id, legal_entity_id)
+);
+
+CREATE TABLE IF NOT EXISTS procurement.purchase_requisitions (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL,
+    legal_entity_id UUID NOT NULL,
+    branch_id       UUID NOT NULL,
+    doc_number      VARCHAR(64) NOT NULL,
+    status          VARCHAR(32) NOT NULL DEFAULT 'SUBMITTED',
+    notes           TEXT,
+    created_by      VARCHAR(128) NOT NULL,
+    created_at_utc  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    version         BIGINT NOT NULL DEFAULT 0,
+    CONSTRAINT uq_procurement_pr_number UNIQUE (tenant_id, doc_number)
+);
+
+CREATE TABLE IF NOT EXISTS procurement.purchase_orders (
+    id                  UUID PRIMARY KEY,
+    tenant_id           UUID NOT NULL,
+    legal_entity_id     UUID NOT NULL,
+    branch_id           UUID NOT NULL,
+    warehouse_id        UUID NOT NULL,
+    supplier_id         UUID NOT NULL,
+    requisition_id      UUID REFERENCES procurement.purchase_requisitions(id),
+    doc_number          VARCHAR(64) NOT NULL,
+    currency_code       CHAR(3) NOT NULL DEFAULT 'IDR',
+    exchange_rate       NUMERIC(18,6) NOT NULL DEFAULT 1.000000 CHECK (exchange_rate > 0),
+    total_amount        NUMERIC(18,4) NOT NULL DEFAULT 0,
+    base_total_amount   NUMERIC(18,4) NOT NULL DEFAULT 0,
+    status              VARCHAR(32) NOT NULL DEFAULT 'PENDING_APPROVAL',
+    created_by          VARCHAR(128) NOT NULL,
+    approved_by         VARCHAR(128),
+    approved_at_utc     TIMESTAMPTZ,
+    close_reason        TEXT,
+    created_at_utc      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    version             BIGINT NOT NULL DEFAULT 0,
+    CONSTRAINT uq_procurement_po_number UNIQUE (tenant_id, doc_number)
+);
+
+CREATE TABLE IF NOT EXISTS procurement.purchase_order_lines (
+    id                  UUID PRIMARY KEY,
+    tenant_id           UUID NOT NULL,
+    purchase_order_id   UUID NOT NULL REFERENCES procurement.purchase_orders(id),
+    product_id          UUID NOT NULL,
+    ordered_qty         NUMERIC(18,6) NOT NULL CHECK (ordered_qty > 0),
+    received_qty        NUMERIC(18,6) NOT NULL DEFAULT 0 CHECK (received_qty >= 0),
+    invoiced_qty        NUMERIC(18,6) NOT NULL DEFAULT 0 CHECK (invoiced_qty >= 0),
+    returned_qty        NUMERIC(18,6) NOT NULL DEFAULT 0 CHECK (returned_qty >= 0),
+    unit_price          NUMERIC(18,4) NOT NULL CHECK (unit_price >= 0)
+);
+
+CREATE TABLE IF NOT EXISTS procurement.goods_receipts (
+    id                  UUID PRIMARY KEY,
+    tenant_id           UUID NOT NULL,
+    legal_entity_id     UUID NOT NULL,
+    warehouse_id        UUID NOT NULL,
+    purchase_order_id   UUID NOT NULL REFERENCES procurement.purchase_orders(id),
+    doc_number          VARCHAR(64) NOT NULL,
+    idempotency_key     VARCHAR(128) NOT NULL,
+    received_by         VARCHAR(128) NOT NULL,
+    received_at_utc     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_procurement_grn_number UNIQUE (tenant_id, doc_number),
+    CONSTRAINT uq_procurement_grn_idem UNIQUE (tenant_id, idempotency_key)
+);
+
+CREATE TABLE IF NOT EXISTS procurement.supplier_invoices (
+    id                  UUID PRIMARY KEY,
+    tenant_id           UUID NOT NULL,
+    legal_entity_id     UUID NOT NULL,
+    purchase_order_id   UUID NOT NULL REFERENCES procurement.purchase_orders(id),
+    supplier_id         UUID NOT NULL,
+    doc_number          VARCHAR(64) NOT NULL,
+    supplier_invoice_no VARCHAR(128) NOT NULL,
+    currency_code       CHAR(3) NOT NULL DEFAULT 'IDR',
+    exchange_rate       NUMERIC(18,6) NOT NULL DEFAULT 1.000000 CHECK (exchange_rate > 0),
+    total_amount        NUMERIC(18,4) NOT NULL,
+    base_total_amount   NUMERIC(18,4) NOT NULL,
+    price_variance      NUMERIC(18,4) NOT NULL DEFAULT 0,
+    status              VARCHAR(32) NOT NULL,
+    variance_approved_by VARCHAR(128),
+    variance_reason     TEXT,
+    created_by          VARCHAR(128) NOT NULL,
+    created_at_utc      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_procurement_sinv_number UNIQUE (tenant_id, doc_number)
+);
+
+CREATE TABLE IF NOT EXISTS procurement.purchase_returns (
+    id                  UUID PRIMARY KEY,
+    tenant_id           UUID NOT NULL,
+    legal_entity_id     UUID NOT NULL,
+    warehouse_id        UUID NOT NULL,
+    purchase_order_id   UUID NOT NULL REFERENCES procurement.purchase_orders(id),
+    doc_number          VARCHAR(64) NOT NULL,
+    total_debit_amount  NUMERIC(18,4) NOT NULL,
+    currency_code       CHAR(3) NOT NULL DEFAULT 'IDR',
+    reason              TEXT NOT NULL,
+    created_by          VARCHAR(128) NOT NULL,
+    created_at_utc      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_procurement_pret_number UNIQUE (tenant_id, doc_number)
+);
+
+CREATE TABLE IF NOT EXISTS procurement.outbox_messages (
+    id               UUID PRIMARY KEY,
+    tenant_id        UUID NOT NULL,
+    event_type       VARCHAR(128) NOT NULL,
+    payload_json     JSONB NOT NULL,
+    correlation_id   VARCHAR(128) NOT NULL,
+    occurred_at_utc  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    attempt_count    INT NOT NULL DEFAULT 0,
+    processed_at_utc TIMESTAMPTZ,
+    last_error       TEXT
+);
+
+-- Fail-closed PostgreSQL Row-Level Security across all procurement tables
+DO $$
+DECLARE
+    tbl TEXT;
+BEGIN
+    FOREACH tbl IN ARRAY ARRAY[
+        'document_sequences', 'policies', 'purchase_requisitions',
+        'purchase_orders', 'purchase_order_lines', 'goods_receipts',
+        'supplier_invoices', 'purchase_returns', 'outbox_messages'
+    ]
+    LOOP
+        EXECUTE format('ALTER TABLE procurement.%I ENABLE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('ALTER TABLE procurement.%I FORCE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format(
+            'CREATE POLICY rls_procurement_%I_tenant ON procurement.%I USING (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid);',
+            tbl, tbl
+        );
+    END LOOP;
+END $$;
+
+
+-- -----------------------------------------------------------------------------
+-- Source: src/NERP.Modules.Sales/Persistence/Migrations/001_sales_schema_and_rls.sql
+-- -----------------------------------------------------------------------------
+-- NERP Enterprise V3 — Phase 6 Sales O2C Schema, Quotations, Orders, Deliveries, Invoices, Returns & Fail-Closed RLS
+
+CREATE SCHEMA IF NOT EXISTS sales;
+
+CREATE TABLE IF NOT EXISTS sales.document_sequences (
+    tenant_id       UUID NOT NULL,
+    legal_entity_id UUID NOT NULL,
+    doc_type        VARCHAR(32) NOT NULL,
+    fiscal_year     INT NOT NULL,
+    last_number     BIGINT NOT NULL DEFAULT 0,
+    PRIMARY KEY (tenant_id, legal_entity_id, doc_type, fiscal_year)
+);
+
+CREATE TABLE IF NOT EXISTS sales.policies (
+    tenant_id                UUID NOT NULL,
+    legal_entity_id          UUID NOT NULL,
+    max_discount_percent     NUMERIC(9,4) NOT NULL DEFAULT 10.0000 CHECK (max_discount_percent >= 0 AND max_discount_percent <= 100),
+    default_tax_rate_percent NUMERIC(9,4) NOT NULL DEFAULT 0.0000 CHECK (default_tax_rate_percent >= 0 AND default_tax_rate_percent <= 100),
+    currency_code            CHAR(3) NOT NULL DEFAULT 'IDR',
+    updated_at_utc           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (tenant_id, legal_entity_id)
+);
+
+CREATE TABLE IF NOT EXISTS sales.sales_quotations (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL,
+    legal_entity_id UUID NOT NULL,
+    branch_id       UUID NOT NULL,
+    warehouse_id    UUID NOT NULL,
+    customer_id     UUID NOT NULL,
+    price_list_id   UUID NOT NULL,
+    doc_number      VARCHAR(64) NOT NULL,
+    currency_code   CHAR(3) NOT NULL DEFAULT 'IDR',
+    subtotal_amount NUMERIC(18,4) NOT NULL DEFAULT 0,
+    tax_amount      NUMERIC(18,4) NOT NULL DEFAULT 0,
+    total_amount    NUMERIC(18,4) NOT NULL DEFAULT 0,
+    status          VARCHAR(32) NOT NULL DEFAULT 'OPEN',
+    valid_until_utc TIMESTAMPTZ NOT NULL,
+    converted_so_id UUID,
+    created_by      VARCHAR(128) NOT NULL,
+    created_at_utc  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    version         BIGINT NOT NULL DEFAULT 0,
+    CONSTRAINT uq_sales_sq_number UNIQUE (tenant_id, doc_number)
+);
+
+CREATE TABLE IF NOT EXISTS sales.sales_orders (
+    id                      UUID PRIMARY KEY,
+    tenant_id               UUID NOT NULL,
+    legal_entity_id         UUID NOT NULL,
+    branch_id               UUID NOT NULL,
+    warehouse_id            UUID NOT NULL,
+    customer_id             UUID NOT NULL,
+    price_list_id           UUID NOT NULL,
+    quotation_id            UUID REFERENCES sales.sales_quotations(id),
+    doc_number              VARCHAR(64) NOT NULL,
+    currency_code           CHAR(3) NOT NULL DEFAULT 'IDR',
+    tax_rate_percent        NUMERIC(9,4) NOT NULL DEFAULT 0,
+    subtotal_amount         NUMERIC(18,4) NOT NULL DEFAULT 0,
+    tax_amount              NUMERIC(18,4) NOT NULL DEFAULT 0,
+    total_amount            NUMERIC(18,4) NOT NULL DEFAULT 0,
+    status                  VARCHAR(32) NOT NULL DEFAULT 'CONFIRMED',
+    credit_override_by      VARCHAR(128),
+    credit_override_reason  TEXT,
+    discount_approved_by    VARCHAR(128),
+    cancel_reason           TEXT,
+    created_by              VARCHAR(128) NOT NULL,
+    created_at_utc          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    version                 BIGINT NOT NULL DEFAULT 0,
+    CONSTRAINT uq_sales_so_number UNIQUE (tenant_id, doc_number)
+);
+
+CREATE TABLE IF NOT EXISTS sales.sales_order_lines (
+    id                  UUID PRIMARY KEY,
+    tenant_id           UUID NOT NULL,
+    sales_order_id      UUID NOT NULL REFERENCES sales.sales_orders(id),
+    product_id          UUID NOT NULL,
+    ordered_qty         NUMERIC(18,6) NOT NULL CHECK (ordered_qty > 0),
+    delivered_qty       NUMERIC(18,6) NOT NULL DEFAULT 0 CHECK (delivered_qty >= 0),
+    invoiced_qty        NUMERIC(18,6) NOT NULL DEFAULT 0 CHECK (invoiced_qty >= 0),
+    returned_qty        NUMERIC(18,6) NOT NULL DEFAULT 0 CHECK (returned_qty >= 0),
+    unit_price          NUMERIC(18,4) NOT NULL CHECK (unit_price >= 0),
+    discount_percent    NUMERIC(9,4) NOT NULL DEFAULT 0 CHECK (discount_percent >= 0 AND discount_percent <= 100),
+    net_line_amount     NUMERIC(18,4) NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS sales.delivery_orders (
+    id                  UUID PRIMARY KEY,
+    tenant_id           UUID NOT NULL,
+    legal_entity_id     UUID NOT NULL,
+    warehouse_id        UUID NOT NULL,
+    sales_order_id      UUID NOT NULL REFERENCES sales.sales_orders(id),
+    doc_number          VARCHAR(64) NOT NULL,
+    idempotency_key     VARCHAR(128) NOT NULL,
+    dispatched_by       VARCHAR(128) NOT NULL,
+    dispatched_at_utc   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_sales_do_number UNIQUE (tenant_id, doc_number),
+    CONSTRAINT uq_sales_do_idem UNIQUE (tenant_id, idempotency_key)
+);
+
+CREATE TABLE IF NOT EXISTS sales.sales_invoices (
+    id                  UUID PRIMARY KEY,
+    tenant_id           UUID NOT NULL,
+    legal_entity_id     UUID NOT NULL,
+    sales_order_id      UUID NOT NULL REFERENCES sales.sales_orders(id),
+    customer_id         UUID NOT NULL,
+    doc_number          VARCHAR(64) NOT NULL,
+    currency_code       CHAR(3) NOT NULL DEFAULT 'IDR',
+    subtotal_amount     NUMERIC(18,4) NOT NULL,
+    tax_rate_percent    NUMERIC(9,4) NOT NULL,
+    tax_amount          NUMERIC(18,4) NOT NULL,
+    total_amount        NUMERIC(18,4) NOT NULL,
+    created_by          VARCHAR(128) NOT NULL,
+    created_at_utc      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_sales_inv_number UNIQUE (tenant_id, doc_number)
+);
+
+CREATE TABLE IF NOT EXISTS sales.sales_returns (
+    id                  UUID PRIMARY KEY,
+    tenant_id           UUID NOT NULL,
+    legal_entity_id     UUID NOT NULL,
+    warehouse_id        UUID NOT NULL,
+    sales_order_id      UUID NOT NULL REFERENCES sales.sales_orders(id),
+    doc_number          VARCHAR(64) NOT NULL,
+    total_credit_amount NUMERIC(18,4) NOT NULL,
+    currency_code       CHAR(3) NOT NULL DEFAULT 'IDR',
+    reason              TEXT NOT NULL,
+    created_by          VARCHAR(128) NOT NULL,
+    created_at_utc      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_sales_sret_number UNIQUE (tenant_id, doc_number)
+);
+
+CREATE TABLE IF NOT EXISTS sales.outbox_messages (
+    id               UUID PRIMARY KEY,
+    tenant_id        UUID NOT NULL,
+    event_type       VARCHAR(128) NOT NULL,
+    payload_json     JSONB NOT NULL,
+    correlation_id   VARCHAR(128) NOT NULL,
+    occurred_at_utc  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    attempt_count    INT NOT NULL DEFAULT 0,
+    processed_at_utc TIMESTAMPTZ,
+    last_error       TEXT
+);
+
+-- Fail-closed PostgreSQL Row-Level Security across all sales tables
+DO $$
+DECLARE
+    tbl TEXT;
+BEGIN
+    FOREACH tbl IN ARRAY ARRAY[
+        'document_sequences', 'policies', 'sales_quotations',
+        'sales_orders', 'sales_order_lines', 'delivery_orders',
+        'sales_invoices', 'sales_returns', 'outbox_messages'
+    ]
+    LOOP
+        EXECUTE format('ALTER TABLE sales.%I ENABLE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('ALTER TABLE sales.%I FORCE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format(
+            'CREATE POLICY rls_sales_%I_tenant ON sales.%I USING (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid);',
+            tbl, tbl
+        );
+    END LOOP;
+END $$;
+
+
+-- -----------------------------------------------------------------------------
+-- Source: src/NERP.Modules.Finance/Persistence/Migrations/001_finance_schema_and_rls.sql
+-- -----------------------------------------------------------------------------
+-- NERP Enterprise V3 — Phase 7 Finance, COA, Fiscal Periods, Immutable GL, Treasury, AR/AP & Fail-Closed RLS
+
+CREATE SCHEMA IF NOT EXISTS finance;
+
+CREATE TABLE IF NOT EXISTS finance.accounts (
+    id                UUID PRIMARY KEY,
+    tenant_id         UUID NOT NULL,
+    legal_entity_id   UUID NOT NULL,
+    code              VARCHAR(32) NOT NULL,
+    name              VARCHAR(200) NOT NULL,
+    account_type      VARCHAR(32) NOT NULL,
+    parent_account_id UUID REFERENCES finance.accounts(id),
+    is_postable       BOOLEAN NOT NULL DEFAULT TRUE,
+    is_active         BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at_utc    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_finance_accounts_code UNIQUE (tenant_id, legal_entity_id, code)
+);
+
+CREATE TABLE IF NOT EXISTS finance.cost_centers (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL,
+    legal_entity_id UUID NOT NULL,
+    code            VARCHAR(32) NOT NULL,
+    name            VARCHAR(160) NOT NULL,
+    is_active       BOOLEAN NOT NULL DEFAULT TRUE,
+    CONSTRAINT uq_finance_cost_centers_code UNIQUE (tenant_id, legal_entity_id, code)
+);
+
+CREATE TABLE IF NOT EXISTS finance.fiscal_periods (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL,
+    legal_entity_id UUID NOT NULL,
+    code            VARCHAR(32) NOT NULL,
+    start_date_utc  TIMESTAMPTZ NOT NULL,
+    end_date_utc    TIMESTAMPTZ NOT NULL,
+    status          VARCHAR(16) NOT NULL DEFAULT 'OPEN',
+    reopen_reason   TEXT,
+    version         BIGINT NOT NULL DEFAULT 0,
+    CONSTRAINT uq_finance_periods_code UNIQUE (tenant_id, legal_entity_id, code),
+    CONSTRAINT ck_finance_periods_dates CHECK (end_date_utc > start_date_utc)
+);
+
+CREATE TABLE IF NOT EXISTS finance.journal_entries (
+    id                  UUID PRIMARY KEY,
+    tenant_id           UUID NOT NULL,
+    legal_entity_id     UUID NOT NULL,
+    fiscal_period_id    UUID NOT NULL REFERENCES finance.fiscal_periods(id),
+    journal_number      VARCHAR(64) NOT NULL,
+    posting_date_utc    TIMESTAMPTZ NOT NULL,
+    currency_code       CHAR(3) NOT NULL DEFAULT 'IDR',
+    description         TEXT NOT NULL,
+    source_doc_type     VARCHAR(64) NOT NULL,
+    source_doc_id       VARCHAR(128) NOT NULL,
+    reverses_journal_id UUID REFERENCES finance.journal_entries(id),
+    idempotency_key     VARCHAR(128) NOT NULL,
+    correlation_id      VARCHAR(128) NOT NULL,
+    posted_by           VARCHAR(128) NOT NULL,
+    posted_at_utc       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_finance_journal_number UNIQUE (tenant_id, journal_number),
+    CONSTRAINT uq_finance_journal_idem UNIQUE (tenant_id, idempotency_key)
+);
+
+CREATE TABLE IF NOT EXISTS finance.journal_lines (
+    id                  UUID PRIMARY KEY,
+    tenant_id           UUID NOT NULL,
+    journal_entry_id    UUID NOT NULL REFERENCES finance.journal_entries(id),
+    account_id          UUID NOT NULL REFERENCES finance.accounts(id),
+    branch_id           UUID,
+    cost_center_id      UUID REFERENCES finance.cost_centers(id),
+    debit_amount        NUMERIC(18,4) NOT NULL DEFAULT 0 CHECK (debit_amount >= 0),
+    credit_amount       NUMERIC(18,4) NOT NULL DEFAULT 0 CHECK (credit_amount >= 0),
+    memo                TEXT,
+    CONSTRAINT ck_finance_line_one_side CHECK ((debit_amount > 0 AND credit_amount = 0) OR (credit_amount > 0 AND debit_amount = 0))
+);
+
+-- Append-only immutability triggers for posted GL journals & lines
+CREATE OR REPLACE FUNCTION finance.prevent_journal_entry_mutation()
+RETURNS TRIGGER AS $$
+BEGIN
+    RAISE EXCEPTION 'finance.journal_entries and finance.journal_lines are append-only; use reversal entries for corrections.';
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_finance_journal_entries_immutable ON finance.journal_entries;
+CREATE TRIGGER trg_finance_journal_entries_immutable
+BEFORE UPDATE OR DELETE ON finance.journal_entries
+FOR EACH ROW EXECUTE FUNCTION finance.prevent_journal_entry_mutation();
+
+DROP TRIGGER IF EXISTS trg_finance_journal_lines_immutable ON finance.journal_lines;
+CREATE TRIGGER trg_finance_journal_lines_immutable
+BEFORE UPDATE OR DELETE ON finance.journal_lines
+FOR EACH ROW EXECUTE FUNCTION finance.prevent_journal_entry_mutation();
+
+CREATE TABLE IF NOT EXISTS finance.cash_bank_accounts (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL,
+    legal_entity_id UUID NOT NULL,
+    gl_account_id   UUID NOT NULL REFERENCES finance.accounts(id),
+    code            VARCHAR(32) NOT NULL,
+    name            VARCHAR(160) NOT NULL,
+    currency_code   CHAR(3) NOT NULL DEFAULT 'IDR',
+    current_balance NUMERIC(18,4) NOT NULL DEFAULT 0,
+    version         BIGINT NOT NULL DEFAULT 0,
+    CONSTRAINT uq_finance_cash_bank_code UNIQUE (tenant_id, legal_entity_id, code)
+);
+
+CREATE TABLE IF NOT EXISTS finance.subledger_documents (
+    id                  UUID PRIMARY KEY,
+    tenant_id           UUID NOT NULL,
+    legal_entity_id     UUID NOT NULL,
+    doc_kind            VARCHAR(16) NOT NULL, -- AR_INVOICE or AP_BILL
+    party_id            UUID NOT NULL,
+    control_account_id  UUID NOT NULL REFERENCES finance.accounts(id),
+    source_doc_no       VARCHAR(64) NOT NULL,
+    currency_code       CHAR(3) NOT NULL DEFAULT 'IDR',
+    total_amount        NUMERIC(18,4) NOT NULL CHECK (total_amount > 0),
+    settled_amount      NUMERIC(18,4) NOT NULL DEFAULT 0 CHECK (settled_amount >= 0),
+    journal_entry_id    UUID NOT NULL REFERENCES finance.journal_entries(id),
+    posted_at_utc       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    version             BIGINT NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS finance.subledger_settlements (
+    id                    UUID PRIMARY KEY,
+    tenant_id             UUID NOT NULL,
+    legal_entity_id       UUID NOT NULL,
+    subledger_document_id UUID NOT NULL REFERENCES finance.subledger_documents(id),
+    cash_bank_account_id  UUID NOT NULL REFERENCES finance.cash_bank_accounts(id),
+    amount                NUMERIC(18,4) NOT NULL CHECK (amount > 0),
+    journal_entry_id      UUID NOT NULL REFERENCES finance.journal_entries(id),
+    idempotency_key       VARCHAR(128) NOT NULL,
+    settled_by            VARCHAR(128) NOT NULL,
+    settled_at_utc        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_finance_settlement_idem UNIQUE (tenant_id, idempotency_key)
+);
+
+-- Fail-closed PostgreSQL Row-Level Security across all finance tables
+DO $$
+DECLARE
+    tbl TEXT;
+BEGIN
+    FOREACH tbl IN ARRAY ARRAY[
+        'accounts', 'cost_centers', 'fiscal_periods', 'journal_entries',
+        'journal_lines', 'cash_bank_accounts', 'subledger_documents', 'subledger_settlements'
+    ]
+    LOOP
+        EXECUTE format('ALTER TABLE finance.%I ENABLE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('ALTER TABLE finance.%I FORCE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format(
+            'CREATE POLICY rls_finance_%I_tenant ON finance.%I USING (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid);',
+            tbl, tbl
+        );
+    END LOOP;
+END $$;
+
+
+-- -----------------------------------------------------------------------------
+-- Source: src/NERP.Modules.Warehouse/Persistence/Migrations/001_wms_schema_and_rls.sql
+-- -----------------------------------------------------------------------------
+-- NERP Enterprise V3 — Phase 8 Warehouse Management (WMS) Schema & Fail-Closed PostgreSQL RLS
+
+CREATE SCHEMA IF NOT EXISTS wms;
+
+CREATE TABLE IF NOT EXISTS wms.bins (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL,
+    warehouse_id    UUID NOT NULL,
+    zone_code       VARCHAR(32) NOT NULL,
+    bin_code        VARCHAR(64) NOT NULL,
+    bin_type        VARCHAR(32) NOT NULL DEFAULT 'STORAGE', -- RECEIVING, STORAGE, PICKING, PACKING, QUARANTINE
+    is_active       BOOLEAN NOT NULL DEFAULT TRUE,
+    CONSTRAINT uq_wms_bins_code UNIQUE (tenant_id, warehouse_id, bin_code)
+);
+
+CREATE TABLE IF NOT EXISTS wms.bin_stocks (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL,
+    warehouse_id    UUID NOT NULL,
+    bin_id          UUID NOT NULL REFERENCES wms.bins(id),
+    product_id      UUID NOT NULL,
+    lot_no          VARCHAR(128) NOT NULL DEFAULT '',
+    expiry_date     DATE,
+    qty_on_hand     NUMERIC(18,6) NOT NULL DEFAULT 0 CHECK (qty_on_hand >= 0),
+    received_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    version         BIGINT NOT NULL DEFAULT 0,
+    CONSTRAINT uq_wms_bin_stocks UNIQUE (tenant_id, bin_id, product_id, lot_no)
+);
+
+CREATE TABLE IF NOT EXISTS wms.putaway_tasks (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL,
+    warehouse_id    UUID NOT NULL,
+    target_bin_id   UUID NOT NULL REFERENCES wms.bins(id),
+    product_id      UUID NOT NULL,
+    lot_no          VARCHAR(128) NOT NULL DEFAULT '',
+    expiry_date     DATE,
+    qty             NUMERIC(18,6) NOT NULL CHECK (qty > 0),
+    status          VARCHAR(32) NOT NULL DEFAULT 'OPEN',
+    completed_by    VARCHAR(128),
+    completed_at_utc TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS wms.pick_tasks (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL,
+    warehouse_id    UUID NOT NULL,
+    source_doc_id   VARCHAR(128) NOT NULL,
+    product_id      UUID NOT NULL,
+    requested_qty   NUMERIC(18,6) NOT NULL CHECK (requested_qty > 0),
+    status          VARCHAR(32) NOT NULL DEFAULT 'ASSIGNED',
+    completed_by    VARCHAR(128),
+    completed_at_utc TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS wms.packing_slips (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL,
+    warehouse_id    UUID NOT NULL,
+    pick_task_id    UUID NOT NULL REFERENCES wms.pick_tasks(id),
+    package_code    VARCHAR(64) NOT NULL,
+    gross_weight_kg NUMERIC(18,4) NOT NULL CHECK (gross_weight_kg >= 0),
+    volume_m3       NUMERIC(18,4) NOT NULL CHECK (volume_m3 >= 0),
+    packed_by       VARCHAR(128) NOT NULL,
+    packed_at_utc   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_wms_packing_code UNIQUE (tenant_id, package_code)
+);
+
+CREATE TABLE IF NOT EXISTS wms.cycle_counts (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL,
+    warehouse_id    UUID NOT NULL,
+    bin_id          UUID NOT NULL REFERENCES wms.bins(id),
+    product_id      UUID NOT NULL,
+    lot_no          VARCHAR(128) NOT NULL DEFAULT '',
+    expected_qty    NUMERIC(18,6) NOT NULL,
+    counted_qty     NUMERIC(18,6) NOT NULL CHECK (counted_qty >= 0),
+    variance_qty    NUMERIC(18,6) NOT NULL,
+    counted_by      VARCHAR(128) NOT NULL,
+    counted_at_utc  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Fail-closed PostgreSQL Row-Level Security across all wms tables
+DO $$
+DECLARE
+    tbl TEXT;
+BEGIN
+    FOREACH tbl IN ARRAY ARRAY[
+        'bins', 'bin_stocks', 'putaway_tasks', 'pick_tasks', 'packing_slips', 'cycle_counts'
+    ]
+    LOOP
+        EXECUTE format('ALTER TABLE wms.%I ENABLE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('ALTER TABLE wms.%I FORCE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format(
+            'CREATE POLICY rls_wms_%I_tenant ON wms.%I USING (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid);',
+            tbl, tbl
+        );
+    END LOOP;
+END $$;
+
+
+-- -----------------------------------------------------------------------------
+-- Source: src/NERP.Modules.Distribution/Persistence/Migrations/001_distribution_schema_and_rls.sql
+-- -----------------------------------------------------------------------------
+-- NERP Enterprise V3 — Phase 8 Distribution & Logistics Schema (Fleet, Routes, Dispatch, POD) & Fail-Closed RLS
+
+CREATE SCHEMA IF NOT EXISTS distribution;
+
+CREATE TABLE IF NOT EXISTS distribution.vehicles (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL,
+    plate_number    VARCHAR(32) NOT NULL,
+    vehicle_type    VARCHAR(64) NOT NULL,
+    max_weight_kg   NUMERIC(18,4) NOT NULL CHECK (max_weight_kg > 0),
+    max_volume_m3   NUMERIC(18,4) NOT NULL CHECK (max_volume_m3 > 0),
+    is_active       BOOLEAN NOT NULL DEFAULT TRUE,
+    CONSTRAINT uq_distribution_vehicles_plate UNIQUE (tenant_id, plate_number)
+);
+
+CREATE TABLE IF NOT EXISTS distribution.routes (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL,
+    code            VARCHAR(32) NOT NULL,
+    name            VARCHAR(160) NOT NULL,
+    territory_code  VARCHAR(64),
+    is_active       BOOLEAN NOT NULL DEFAULT TRUE,
+    CONSTRAINT uq_distribution_routes_code UNIQUE (tenant_id, code)
+);
+
+CREATE TABLE IF NOT EXISTS distribution.dispatch_manifests (
+    id                UUID PRIMARY KEY,
+    tenant_id         UUID NOT NULL,
+    warehouse_id      UUID NOT NULL,
+    vehicle_id        UUID NOT NULL REFERENCES distribution.vehicles(id),
+    route_id          UUID NOT NULL REFERENCES distribution.routes(id),
+    manifest_number   VARCHAR(64) NOT NULL,
+    driver_name       VARCHAR(160) NOT NULL,
+    total_weight_kg   NUMERIC(18,4) NOT NULL DEFAULT 0,
+    total_volume_m3   NUMERIC(18,4) NOT NULL DEFAULT 0,
+    status            VARCHAR(32) NOT NULL DEFAULT 'DISPATCHED',
+    dispatched_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    version           BIGINT NOT NULL DEFAULT 0,
+    CONSTRAINT uq_distribution_manifest_no UNIQUE (tenant_id, manifest_number)
+);
+
+CREATE TABLE IF NOT EXISTS distribution.proof_of_deliveries (
+    id                  UUID PRIMARY KEY,
+    tenant_id           UUID NOT NULL,
+    manifest_id         UUID NOT NULL REFERENCES distribution.dispatch_manifests(id),
+    delivery_order_id   UUID NOT NULL,
+    status              VARCHAR(32) NOT NULL, -- DELIVERED, PARTIAL_REJECTED, FAILED
+    recipient_name      VARCHAR(160),
+    rejection_reason    TEXT,
+    delivered_at_utc    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    recorded_by         VARCHAR(128) NOT NULL,
+    CONSTRAINT uq_distribution_pod_do UNIQUE (tenant_id, manifest_id, delivery_order_id)
+);
+
+CREATE TABLE IF NOT EXISTS distribution.outbox_messages (
+    id               UUID PRIMARY KEY,
+    tenant_id        UUID NOT NULL,
+    event_type       VARCHAR(128) NOT NULL,
+    payload_json     JSONB NOT NULL,
+    correlation_id   VARCHAR(128) NOT NULL,
+    occurred_at_utc  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    attempt_count    INT NOT NULL DEFAULT 0,
+    processed_at_utc TIMESTAMPTZ,
+    last_error       TEXT
+);
+
+-- Fail-closed PostgreSQL Row-Level Security across all distribution tables
+DO $$
+DECLARE
+    tbl TEXT;
+BEGIN
+    FOREACH tbl IN ARRAY ARRAY[
+        'vehicles', 'routes', 'dispatch_manifests', 'proof_of_deliveries', 'outbox_messages'
+    ]
+    LOOP
+        EXECUTE format('ALTER TABLE distribution.%I ENABLE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('ALTER TABLE distribution.%I FORCE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format(
+            'CREATE POLICY rls_distribution_%I_tenant ON distribution.%I USING (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid);',
+            tbl, tbl
+        );
+    END LOOP;
+END $$;
+
+
+-- -----------------------------------------------------------------------------
+-- Source: src/NERP.Modules.SfaSync/Persistence/Migrations/001_sfa_sync_schema_and_rls.sql
+-- -----------------------------------------------------------------------------
+-- NERP Enterprise V3 — Phase 9 SFA & Offline Sync Schema (Inbox Deduplication, Non-LWW Conflicts) & Fail-Closed RLS
+
+CREATE SCHEMA IF NOT EXISTS sfa;
+
+CREATE TABLE IF NOT EXISTS sfa.sync_policies (
+    tenant_id                   UUID PRIMARY KEY,
+    max_offline_grace_hours     INT NOT NULL DEFAULT 24 CHECK (max_offline_grace_hours > 0),
+    max_offline_order_exposure  NUMERIC(18,4) NOT NULL DEFAULT 25000000 CHECK (max_offline_order_exposure >= 0),
+    updated_at_utc              TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS sfa.inbox_events (
+    id                  UUID PRIMARY KEY,
+    tenant_id           UUID NOT NULL,
+    user_id             UUID NOT NULL,
+    device_id           UUID NOT NULL,
+    client_event_id     UUID NOT NULL,
+    local_sequence      BIGINT NOT NULL CHECK (local_sequence > 0),
+    command_type        VARCHAR(64) NOT NULL,
+    payload_json        JSONB NOT NULL,
+    monetary_amount     NUMERIC(18,4) NOT NULL DEFAULT 0,
+    client_created_utc  TIMESTAMPTZ NOT NULL,
+    received_at_utc     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    status              VARCHAR(32) NOT NULL,
+    status_reason       TEXT,
+    correlation_id      VARCHAR(128) NOT NULL,
+    CONSTRAINT uq_sfa_inbox_dedup UNIQUE (tenant_id, device_id, client_event_id)
+);
+
+CREATE TABLE IF NOT EXISTS sfa.conflict_tickets (
+    id                  UUID PRIMARY KEY,
+    tenant_id           UUID NOT NULL,
+    inbox_event_id      UUID NOT NULL REFERENCES sfa.inbox_events(id),
+    device_id           UUID NOT NULL,
+    command_type        VARCHAR(64) NOT NULL,
+    conflict_reason     TEXT NOT NULL,
+    is_resolved         BOOLEAN NOT NULL DEFAULT FALSE,
+    resolution_action   VARCHAR(64),
+    resolution_reason   TEXT,
+    resolved_by         VARCHAR(128),
+    resolved_at_utc     TIMESTAMPTZ,
+    created_at_utc      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS sfa.device_sync_health (
+    tenant_id               UUID NOT NULL,
+    device_id               UUID NOT NULL,
+    last_local_sequence     BIGINT NOT NULL DEFAULT 0,
+    applied_count           BIGINT NOT NULL DEFAULT 0,
+    duplicate_count         BIGINT NOT NULL DEFAULT 0,
+    pending_conflicts_count BIGINT NOT NULL DEFAULT 0,
+    last_synced_at_utc      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (tenant_id, device_id)
+);
+
+-- Fail-closed PostgreSQL Row-Level Security across all sfa tables
+DO $$
+DECLARE
+    tbl TEXT;
+BEGIN
+    FOREACH tbl IN ARRAY ARRAY[
+        'sync_policies', 'inbox_events', 'conflict_tickets', 'device_sync_health'
+    ]
+    LOOP
+        EXECUTE format('ALTER TABLE sfa.%I ENABLE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('ALTER TABLE sfa.%I FORCE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format(
+            'CREATE POLICY rls_sfa_%I_tenant ON sfa.%I USING (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid);',
+            tbl, tbl
+        );
+    END LOOP;
+END $$;
+
+
+-- -----------------------------------------------------------------------------
+-- Source: src/NERP.Modules.ComplianceAndPromotions/Persistence/Migrations/001_compliance_promo_schema_and_rls.sql
+-- -----------------------------------------------------------------------------
+-- Phase 10: Indonesia Tax/Compliance & Promotions Engine Schema with Fail-Closed RLS (ADR-015)
+
+CREATE SCHEMA IF NOT EXISTS compliance_promo;
+
+CREATE TABLE IF NOT EXISTS compliance_promo.tax_rules (
+    id                      UUID PRIMARY KEY,
+    tenant_id               UUID NOT NULL,
+    code                    VARCHAR(64) NOT NULL,
+    name                    VARCHAR(160) NOT NULL,
+    tax_type                VARCHAR(32) NOT NULL, -- PpnStandard, PpnDppNilaiLain, Pph22, Pph23
+    rate_percent            NUMERIC(9, 4) NOT NULL,
+    dpp_factor_numerator    NUMERIC(9, 4) NOT NULL DEFAULT 1,
+    dpp_factor_denominator  NUMERIC(9, 4) NOT NULL DEFAULT 1,
+    effective_from_utc      TIMESTAMPTZ NOT NULL,
+    effective_to_utc        TIMESTAMPTZ NULL,
+    is_active               BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at_utc          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (tenant_id, code, effective_from_utc)
+);
+
+CREATE TABLE IF NOT EXISTS compliance_promo.tax_invoices (
+    id                      UUID PRIMARY KEY,
+    tenant_id               UUID NOT NULL,
+    nsfp_number             VARCHAR(64) NOT NULL,
+    source_invoice_number   VARCHAR(64) NOT NULL,
+    seller_npwp             VARCHAR(32) NOT NULL,
+    buyer_npwp              VARCHAR(32) NOT NULL,
+    buyer_name              VARCHAR(200) NOT NULL,
+    transaction_date_utc    TIMESTAMPTZ NOT NULL,
+    currency_code           VARCHAR(3) NOT NULL DEFAULT 'IDR',
+    tax_base_amount         NUMERIC(18, 2) NOT NULL,
+    dpp_nilai_lain_amount   NUMERIC(18, 2) NOT NULL,
+    ppn_rate_percent        NUMERIC(9, 4) NOT NULL,
+    ppn_amount              NUMERIC(18, 2) NOT NULL,
+    pph_code                VARCHAR(32) NULL,
+    pph_amount              NUMERIC(18, 2) NOT NULL DEFAULT 0,
+    total_payable_amount    NUMERIC(18, 2) NOT NULL,
+    status                  VARCHAR(32) NOT NULL DEFAULT 'Issued',
+    created_at_utc          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (tenant_id, nsfp_number)
+);
+
+CREATE TABLE IF NOT EXISTS compliance_promo.promotion_rules (
+    id                      UUID PRIMARY KEY,
+    tenant_id               UUID NOT NULL,
+    code                    VARCHAR(64) NOT NULL,
+    name                    VARCHAR(160) NOT NULL,
+    promo_type              VARCHAR(32) NOT NULL, -- Percentage, FixedAmount, BuyXGetY
+    priority                INT NOT NULL DEFAULT 100,
+    is_stackable            BOOLEAN NOT NULL DEFAULT FALSE,
+    discount_value          NUMERIC(18, 4) NOT NULL DEFAULT 0,
+    buy_quantity            INT NOT NULL DEFAULT 0,
+    free_quantity           INT NOT NULL DEFAULT 0,
+    min_order_amount        NUMERIC(18, 2) NOT NULL DEFAULT 0,
+    budget_cap              NUMERIC(18, 2) NOT NULL,
+    budget_used             NUMERIC(18, 2) NOT NULL DEFAULT 0,
+    effective_from_utc      TIMESTAMPTZ NOT NULL,
+    effective_to_utc        TIMESTAMPTZ NOT NULL,
+    is_active               BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at_utc          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (tenant_id, code),
+    CONSTRAINT chk_promo_budget CHECK (budget_used >= 0 AND budget_used <= budget_cap)
+);
+
+-- Fail-closed Row-Level Security
+ALTER TABLE compliance_promo.tax_rules ENABLE ROW LEVEL SECURITY;
+ALTER TABLE compliance_promo.tax_rules FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation_tax_rules ON compliance_promo.tax_rules
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+ALTER TABLE compliance_promo.tax_invoices ENABLE ROW LEVEL SECURITY;
+ALTER TABLE compliance_promo.tax_invoices FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation_tax_invoices ON compliance_promo.tax_invoices
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+ALTER TABLE compliance_promo.promotion_rules ENABLE ROW LEVEL SECURITY;
+ALTER TABLE compliance_promo.promotion_rules FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation_promotion_rules ON compliance_promo.promotion_rules
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+
+-- -----------------------------------------------------------------------------
+-- Source: src/NERP.Modules.IntegrationsAndBi/Persistence/Migrations/001_integrations_bi_schema_and_rls.sql
+-- -----------------------------------------------------------------------------
+-- Phase 10: Integration Hub (HMAC Webhooks, DLQ, Idempotent Inbound) & BI Governed Reports Schema with Fail-Closed RLS
+
+CREATE SCHEMA IF NOT EXISTS integrations_bi;
+
+CREATE TABLE IF NOT EXISTS integrations_bi.webhook_subscriptions (
+    id                  UUID PRIMARY KEY,
+    tenant_id           UUID NOT NULL,
+    name                VARCHAR(160) NOT NULL,
+    target_url          VARCHAR(512) NOT NULL,
+    secret_hash         VARCHAR(256) NOT NULL,
+    event_types         TEXT NOT NULL, -- comma-separated allowlist
+    max_retries         INT NOT NULL DEFAULT 3,
+    base_backoff_sec    INT NOT NULL DEFAULT 30,
+    is_active           BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at_utc      TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS integrations_bi.webhook_deliveries (
+    id                  UUID PRIMARY KEY,
+    tenant_id           UUID NOT NULL,
+    subscription_id     UUID NOT NULL REFERENCES integrations_bi.webhook_subscriptions(id),
+    event_type          VARCHAR(120) NOT NULL,
+    payload_json        TEXT NOT NULL,
+    signature_header    VARCHAR(128) NOT NULL,
+    signature_timestamp BIGINT NOT NULL,
+    attempt_count       INT NOT NULL DEFAULT 0,
+    max_retries         INT NOT NULL DEFAULT 3,
+    status              VARCHAR(32) NOT NULL DEFAULT 'Pending', -- Pending, Delivered, DeadLettered
+    next_retry_at_utc   TIMESTAMPTZ NULL,
+    last_error          TEXT NULL,
+    created_at_utc      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    delivered_at_utc    TIMESTAMPTZ NULL
+);
+
+CREATE TABLE IF NOT EXISTS integrations_bi.inbound_connector_events (
+    id                  UUID PRIMARY KEY,
+    tenant_id           UUID NOT NULL,
+    source_system       VARCHAR(80) NOT NULL,
+    external_event_id   VARCHAR(160) NOT NULL,
+    event_type          VARCHAR(120) NOT NULL,
+    payload_json        TEXT NOT NULL,
+    status              VARCHAR(32) NOT NULL DEFAULT 'Processed',
+    received_at_utc     TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (tenant_id, source_system, external_event_id)
+);
+
+CREATE TABLE IF NOT EXISTS integrations_bi.bi_report_executions (
+    id                  UUID PRIMARY KEY,
+    tenant_id           UUID NOT NULL,
+    branch_id           UUID NULL,
+    report_code         VARCHAR(80) NOT NULL,
+    generated_by        UUID NOT NULL,
+    source_modules      TEXT NOT NULL,
+    row_count           INT NOT NULL,
+    schema_version      VARCHAR(32) NOT NULL,
+    content_sha256      VARCHAR(64) NOT NULL,
+    generated_at_utc    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Fail-closed Row-Level Security
+ALTER TABLE integrations_bi.webhook_subscriptions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE integrations_bi.webhook_subscriptions FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation_webhook_subscriptions ON integrations_bi.webhook_subscriptions
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+ALTER TABLE integrations_bi.webhook_deliveries ENABLE ROW LEVEL SECURITY;
+ALTER TABLE integrations_bi.webhook_deliveries FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation_webhook_deliveries ON integrations_bi.webhook_deliveries
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+ALTER TABLE integrations_bi.inbound_connector_events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE integrations_bi.inbound_connector_events FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation_inbound_connector_events ON integrations_bi.inbound_connector_events
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+ALTER TABLE integrations_bi.bi_report_executions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE integrations_bi.bi_report_executions FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation_bi_report_executions ON integrations_bi.bi_report_executions
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+COMMIT;

@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Generates a single 100% portable, vendor-neutral PostgreSQL 16 bootstrap SQL file
+# compatible with Supabase, AWS RDS, Neon, DigitalOcean, Railway, VPS Linux, or Windows PostgreSQL.
+
+OUT_FILE="${1:-deploy/nerp-v3-portable-bootstrap.sql}"
+mkdir -p "$(dirname "$OUT_FILE")"
+
+MIGRATIONS=(
+  "src/NERP.Modules.Platform/Persistence/Migrations/001_platform_schema_and_rls.sql"
+  "src/NERP.Modules.Identity/Persistence/Migrations/001_iam_schema_and_rls.sql"
+  "src/NERP.Modules.MasterData/Persistence/Migrations/001_masterdata_schema_and_rls.sql"
+  "src/NERP.Modules.Inventory/Persistence/Migrations/001_inventory_schema_and_rls.sql"
+  "src/NERP.Modules.Procurement/Persistence/Migrations/001_procurement_schema_and_rls.sql"
+  "src/NERP.Modules.Sales/Persistence/Migrations/001_sales_schema_and_rls.sql"
+  "src/NERP.Modules.Finance/Persistence/Migrations/001_finance_schema_and_rls.sql"
+  "src/NERP.Modules.Warehouse/Persistence/Migrations/001_wms_schema_and_rls.sql"
+  "src/NERP.Modules.Distribution/Persistence/Migrations/001_distribution_schema_and_rls.sql"
+  "src/NERP.Modules.SfaSync/Persistence/Migrations/001_sfa_sync_schema_and_rls.sql"
+  "src/NERP.Modules.ComplianceAndPromotions/Persistence/Migrations/001_compliance_promo_schema_and_rls.sql"
+  "src/NERP.Modules.IntegrationsAndBi/Persistence/Migrations/001_integrations_bi_schema_and_rls.sql"
+)
+
+cat > "$OUT_FILE" <<'HEADER'
+-- =============================================================================
+-- NERP Enterprise V3 — 100% Portable PostgreSQL 16 Bootstrap SQL (12 Schemas)
+-- =============================================================================
+-- Vendor-neutral standard PostgreSQL 16 DDL (ZERO vendor lock-in):
+--   Works identically on Supabase, AWS RDS, Neon, Railway, Render, VPS Linux,
+--   Docker, and Windows PostgreSQL.
+--
+-- Usage:
+--   1. Supabase SQL Editor : Copy-paste & Run this entire file.
+--   2. Any PostgreSQL CLI  : psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f deploy/nerp-v3-portable-bootstrap.sql
+--
+-- After running this schema file, create your least-privilege runtime role
+-- (NOSUPERUSER NOBYPASSRLS) with your own strong password:
+--   CREATE ROLE nerp_app LOGIN PASSWORD '<STRONG_PASSWORD>' NOSUPERUSER NOBYPASSRLS;
+--   GRANT USAGE ON SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi TO nerp_app;
+--   GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi TO nerp_app;
+-- =============================================================================
+
+BEGIN;
+HEADER
+
+for mig in "${MIGRATIONS[@]}"; do
+  {
+    echo ""
+    echo "-- -----------------------------------------------------------------------------"
+    echo "-- Source: $mig"
+    echo "-- -----------------------------------------------------------------------------"
+    cat "$mig"
+    echo ""
+  } >> "$OUT_FILE"
+done
+
+cat >> "$OUT_FILE" <<'FOOTER'
+COMMIT;
+FOOTER
+
+echo "[OK] Generated portable PostgreSQL 16 SQL: $OUT_FILE ($(wc -l < "$OUT_FILE") lines)"
