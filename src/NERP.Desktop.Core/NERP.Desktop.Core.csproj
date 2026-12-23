@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>NERP.Desktop.Core</AssemblyName>
+    <RootNamespace>NERP.Desktop.Core</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\NERP.Domain.Shared\NERP.Domain.Shared.csproj" />
+  </ItemGroup>
+</Project>

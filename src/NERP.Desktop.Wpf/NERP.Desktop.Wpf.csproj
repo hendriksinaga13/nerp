@@ -9,5 +9,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\NERP.Domain.Shared\NERP.Domain.Shared.csproj" />
+    <ProjectReference Include="..\NERP.Desktop.Core\NERP.Desktop.Core.csproj" />
   </ItemGroup>
 </Project>

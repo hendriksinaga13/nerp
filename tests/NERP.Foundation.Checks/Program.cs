@@ -4,6 +4,8 @@ using System.Net.Http.Json;
 using System.Reflection;
 using System.Text.Json;
 using NERP.BuildingBlocks.Application;
+using NERP.Desktop.Core.Services;
+using NERP.Desktop.Core.ViewModels;
 using NERP.Domain.Shared;
 using NERP.Modules.ComplianceAndPromotions.Application;
 using NERP.Modules.ComplianceAndPromotions.Domain;
@@ -100,6 +102,10 @@ public static class Program
         RunCheck("REL-001: Phase 11 Production Readiness documentation, ADRs (014/016/022), Threat Model, Runbooks & Release Evidence", CheckPhase11ReleaseArtifacts);
         await RunAsyncCheck("OPS-001: Outbox message persistence across simulated worker restart without loss", CheckOutboxWorkerResilienceAsync);
         await RunAsyncCheck("PERF-001: Load & concurrency benchmark (100 concurrent authenticated requests, 0 errors, p95 <= 250ms, p99 <= 500ms)", CheckConcurrencyLatencySloAsync);
+        RunCheck("DESK-001: NERP.Desktop.Core decoupling + USB HID BarcodeScannerBuffer rapid burst vs manual typing", CheckDesktopCoreDecouplingAndBarcode);
+        await RunAsyncCheck("DESK-002: Desktop Login (/ready TestConnection) + RBAC Sidebar + Multi-Tab Workspace + Re-Login preserves open tabs", CheckDesktopShellLoginAndTabsAsync);
+        await RunAsyncCheck("DESK-003: Desktop MasterData + Indonesia Tax (DPP Nilai Lain 11/12) + Coretax CSV/XML + A4 Print Preview", CheckDesktopMasterDataAndTaxAsync);
+        await RunAsyncCheck("DESK-004: Desktop ProblemDetails CorrelationId Banner + Sensitive Action Mandatory Reason Modal", CheckDesktopErrorBannerAndReasonModalAsync);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -2134,6 +2140,151 @@ public static class Program
 
         AssertTrue(p95 <= 250.0, $"ADR-016 p95 SLO violated: {p95:F1}ms > 250ms.");
         AssertTrue(p99 <= 500.0, $"ADR-016 p99 SLO violated: {p99:F1}ms > 500ms.");
+    }
+
+    private static void CheckDesktopCoreDecouplingAndBarcode()
+    {
+        var refs = typeof(ShellViewModel).Assembly.GetReferencedAssemblies().Select(a => a.Name ?? string.Empty).ToArray();
+        var forbidden = refs.Where(r =>
+            r.StartsWith("NERP.Modules.", StringComparison.OrdinalIgnoreCase)
+            || r.StartsWith("Microsoft.AspNetCore", StringComparison.OrdinalIgnoreCase)
+            || r.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.OrdinalIgnoreCase)
+            || r.Equals("NERP.Api", StringComparison.OrdinalIgnoreCase)).ToArray();
+        AssertTrue(forbidden.Length == 0, $"NERP.Desktop.Core has forbidden references: {string.Join(", ", forbidden)}");
+
+        // Rapid USB HID burst (< 20ms per char) -> triggers BarcodeScanned
+        var scanner = new BarcodeScannerBuffer(maxInterKeyMs: 80, minLength: 4);
+        string? captured = null;
+        scanner.BarcodeScanned += (_, code) => captured = code;
+        var t = DateTimeOffset.UtcNow;
+        foreach (var ch in "8999999123456")
+        {
+            t = t.AddMilliseconds(12);
+            scanner.ProcessKey(ch, isEnter: false, t);
+        }
+        AssertTrue(scanner.ProcessKey('\r', isEnter: true, t.AddMilliseconds(15)), "Barcode Enter termination not recognized.");
+        AssertTrue(captured == "8999999123456", $"Expected scanned barcode 8999999123456, got '{captured}'.");
+
+        // Slow manual typing (> 200ms per char) -> must NOT trigger BarcodeScanned
+        captured = null;
+        foreach (var ch in "MANUAL")
+        {
+            t = t.AddMilliseconds(250);
+            scanner.ProcessKey(ch, isEnter: false, t);
+        }
+        AssertTrue(!scanner.ProcessKey('\r', isEnter: true, t.AddMilliseconds(250)), "Slow manual typing should not trigger barcode scan.");
+        AssertTrue(captured is null, "Slow manual typing mistakenly fired BarcodeScanned.");
+    }
+
+    private static async Task CheckDesktopShellLoginAndTabsAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("TEN_DESK", "Desktop Corp", "deskadmin", "desk@corp.test", "StrongPass#123");
+
+        var tokenStore = new InMemoryTokenStore();
+        var api = new NerpDesktopApiClient(new HttpClient { BaseAddress = host.Client.BaseAddress }, tokenStore);
+        var shell = new ShellViewModel(api, tokenStore);
+
+        // 1) TestConnection (/ready)
+        shell.Login.ServerUrl = host.Client.BaseAddress!.ToString();
+        AssertTrue(await shell.Login.TestConnectionAsync(), "Desktop TestConnection (/ready) failed.");
+        AssertTrue(shell.Login.IsConnectionHealthy, "IsConnectionHealthy should be true.");
+
+        // 2) Login
+        shell.Login.TenantCode = "TEN_DESK";
+        shell.Login.Username = "deskadmin";
+        shell.Login.Password = "StrongPass#123";
+        AssertTrue(await shell.Login.LoginAsync(), "Desktop Login failed.");
+        AssertTrue(shell.IsAuthenticated && shell.CurrentUsername == "deskadmin", "Shell authentication state invalid.");
+
+        // 3) RBAC sidebar & sensitive opt-in permissions (negative stock / credit override / period reopen NOT in TenantAdminDefaults)
+        AssertTrue(shell.NavigationItems.All(n => n.IsVisible), "TenantAdmin should see all 6 Core ERP pilot nav items.");
+        var invTab = (InventoryTabViewModel)shell.OpenOrFocusTab("inventory")!;
+        var salesTab = (SalesO2cTabViewModel)shell.OpenOrFocusTab("sales")!;
+        var finTab = (FinanceGlTabViewModel)shell.OpenOrFocusTab("finance")!;
+        AssertTrue(!invTab.CanOverrideNegativeStock && !salesTab.CanOverrideCredit && !finTab.CanReopenPeriod,
+            "High-risk override permissions must remain disabled by default.");
+
+        // 4) Multi-Tab Workspace: opening already-open tab focuses without duplicating; Re-Login preserves open tabs!
+        var countBefore = shell.OpenTabs.Count;
+        shell.OpenOrFocusTab("sales");
+        AssertTrue(shell.OpenTabs.Count == countBefore && shell.ActiveTab == salesTab, "Multi-tab focus failed.");
+
+        shell.SimulateSessionExpiry();
+        AssertTrue(shell.Login.IsReLoginModal && shell.OpenTabs.Count == countBefore, "Re-Login modal must preserve open workspace tabs.");
+
+        shell.Login.Password = "StrongPass#123";
+        AssertTrue(await shell.Login.LoginAsync(), "Re-Login failed.");
+        AssertTrue(!shell.Login.IsReLoginModal && shell.OpenTabs.Count == countBefore, "Open tabs should survive Re-Login.");
+    }
+
+    private static async Task CheckDesktopMasterDataAndTaxAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("TEN_DESK2", "PT Distribusi Desktop", "deskadmin2", "desk2@corp.test", "StrongPass#123");
+
+        var tokenStore = new InMemoryTokenStore();
+        var api = new NerpDesktopApiClient(new HttpClient { BaseAddress = host.Client.BaseAddress }, tokenStore);
+        var shell = new ShellViewModel(api, tokenStore);
+        shell.Login.ServerUrl = host.Client.BaseAddress!.ToString();
+        shell.Login.TenantCode = "TEN_DESK2";
+        shell.Login.Username = "deskadmin2";
+        shell.Login.Password = "StrongPass#123";
+        AssertTrue(await shell.Login.LoginAsync(), "Desktop login failed.");
+
+        // 1) MasterData tab + create product + barcode scan propagation
+        var mdTab = (MasterDataTabViewModel)shell.OpenOrFocusTab("masterdata")!;
+        AssertTrue(await mdTab.CreateSampleProductAsync("SKU-WPF-01", "Produk Desktop A", "8991234567890"), "CreateSampleProductAsync failed.");
+        AssertTrue(mdTab.Products.Any(p => p.Sku == "SKU-WPF-01"), "Created product missing from MasterDataTabViewModel.");
+        mdTab.OnBarcodeScanned("8991234567890");
+        AssertTrue(mdTab.SearchQuery == "8991234567890", "Barcode scan did not update MasterData search query.");
+
+        // 2) Tax tab: configure PPN 12% DPP Nilai Lain (11/12) -> issue Faktur Pajak -> Coretax CSV/XML + A4 preview
+        var ruleRes = await api.CreateTaxRuleAsync("PPN-12-DPP", "PPN 12% DPP 11/12", (int)TaxRuleType.PpnDppNilaiLain, 12m, 11m, 12m,
+            new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero), null);
+        AssertTrue(ruleRes.IsSuccess, "Desktop CreateTaxRuleAsync failed.");
+
+        var taxTab = (IndonesiaTaxTabViewModel)shell.OpenOrFocusTab("tax")!;
+        var fp = await taxTab.IssueAndPreviewFakturPajakAsync(
+            "010.002-25.00000009", "INV-WPF-001", "01.111.222.3-444.000", "02.888.999.1-000.000",
+            "PT Pelanggan B2B", 12_000_000m, new DateTimeOffset(2025, 8, 1, 0, 0, 0, TimeSpan.Zero));
+        AssertTrue(fp is not null && fp.DppNilaiLainAmount == 11_000_000m && fp.PpnAmount == 1_320_000m, "Desktop Faktur Pajak calculation mismatch.");
+        AssertTrue(taxTab.LastA4Preview.Contains("FAKTUR PAJAK (CORETAX)", StringComparison.Ordinal) && taxTab.LastA4Preview.Contains("010.002-25.00000009", StringComparison.Ordinal),
+            "A4 Faktur Pajak preview missing expected fields.");
+
+        AssertTrue(await taxTab.ExportCoretaxAsync(), "Desktop Coretax export failed.");
+        AssertTrue(taxTab.LastCoretaxCsv.Contains("010.002-25.00000009", StringComparison.Ordinal) && taxTab.LastCoretaxXml.Contains("<TaxInvoiceBulk", StringComparison.Ordinal),
+            "Desktop Coretax CSV/XML output invalid.");
+    }
+
+    private static async Task CheckDesktopErrorBannerAndReasonModalAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("TEN_DESK3", "Error Banner Corp", "deskadmin3", "desk3@corp.test", "StrongPass#123");
+
+        var tokenStore = new InMemoryTokenStore();
+        var api = new NerpDesktopApiClient(new HttpClient { BaseAddress = host.Client.BaseAddress }, tokenStore);
+        var shell = new ShellViewModel(api, tokenStore);
+        shell.Login.ServerUrl = host.Client.BaseAddress!.ToString();
+        shell.Login.TenantCode = "TEN_DESK3";
+        shell.Login.Username = "deskadmin3";
+        shell.Login.Password = "WrongPassword!";
+
+        // 1) Failed API call populates ProblemBanner with CorrelationId
+        AssertTrue(!await shell.Login.LoginAsync(), "Wrong password should fail login.");
+        AssertTrue(shell.ProblemBanner.IsVisible && shell.ProblemBanner.StatusCode == 401 && !string.IsNullOrWhiteSpace(shell.ProblemBanner.CorrelationId),
+            "ProblemBanner must show HTTP status and non-empty CorrelationId.");
+
+        // 2) Sensitive Action Mandatory Reason Modal rejects empty/short reason, accepts valid reason
+        string? capturedReason = null;
+        shell.SensitiveActionModal.Open("Test Override", reason => { capturedReason = reason; return Task.CompletedTask; });
+        shell.SensitiveActionModal.Reason = "ok";
+        AssertTrue(!await shell.SensitiveActionModal.ConfirmAsync(), "Modal must reject reason shorter than 5 chars.");
+        AssertTrue(shell.SensitiveActionModal.IsOpen && capturedReason is null, "Modal should stay open on validation error.");
+
+        shell.SensitiveActionModal.Reason = "Approved by Branch Manager ticket #402";
+        AssertTrue(await shell.SensitiveActionModal.ConfirmAsync(), "Modal should accept valid audit reason.");
+        AssertTrue(!shell.SensitiveActionModal.IsOpen && capturedReason == "Approved by Branch Manager ticket #402", "Audit reason callback not executed.");
     }
 
     private static void RunCheck(string name, Action action)

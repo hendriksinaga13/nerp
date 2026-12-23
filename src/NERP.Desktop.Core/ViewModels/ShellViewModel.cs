@@ -1,0 +1,248 @@
+using System.Collections.ObjectModel;
+using NERP.Desktop.Core.Mvvm;
+using NERP.Desktop.Core.Services;
+
+namespace NERP.Desktop.Core.ViewModels;
+
+public abstract class WorkspaceTabViewModel : ViewModelBase
+{
+    private bool _isDirty;
+
+    protected WorkspaceTabViewModel(string moduleKey, string title)
+    {
+        ModuleKey = moduleKey;
+        Title = title;
+    }
+
+    public string ModuleKey { get; }
+    public string Title { get; }
+
+    public bool IsDirty
+    {
+        get => _isDirty;
+        protected set => SetProperty(ref _isDirty, value);
+    }
+
+    public virtual void OnBarcodeScanned(string barcode) { }
+}
+
+public sealed class NavigationItemViewModel : ViewModelBase
+{
+    private bool _isVisible;
+
+    public NavigationItemViewModel(string moduleKey, string label, string requiredPermission, string shortcutHint)
+    {
+        ModuleKey = moduleKey;
+        Label = label;
+        RequiredPermission = requiredPermission;
+        ShortcutHint = shortcutHint;
+    }
+
+    public string ModuleKey { get; }
+    public string Label { get; }
+    public string RequiredPermission { get; }
+    public string ShortcutHint { get; }
+
+    public bool IsVisible
+    {
+        get => _isVisible;
+        set => SetProperty(ref _isVisible, value);
+    }
+}
+
+public sealed class SensitiveActionModalState : ViewModelBase
+{
+    private bool _isOpen;
+    private string _actionTitle = string.Empty;
+    private string _reason = string.Empty;
+    private string _validationMessage = string.Empty;
+    private Func<string, Task>? _onConfirm;
+
+    public bool IsOpen { get => _isOpen; private set => SetProperty(ref _isOpen, value); }
+    public string ActionTitle { get => _actionTitle; private set => SetProperty(ref _actionTitle, value); }
+    public string Reason { get => _reason; set => SetProperty(ref _reason, value); }
+    public string ValidationMessage { get => _validationMessage; private set => SetProperty(ref _validationMessage, value); }
+
+    public void Open(string title, Func<string, Task> onConfirm)
+    {
+        ActionTitle = title;
+        Reason = string.Empty;
+        ValidationMessage = string.Empty;
+        _onConfirm = onConfirm;
+        IsOpen = true;
+    }
+
+    public async Task<bool> ConfirmAsync()
+    {
+        if (string.IsNullOrWhiteSpace(Reason) || Reason.Trim().Length < 5)
+        {
+            ValidationMessage = "Alasan wajib diisi minimal 5 karakter untuk jejak audit.";
+            return false;
+        }
+
+        var cb = _onConfirm;
+        var capturedReason = Reason.Trim();
+        IsOpen = false;
+        ValidationMessage = string.Empty;
+        if (cb is not null)
+            await cb(capturedReason);
+        return true;
+    }
+
+    public void Cancel()
+    {
+        IsOpen = false;
+        ValidationMessage = string.Empty;
+        _onConfirm = null;
+    }
+}
+
+public sealed class ShellViewModel : ViewModelBase
+{
+    private readonly NerpDesktopApiClient _api;
+    private readonly ITokenStore _tokenStore;
+    private readonly HashSet<string> _permissions = new(StringComparer.OrdinalIgnoreCase);
+
+    private bool _isAuthenticated;
+    private bool _isDarkTheme;
+    private string _currentUsername = string.Empty;
+    private string _selectedLegalEntity = "PT Default Nusantara";
+    private string _selectedBranch = "Cabang Pusat";
+    private WorkspaceTabViewModel? _activeTab;
+    private ProblemBannerState _problemBanner = ProblemBannerState.Hidden;
+
+    public ShellViewModel(NerpDesktopApiClient api, ITokenStore tokenStore)
+    {
+        _api = api;
+        _tokenStore = tokenStore;
+        Login = new LoginViewModel(api);
+        Login.LoginSucceeded += OnLoginSucceeded;
+
+        _api.ApiProblemOccurred += (_, p) =>
+            ProblemBanner = new ProblemBannerState(true, p.StatusCode, p.Title, p.Detail, p.CorrelationId);
+        _api.SessionExpiredReLoginRequired += (_, _) =>
+        {
+            // Keep OpenTabs intact and prompt Re-Login modal!
+            Login.IsReLoginModal = true;
+        };
+
+        BarcodeBuffer = new BarcodeScannerBuffer();
+        BarcodeBuffer.BarcodeScanned += (_, code) => ActiveTab?.OnBarcodeScanned(code);
+
+        NavigationItems =
+        [
+            new("masterdata", "Master Data", "masterdata:read", "Alt+1"),
+            new("inventory", "Inventory & Ledger", "inventory:read", "Alt+2"),
+            new("procurement", "Procurement (P2P)", "procurement:read", "Alt+3"),
+            new("sales", "Sales (O2C)", "sales:read", "Alt+4"),
+            new("finance", "Finance & GL", "finance:read", "Alt+5"),
+            new("tax", "Pajak & Coretax", "tax:manage", "Alt+6")
+        ];
+
+        OpenModuleCommand = new RelayCommand(p => { if (p is string key) OpenOrFocusTab(key); });
+        CloseTabCommand = new RelayCommand(p => { if (p is WorkspaceTabViewModel tab) CloseTab(tab); });
+        ToggleThemeCommand = new RelayCommand(() => IsDarkTheme = !IsDarkTheme);
+        DismissProblemBannerCommand = new RelayCommand(() => ProblemBanner = ProblemBannerState.Hidden);
+        LogoutCommand = new RelayCommand(Logout);
+    }
+
+    public LoginViewModel Login { get; }
+    public BarcodeScannerBuffer BarcodeBuffer { get; }
+    public SensitiveActionModalState SensitiveActionModal { get; } = new();
+    public IReadOnlyList<NavigationItemViewModel> NavigationItems { get; }
+    public ObservableCollection<WorkspaceTabViewModel> OpenTabs { get; } = [];
+    public IReadOnlyList<string> LegalEntities { get; } = ["PT Default Nusantara", "PT Distribusi Timur"];
+    public IReadOnlyList<string> Branches { get; } = ["Cabang Pusat", "Cabang Surabaya", "Cabang Medan"];
+
+    public RelayCommand OpenModuleCommand { get; }
+    public RelayCommand CloseTabCommand { get; }
+    public RelayCommand ToggleThemeCommand { get; }
+    public RelayCommand DismissProblemBannerCommand { get; }
+    public RelayCommand LogoutCommand { get; }
+
+    public bool IsAuthenticated { get => _isAuthenticated; private set => SetProperty(ref _isAuthenticated, value); }
+    public bool IsDarkTheme { get => _isDarkTheme; set => SetProperty(ref _isDarkTheme, value); }
+    public string CurrentUsername { get => _currentUsername; private set => SetProperty(ref _currentUsername, value); }
+    public string SelectedLegalEntity { get => _selectedLegalEntity; set => SetProperty(ref _selectedLegalEntity, value); }
+    public string SelectedBranch { get => _selectedBranch; set => SetProperty(ref _selectedBranch, value); }
+    public WorkspaceTabViewModel? ActiveTab { get => _activeTab; set => SetProperty(ref _activeTab, value); }
+    public ProblemBannerState ProblemBanner { get => _problemBanner; private set => SetProperty(ref _problemBanner, value); }
+
+    public bool HasPermission(string permission) => _permissions.Contains(permission);
+
+    public WorkspaceTabViewModel? OpenOrFocusTab(string moduleKey)
+    {
+        var nav = NavigationItems.FirstOrDefault(n => n.ModuleKey.Equals(moduleKey, StringComparison.OrdinalIgnoreCase));
+        if (nav is null || !nav.IsVisible)
+            return null;
+
+        var existing = OpenTabs.FirstOrDefault(t => t.ModuleKey.Equals(moduleKey, StringComparison.OrdinalIgnoreCase));
+        if (existing is not null)
+        {
+            ActiveTab = existing;
+            return existing;
+        }
+
+        WorkspaceTabViewModel created = moduleKey.ToLowerInvariant() switch
+        {
+            "masterdata" => new MasterDataTabViewModel(_api),
+            "inventory" => new InventoryTabViewModel(_api, HasPermission("inventory:negative:override"), SensitiveActionModal),
+            "procurement" => new ProcurementTabViewModel(_api, HasPermission("procurement:po:approve")),
+            "sales" => new SalesO2cTabViewModel(_api, HasPermission("sales:credit:override"), SensitiveActionModal),
+            "finance" => new FinanceGlTabViewModel(_api, HasPermission("finance:period:reopen"), SensitiveActionModal),
+            "tax" => new IndonesiaTaxTabViewModel(_api, SelectedLegalEntity),
+            _ => throw new ArgumentOutOfRangeException(nameof(moduleKey))
+        };
+
+        OpenTabs.Add(created);
+        ActiveTab = created;
+        return created;
+    }
+
+    public void CloseTab(WorkspaceTabViewModel tab)
+    {
+        var idx = OpenTabs.IndexOf(tab);
+        if (idx < 0) return;
+
+        OpenTabs.RemoveAt(idx);
+        if (ActiveTab == tab)
+            ActiveTab = OpenTabs.Count > 0 ? OpenTabs[Math.Max(0, idx - 1)] : null;
+    }
+
+    public void SimulateSessionExpiry() => Login.IsReLoginModal = true;
+
+    public void Logout()
+    {
+        _tokenStore.Clear();
+        _permissions.Clear();
+        OpenTabs.Clear();
+        ActiveTab = null;
+        CurrentUsername = string.Empty;
+        IsAuthenticated = false;
+        Login.IsReLoginModal = false;
+        RefreshNavVisibility();
+    }
+
+    private void OnLoginSucceeded(object? sender, AuthSessionDto session)
+    {
+        _permissions.Clear();
+        foreach (var p in session.Permissions)
+            _permissions.Add(p);
+
+        CurrentUsername = session.Username;
+        IsAuthenticated = true;
+        ProblemBanner = ProblemBannerState.Hidden;
+        RefreshNavVisibility();
+
+        if (OpenTabs.Count == 0 && NavigationItems.FirstOrDefault(n => n.IsVisible) is { } firstNav)
+        {
+            OpenOrFocusTab(firstNav.ModuleKey);
+        }
+    }
+
+    private void RefreshNavVisibility()
+    {
+        foreach (var item in NavigationItems)
+            item.IsVisible = _permissions.Contains(item.RequiredPermission);
+    }
+}
