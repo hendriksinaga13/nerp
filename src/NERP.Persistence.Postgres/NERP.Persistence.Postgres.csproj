@@ -11,5 +11,7 @@
   <ItemGroup>
     <ProjectReference Include="..\NERP.Domain.Shared\NERP.Domain.Shared.csproj" />
     <ProjectReference Include="..\NERP.BuildingBlocks.Application\NERP.BuildingBlocks.Application.csproj" />
+    <ProjectReference Include="..\NERP.Modules.Platform\NERP.Modules.Platform.csproj" />
+    <ProjectReference Include="..\NERP.Modules.ComplianceAndPromotions\NERP.Modules.ComplianceAndPromotions.csproj" />
   </ItemGroup>
 </Project>
