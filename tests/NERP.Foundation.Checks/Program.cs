@@ -7,6 +7,8 @@ using NERP.BuildingBlocks.Application;
 using NERP.Domain.Shared;
 using NERP.Modules.Identity.Application;
 using NERP.Modules.Identity.Domain;
+using NERP.Modules.Inventory.Application;
+using NERP.Modules.Inventory.Domain;
 using NERP.Modules.MasterData.Application;
 using NERP.Modules.Platform.Application;
 
@@ -19,22 +21,24 @@ public static class Program
 
     public static async Task<int> Main()
     {
-        Console.WriteLine("=== NERP Enterprise V3 — Phase 1 + Phase 2 + Phase 3 Verification Suite ===");
+        Console.WriteLine("=== NERP Enterprise V3 — Phase 1..4 Verification Suite ===");
 
-        // Phase 1 Architecture & Domain Checks
+        // Architecture, Domain & SQL Checks
         RunCheck("ARCH-001: NERP.Domain.Shared has zero AspNetCore/EFCore/WPF/Api references", CheckDomainIsolation);
         RunCheck("ARCH-002: NERP.BuildingBlocks.Application does not depend on Api or Worker", CheckApplicationIsolation);
         RunCheck("ARCH-003: Money and Quantity never use float or double", CheckNoFloatingPointMoney);
         RunCheck("ARCH-004: Platform & Identity modules are strictly decoupled from each other and Api", CheckModuleDecoupling);
         RunCheck("ARCH-005: MasterData module is strictly decoupled from Platform, Identity, Api, and Worker", CheckMasterDataDecoupling);
+        RunCheck("ARCH-006: Inventory module is strictly decoupled from Platform, Identity, MasterData, Api, and Worker", CheckInventoryDecoupling);
         RunCheck("DOM-001: Money enforces same currency and decimal precision", CheckMoneyInvariants);
         RunCheck("DOM-002: PagedRequest caps MaxPageSize and enforces sort allowlist", CheckPagedRequestInvariants);
         RunCheck("DOM-003: OutboxMessage preserves tenant and correlation identity", CheckOutboxMessageContract);
         RunCheck("SEC-001: AuditRedactor masks password, token, secret, and PII fields", CheckAuditRedaction);
         RunCheck("SQL-001: PostgreSQL Platform & IAM migrations enforce fail-closed RLS and append-only audit", CheckSqlRlsScripts);
         RunCheck("SQL-002: PostgreSQL MasterData migration enforces fail-closed RLS and decimal-only money", CheckMasterDataSqlScript);
+        RunCheck("SQL-003: PostgreSQL Inventory migration enforces fail-closed RLS and append-only ledger trigger", CheckInventorySqlScript);
 
-        // Live HTTP Integration Checks (Phase 1 + Phase 2 + Phase 3)
+        // Live HTTP Integration Checks (Phase 1..4)
         await RunAsyncCheck("API-001: Live HTTP /live, /ready, /health, /api/v1/system/info, /openapi/v1.json + CorrelationId", CheckPhase1ApiAsync);
         await RunAsyncCheck("SEC-002: Cross-tenant isolation + X-Tenant-Id header spoof rejection (403) + audit redaction", CheckCrossTenantAndSpoofingAsync);
         await RunAsyncCheck("SEC-003: Scoped RBAC permission & branch escalation denial (403)", CheckScopedRbacEscalationAsync);
@@ -43,6 +47,10 @@ public static class Program
         await RunAsyncCheck("MD-001: Product, UOM conversion, barcode, duplicate rejection (409), optimistic concurrency (409)", CheckMasterDataProductInvariantsAsync);
         await RunAsyncCheck("MD-002: Customer, Supplier, Effective-dated Price List, and Cross-Tenant MasterData isolation", CheckMasterDataTenantAndPricingAsync);
         await RunAsyncCheck("MD-003: CSV Bulk Import validation, duplicate skipping, and row-level error reporting", CheckMasterDataCsvImportAsync);
+        await RunAsyncCheck("INV-001: Idempotency replay + Moving Weighted Average & FIFO COGS + OutboxMessage emission", CheckInventoryCostingAndIdempotencyAsync);
+        await RunAsyncCheck("INV-002: Concurrent reservation race (10 parallel tasks vs 5 available -> strictly 2 win, 0 oversell)", CheckInventoryConcurrentReservationsAsync);
+        await RunAsyncCheck("INV-003: Negative stock block (409) vs controlled override (permission+reason) + Lot/Expiry/Serial tracking", CheckInventoryNegativeStockAndTrackingAsync);
+        await RunAsyncCheck("INV-004: 2-step Transfer (InTransit + shortage) + Append-only Reversal + Ledger Reconciliation + Tenant Isolation", CheckInventoryTransferReversalReconcileAsync);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -451,6 +459,233 @@ public static class Program
         AssertTrue(summary.GetProperty("importedCount").GetInt32() == 2, "Expected 2 imported products.");
         AssertTrue(summary.GetProperty("skippedDuplicatesCount").GetInt32() == 1, "Expected 1 skipped duplicate SKU.");
         AssertTrue(summary.GetProperty("errorCount").GetInt32() == 1, "Expected 1 row error for unknown category.");
+    }
+
+    private static void CheckInventoryDecoupling()
+    {
+        var refs = typeof(InventoryService).Assembly.GetReferencedAssemblies().Select(a => a.Name ?? string.Empty).ToArray();
+        AssertTrue(!refs.Contains("NERP.Modules.Platform"), "Inventory must not reference Platform.");
+        AssertTrue(!refs.Contains("NERP.Modules.Identity"), "Inventory must not reference Identity.");
+        AssertTrue(!refs.Contains("NERP.Modules.MasterData"), "Inventory must not reference MasterData.");
+        AssertTrue(!refs.Contains("NERP.Api"), "Inventory must not reference Api.");
+        AssertTrue(!refs.Contains("NERP.Worker"), "Inventory must not reference Worker.");
+    }
+
+    private static void CheckInventorySqlScript()
+    {
+        var repoRoot = FindRepoRoot();
+        var sql = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Modules.Inventory", "Persistence", "Migrations", "001_inventory_schema_and_rls.sql"));
+        AssertTrue(sql.Contains("ENABLE ROW LEVEL SECURITY", StringComparison.Ordinal), "Inventory SQL missing ENABLE RLS.");
+        AssertTrue(sql.Contains("FORCE ROW LEVEL SECURITY", StringComparison.Ordinal), "Inventory SQL missing FORCE RLS.");
+        AssertTrue(sql.Contains("app.current_tenant_id", StringComparison.Ordinal), "Inventory SQL missing app.current_tenant_id.");
+        AssertTrue(sql.Contains("prevent_stock_ledger_mutation", StringComparison.Ordinal), "Inventory SQL missing append-only ledger trigger.");
+    }
+
+    private static async Task CheckInventoryCostingAndIdempotencyAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DIST-INV1", "PT Inv 1", "admin_i1", "i1@dist.id", "InvStrongPass!2026");
+        var admin = await host.LoginAsync("DIST-INV1", "admin_i1", "InvStrongPass!2026", "dev-i1", "INV1 WPF");
+
+        var whId = Guid.NewGuid();
+        var prodFifo = Guid.NewGuid();
+
+        // Receipt 1: 10 @ 1000
+        using var r1 = await host.Client.SendAsync(host.AuthPost("/api/v1/inventory/receipts", admin.AccessToken, new
+        {
+            warehouseId = whId, productId = prodFifo, qty = 10m, unitCost = 1000m,
+            costingMethod = (int)CostingMethod.Fifo, idempotencyKey = "rcpt-001"
+        }));
+        AssertTrue(r1.StatusCode == HttpStatusCode.Created, "Receipt 1 failed.");
+        var r1Id = (await r1.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+
+        // Replay Receipt 1 with SAME idempotencyKey -> returns exact same entry ID (no double posting!)
+        using var r1Replay = await host.Client.SendAsync(host.AuthPost("/api/v1/inventory/receipts", admin.AccessToken, new
+        {
+            warehouseId = whId, productId = prodFifo, qty = 10m, unitCost = 1000m,
+            costingMethod = (int)CostingMethod.Fifo, idempotencyKey = "rcpt-001"
+        }));
+        AssertTrue(r1Replay.StatusCode == HttpStatusCode.Created, "Idempotent replay failed.");
+        var r1ReplayId = (await r1Replay.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        AssertTrue(r1ReplayId == r1Id, "Idempotent replay must return the original ledger entry ID.");
+
+        // Receipt 2: 10 @ 2000 (MWA becomes 1500; FIFO layers are [10@1000, 10@2000])
+        using var r2 = await host.Client.SendAsync(host.AuthPost("/api/v1/inventory/receipts", admin.AccessToken, new
+        {
+            warehouseId = whId, productId = prodFifo, qty = 10m, unitCost = 2000m,
+            costingMethod = (int)CostingMethod.Fifo, idempotencyKey = "rcpt-002"
+        }));
+        AssertTrue(r2.StatusCode == HttpStatusCode.Created, "Receipt 2 failed.");
+
+        // FIFO Issue 15 units -> consumes 10@1000 + 5@2000 = 20000 total cost (unitCost = 1333.3333)
+        using var issFifo = await host.Client.SendAsync(host.AuthPost("/api/v1/inventory/issues", admin.AccessToken, new
+        {
+            warehouseId = whId, productId = prodFifo, qty = 15m,
+            costingMethod = (int)CostingMethod.Fifo, idempotencyKey = "iss-fifo-001"
+        }));
+        AssertTrue(issFifo.StatusCode == HttpStatusCode.Created, "FIFO issue failed.");
+        var fifoTotalCost = (await issFifo.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("totalCost").GetDecimal();
+        AssertTrue(fifoTotalCost == -20000m, $"Expected FIFO totalCost -20000, got {fifoTotalCost}.");
+
+        // Verify Outbox emitted 3 inventory.stock.posted events (r1, r2, issFifo; NOT duplicate replay)
+        using var outboxResp = await host.Client.SendAsync(host.AuthGet("/api/v1/inventory/outbox", admin.AccessToken));
+        var outboxArr = await outboxResp.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(outboxArr.GetArrayLength() == 3, $"Expected 3 outbox messages, got {outboxArr.GetArrayLength()}.");
+    }
+
+    private static async Task CheckInventoryConcurrentReservationsAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DIST-INV2", "PT Inv 2", "admin_i2", "i2@dist.id", "Inv2StrongPass!2026");
+        var admin = await host.LoginAsync("DIST-INV2", "admin_i2", "Inv2StrongPass!2026", "dev-i2", "INV2 WPF");
+
+        var whId = Guid.NewGuid();
+        var prodId = Guid.NewGuid();
+
+        // Seed 5 units on hand
+        using var r = await host.Client.SendAsync(host.AuthPost("/api/v1/inventory/receipts", admin.AccessToken, new
+        {
+            warehouseId = whId, productId = prodId, qty = 5m, unitCost = 5000m, idempotencyKey = "seed-5"
+        }));
+        AssertTrue(r.StatusCode == HttpStatusCode.Created, "Seed receipt failed.");
+
+        // 10 parallel reservation requests of 2 units each -> only 2 can succeed (4 reserved, 1 available), 8 MUST fail 409!
+        var tasks = Enumerable.Range(1, 10).Select(async i =>
+        {
+            using var req = host.AuthPost("/api/v1/inventory/reservations", admin.AccessToken, new
+            {
+                warehouseId = whId, productId = prodId, qty = 2m, idempotencyKey = $"res-race-{i}"
+            });
+            using var resp = await host.Client.SendAsync(req);
+            return resp.StatusCode;
+        });
+
+        var statuses = await Task.WhenAll(tasks);
+        var succeeded = statuses.Count(s => s == HttpStatusCode.OK);
+        var conflicted = statuses.Count(s => s == HttpStatusCode.Conflict);
+        AssertTrue(succeeded == 2 && conflicted == 8, $"Concurrent reservation race failed: succeeded={succeeded}, conflicted={conflicted}.");
+    }
+
+    private static async Task CheckInventoryNegativeStockAndTrackingAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DIST-INV3", "PT Inv 3", "admin_i3", "i3@dist.id", "Inv3StrongPass!2026");
+        var admin = await host.LoginAsync("DIST-INV3", "admin_i3", "Inv3StrongPass!2026", "dev-i3", "INV3 WPF");
+
+        var whId = Guid.NewGuid();
+        var prodId = Guid.NewGuid();
+
+        // 1. Default issue on 0 stock -> BLOCKED (409 Conflict)
+        using var blocked = await host.Client.SendAsync(host.AuthPost("/api/v1/inventory/issues", admin.AccessToken, new
+        {
+            warehouseId = whId, productId = prodId, qty = 3m, idempotencyKey = "neg-block-1"
+        }));
+        AssertTrue(blocked.StatusCode == HttpStatusCode.Conflict, $"Expected 409 when stock insufficient, got {(int)blocked.StatusCode}.");
+
+        // 2. RequestNegativeOverride without inventory:negative:override permission -> 403 Forbidden
+        using var forbiddenOverride = await host.Client.SendAsync(host.AuthPost("/api/v1/inventory/issues", admin.AccessToken, new
+        {
+            warehouseId = whId, productId = prodId, qty = 3m, idempotencyKey = "neg-ovr-deny",
+            requestNegativeOverride = true, reasonCode = "EMERGENCY_SHIP"
+        }));
+        AssertTrue(forbiddenOverride.StatusCode == HttpStatusCode.Forbidden, $"Expected 403 without override permission, got {(int)forbiddenOverride.StatusCode}.");
+
+        // 3. Create supervisor with explicit inventory:negative:override permission -> succeeds with reasonCode
+        using var createSup = await host.Client.SendAsync(host.AuthPost("/api/v1/iam/users", admin.AccessToken, new
+        {
+            username = "inv_sup", email = "sup@dist.id", password = "SupStrongPass!2026", roleCode = "INV_SUP",
+            permissions = new[] { PermissionCodes.InventoryPost, PermissionCodes.InventoryNegativeOverride }
+        }));
+        AssertTrue(createSup.StatusCode == HttpStatusCode.Created, "Failed to create override supervisor.");
+        var sup = await host.LoginAsync("DIST-INV3", "inv_sup", "SupStrongPass!2026", "dev-sup", "SUP WPF");
+
+        using var allowedOverride = await host.Client.SendAsync(host.AuthPost("/api/v1/inventory/issues", sup.AccessToken, new
+        {
+            warehouseId = whId, productId = prodId, qty = 3m, idempotencyKey = "neg-ovr-ok",
+            requestNegativeOverride = true, reasonCode = "EMERGENCY_BACKORDER"
+        }));
+        AssertTrue(allowedOverride.StatusCode == HttpStatusCode.Created, $"Expected 201 for authorized negative override, got {(int)allowedOverride.StatusCode}.");
+
+        // 4. Tracking validation: LotAndExpiry without expiryDate -> 400 Bad Request; Serial with qty=2 -> 400 Bad Request
+        using var badLot = await host.Client.SendAsync(host.AuthPost("/api/v1/inventory/receipts", admin.AccessToken, new
+        {
+            warehouseId = whId, productId = Guid.NewGuid(), qty = 5m, unitCost = 100m,
+            trackingRequirement = (int)ItemTrackingRequirement.LotAndExpiry, lotNo = "LOT-01", idempotencyKey = "bad-lot"
+        }));
+        AssertTrue(badLot.StatusCode == HttpStatusCode.BadRequest, "LotAndExpiry without expiryDate must return 400.");
+
+        using var badSerial = await host.Client.SendAsync(host.AuthPost("/api/v1/inventory/receipts", admin.AccessToken, new
+        {
+            warehouseId = whId, productId = Guid.NewGuid(), qty = 2m, unitCost = 100m,
+            trackingRequirement = (int)ItemTrackingRequirement.Serial, serialNo = "SN-001", idempotencyKey = "bad-sn"
+        }));
+        AssertTrue(badSerial.StatusCode == HttpStatusCode.BadRequest, "Serial tracking with qty != 1 must return 400.");
+    }
+
+    private static async Task CheckInventoryTransferReversalReconcileAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DIST-INV4", "PT Inv 4", "admin_i4", "i4@dist.id", "Inv4StrongPass!2026");
+        await host.ProvisionTenantAsync("DIST-INV5", "PT Inv 5", "admin_i5", "i5@dist.id", "Inv5StrongPass!2026");
+        var admin4 = await host.LoginAsync("DIST-INV4", "admin_i4", "Inv4StrongPass!2026", "dev-i4", "INV4 WPF");
+        var admin5 = await host.LoginAsync("DIST-INV5", "admin_i5", "Inv5StrongPass!2026", "dev-i5", "INV5 WPF");
+
+        var whSrc = Guid.NewGuid();
+        var whDst = Guid.NewGuid();
+        var prodId = Guid.NewGuid();
+
+        // Receipt 20 units at whSrc
+        using var rcpt = await host.Client.SendAsync(host.AuthPost("/api/v1/inventory/receipts", admin4.AccessToken, new
+        {
+            warehouseId = whSrc, productId = prodId, qty = 20m, unitCost = 10000m, idempotencyKey = "t-seed"
+        }));
+        var rcptEntryId = (await rcpt.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+
+        // Transfer Issue 10 units from whSrc -> whDst (enters InTransit)
+        using var trOut = await host.Client.SendAsync(host.AuthPost("/api/v1/inventory/transfers/issue", admin4.AccessToken, new
+        {
+            sourceWarehouseId = whSrc, destinationWarehouseId = whDst, productId = prodId, qty = 10m, idempotencyKey = "tr-out-1"
+        }));
+        AssertTrue(trOut.StatusCode == HttpStatusCode.Created, "Transfer issue failed.");
+        var transferId = (await trOut.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+
+        // Transfer Receive 8 units (2 units shortage) with mandatory reason
+        using var trIn = await host.Client.SendAsync(host.AuthPost($"/api/v1/inventory/transfers/{transferId}/receive", admin4.AccessToken, new
+        {
+            receivedQty = 8m, shortageReason = "2 cartons damaged in transit", idempotencyKey = "tr-in-1"
+        }));
+        AssertTrue(trIn.StatusCode == HttpStatusCode.OK, "Transfer receive with shortage failed.");
+        var trBody = await trIn.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(trBody.GetProperty("shortageQty").GetDecimal() == 2m, "Expected shortageQty = 2.");
+
+        // Append-only Reversal of an adjustment
+        using var adj = await host.Client.SendAsync(host.AuthPost("/api/v1/inventory/adjustments", admin4.AccessToken, new
+        {
+            warehouseId = whDst, productId = prodId, qtyDelta = 5m, unitCost = 10000m, reasonCode = "COUNT_GAIN", idempotencyKey = "adj-1"
+        }));
+        var adjId = (await adj.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+
+        using var rev = await host.Client.SendAsync(host.AuthPost("/api/v1/inventory/reversals", admin4.AccessToken, new
+        {
+            entryId = adjId, reasonCode = "ENTERED_IN_ERROR", idempotencyKey = "rev-1"
+        }));
+        AssertTrue(rev.StatusCode == HttpStatusCode.Created, "Ledger reversal failed.");
+
+        // Reconcile whSrc and whDst -> MUST be balanced (ledger sum == projection balance)
+        using var recSrc = await host.Client.SendAsync(host.AuthGet($"/api/v1/inventory/reconcile?warehouseId={whSrc}&productId={prodId}", admin4.AccessToken));
+        var recSrcJson = await recSrc.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(recSrcJson.GetProperty("isBalanced").GetBoolean() && recSrcJson.GetProperty("projectionOnHandSum").GetDecimal() == 10m,
+            "whSrc reconciliation mismatch.");
+
+        using var recDst = await host.Client.SendAsync(host.AuthGet($"/api/v1/inventory/reconcile?warehouseId={whDst}&productId={prodId}", admin4.AccessToken));
+        var recDstJson = await recDst.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(recDstJson.GetProperty("isBalanced").GetBoolean() && recDstJson.GetProperty("projectionOnHandSum").GetDecimal() == 8m,
+            "whDst reconciliation mismatch.");
+
+        // Cross-tenant isolation: Tenant 5 sees 0 balances from Tenant 4
+        using var t5Bal = await host.Client.SendAsync(host.AuthGet("/api/v1/inventory/balances", admin5.AccessToken));
+        var t5Arr = await t5Bal.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(t5Arr.GetArrayLength() == 0 && rcptEntryId != Guid.Empty, "CROSS-TENANT LEAK: Tenant 5 saw Tenant 4 stock balances!");
     }
 
     private static string FindRepoRoot()

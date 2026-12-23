@@ -14,6 +14,13 @@ public static class PermissionCodes
     public const string MasterDataRead = "masterdata:read";
     public const string MasterDataWrite = "masterdata:write";
     public const string MasterDataImport = "masterdata:import";
+    public const string InventoryRead = "inventory:read";
+    public const string InventoryPost = "inventory:post";
+    public const string InventoryReserve = "inventory:reserve";
+    public const string InventoryTransfer = "inventory:transfer";
+    public const string InventoryAdjust = "inventory:adjust";
+    public const string InventoryReverse = "inventory:reverse";
+    public const string InventoryNegativeOverride = "inventory:negative:override";
 
     public static readonly IReadOnlyList<string> TenantAdminDefaults =
     [
@@ -26,7 +33,13 @@ public static class PermissionCodes
         IamDeviceRevoke,
         MasterDataRead,
         MasterDataWrite,
-        MasterDataImport
+        MasterDataImport,
+        InventoryRead,
+        InventoryPost,
+        InventoryReserve,
+        InventoryTransfer,
+        InventoryAdjust,
+        InventoryReverse
     ];
 }
 

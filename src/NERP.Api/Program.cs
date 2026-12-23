@@ -6,6 +6,8 @@ using NERP.Api.Middleware;
 using NERP.Domain.Shared;
 using NERP.Modules.Identity.Application;
 using NERP.Modules.Identity.Infrastructure;
+using NERP.Modules.Inventory.Application;
+using NERP.Modules.Inventory.Infrastructure;
 using NERP.Modules.MasterData.Application;
 using NERP.Modules.MasterData.Infrastructure;
 using NERP.Modules.Platform.Application;
@@ -75,6 +77,9 @@ public static class Program
         builder.Services.AddSingleton<IMasterDataRepository, InMemoryMasterDataRepository>();
         builder.Services.AddSingleton<MasterDataService>();
 
+        builder.Services.AddSingleton<IInventoryRepository, InMemoryInventoryRepository>();
+        builder.Services.AddSingleton<InventoryService>();
+
         builder.Services.AddProblemDetails(options =>
         {
             options.CustomizeProblemDetails = ctx =>
@@ -142,9 +147,9 @@ public static class Program
         {
             product = "NERP Enterprise V3",
             service = "NERP.Api",
-            version = "3.0.0-alpha.3",
+            version = "3.0.0-alpha.4",
             architecture = "Modular Monolith",
-            modules = new[] { "NERP.Modules.Platform", "NERP.Modules.Identity", "NERP.Modules.MasterData" },
+            modules = new[] { "NERP.Modules.Platform", "NERP.Modules.Identity", "NERP.Modules.MasterData", "NERP.Modules.Inventory" },
             stack = new
             {
                 desktop = "C# WPF (MVVM)",
@@ -158,6 +163,7 @@ public static class Program
 
         v1.MapPhase2Endpoints();
         v1.MapPhase3MasterDataEndpoints();
+        v1.MapPhase4InventoryEndpoints();
 
         app.MapGet("/openapi/v1.json", () => Results.Text(OpenApiDocumentJson, "application/json"));
 
@@ -171,7 +177,7 @@ public static class Program
         {
             title = "NERP Enterprise V3 API",
             version = "v1",
-            description = "Phase 1-3 (Foundation, Platform/IAM, Master Data & Product) API contract for NERP Enterprise V3."
+            description = "Phase 1-4 (Foundation, Platform/IAM, Master Data, Inventory Ledger & Costing) API contract for NERP Enterprise V3."
         },
         paths = new Dictionary<string, object>
         {
@@ -202,7 +208,19 @@ public static class Program
             ["/api/v1/masterdata/suppliers"] = new { get = new { summary = "List suppliers" }, post = new { summary = "Create supplier" } },
             ["/api/v1/masterdata/price-lists"] = new { get = new { summary = "List price lists" }, post = new { summary = "Create price list" } },
             ["/api/v1/masterdata/price-lists/{priceListId}/items"] = new { post = new { summary = "Add effective-dated price list item" } },
-            ["/api/v1/masterdata/price-lists/{priceListId}/resolve"] = new { get = new { summary = "Resolve effective unit price" } }
+            ["/api/v1/masterdata/price-lists/{priceListId}/resolve"] = new { get = new { summary = "Resolve effective unit price" } },
+            ["/api/v1/inventory/receipts"] = new { post = new { summary = "Post idempotent stock receipt (MWA/FIFO)" } },
+            ["/api/v1/inventory/issues"] = new { post = new { summary = "Post idempotent stock issue (MWA/FIFO + negative stock guard)" } },
+            ["/api/v1/inventory/reservations"] = new { post = new { summary = "Atomically reserve available stock" } },
+            ["/api/v1/inventory/reservations/release"] = new { post = new { summary = "Release reserved stock" } },
+            ["/api/v1/inventory/transfers/issue"] = new { post = new { summary = "Issue inter-warehouse transfer into InTransit" } },
+            ["/api/v1/inventory/transfers/{transferId}/receive"] = new { post = new { summary = "Receive InTransit transfer with optional shortage" } },
+            ["/api/v1/inventory/adjustments"] = new { post = new { summary = "Post stock adjustment or damage with reason code" } },
+            ["/api/v1/inventory/reversals"] = new { post = new { summary = "Append-only ledger reversal entry" } },
+            ["/api/v1/inventory/balances"] = new { get = new { summary = "Query stock balances (OnHand/Reserved/Available/InTransit/Damaged)" } },
+            ["/api/v1/inventory/ledger"] = new { get = new { summary = "Query immutable stock ledger entries" } },
+            ["/api/v1/inventory/reconcile"] = new { get = new { summary = "Reconcile stock ledger sums against balance projections" } },
+            ["/api/v1/inventory/outbox"] = new { get = new { summary = "Inspect emitted inventory.stock.posted outbox events" } }
         }
     }, new JsonSerializerOptions { WriteIndented = true });
 }
