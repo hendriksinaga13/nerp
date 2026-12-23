@@ -5,11 +5,13 @@ using NERP.Api.Adapters;
 using NERP.Api.Endpoints;
 using NERP.Api.Middleware;
 using NERP.Domain.Shared;
+using NERP.Modules.ComplianceAndPromotions.Application;
 using NERP.Modules.Distribution.Application;
 using NERP.Modules.Finance.Application;
 using NERP.Modules.Finance.Infrastructure;
 using NERP.Modules.Identity.Application;
 using NERP.Modules.Identity.Infrastructure;
+using NERP.Modules.IntegrationsAndBi.Application;
 using NERP.Modules.Inventory.Application;
 using NERP.Modules.Inventory.Infrastructure;
 using NERP.Modules.MasterData.Application;
@@ -111,6 +113,12 @@ public static class Program
         builder.Services.AddSingleton<ISfaSyncRepository, InMemorySfaSyncRepository>();
         builder.Services.AddSingleton<SfaSyncService>();
 
+        builder.Services.AddSingleton<ICompliancePromotionsRepository, InMemoryCompliancePromotionsRepository>();
+        builder.Services.AddSingleton<CompliancePromotionsService>();
+
+        builder.Services.AddSingleton<IIntegrationsBiRepository, InMemoryIntegrationsBiRepository>();
+        builder.Services.AddSingleton<IntegrationsBiService>();
+
         builder.Services.AddProblemDetails(options =>
         {
             options.CustomizeProblemDetails = ctx =>
@@ -178,9 +186,9 @@ public static class Program
         {
             product = "NERP Enterprise V3",
             service = "NERP.Api",
-            version = "3.0.0-alpha.9",
+            version = "3.0.0-alpha.10",
             architecture = "Modular Monolith",
-            modules = new[] { "NERP.Modules.Platform", "NERP.Modules.Identity", "NERP.Modules.MasterData", "NERP.Modules.Inventory", "NERP.Modules.Procurement", "NERP.Modules.Sales", "NERP.Modules.Finance", "NERP.Modules.Warehouse", "NERP.Modules.Distribution", "NERP.Modules.SfaSync" },
+            modules = new[] { "NERP.Modules.Platform", "NERP.Modules.Identity", "NERP.Modules.MasterData", "NERP.Modules.Inventory", "NERP.Modules.Procurement", "NERP.Modules.Sales", "NERP.Modules.Finance", "NERP.Modules.Warehouse", "NERP.Modules.Distribution", "NERP.Modules.SfaSync", "NERP.Modules.ComplianceAndPromotions", "NERP.Modules.IntegrationsAndBi" },
             stack = new
             {
                 desktop = "C# WPF (MVVM)",
@@ -200,6 +208,7 @@ public static class Program
         v1.MapPhase7FinanceEndpoints();
         v1.MapPhase8WmsDistributionEndpoints();
         v1.MapPhase9SfaSyncEndpoints();
+        v1.MapPhase10Endpoints();
 
         app.MapGet("/openapi/v1.json", () => Results.Text(OpenApiDocumentJson, "application/json"));
 

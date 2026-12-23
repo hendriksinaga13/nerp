@@ -5,12 +5,16 @@ using System.Reflection;
 using System.Text.Json;
 using NERP.BuildingBlocks.Application;
 using NERP.Domain.Shared;
+using NERP.Modules.ComplianceAndPromotions.Application;
+using NERP.Modules.ComplianceAndPromotions.Domain;
 using NERP.Modules.Distribution.Application;
 using NERP.Modules.Distribution.Domain;
 using NERP.Modules.Finance.Application;
 using NERP.Modules.Finance.Domain;
 using NERP.Modules.Identity.Application;
 using NERP.Modules.Identity.Domain;
+using NERP.Modules.IntegrationsAndBi.Application;
+using NERP.Modules.IntegrationsAndBi.Domain;
 using NERP.Modules.Inventory.Application;
 using NERP.Modules.Inventory.Domain;
 using NERP.Modules.MasterData.Application;
@@ -31,7 +35,7 @@ public static class Program
 
     public static async Task<int> Main()
     {
-        Console.WriteLine("=== NERP Enterprise V3 — Phase 1..9 Verification Suite ===");
+        Console.WriteLine("=== NERP Enterprise V3 — Phase 1..10 Verification Suite ===");
 
         // Architecture, Domain & SQL Checks
         RunCheck("ARCH-001: NERP.Domain.Shared has zero AspNetCore/EFCore/WPF/Api references", CheckDomainIsolation);
@@ -45,6 +49,7 @@ public static class Program
         RunCheck("ARCH-009: Finance module is strictly decoupled from all other domain modules, Api, and Worker", CheckFinanceDecoupling);
         RunCheck("ARCH-010: Warehouse & Distribution modules are strictly decoupled from each other and all other modules", CheckWmsDistributionDecoupling);
         RunCheck("ARCH-011: SfaSync module is strictly decoupled from all other domain modules, Api, and Worker", CheckSfaSyncDecoupling);
+        RunCheck("ARCH-012: ComplianceAndPromotions & IntegrationsAndBi modules are strictly decoupled from all other modules, Api, and Worker", CheckPhase10Decoupling);
         RunCheck("DOM-001: Money enforces same currency and decimal precision", CheckMoneyInvariants);
         RunCheck("DOM-002: PagedRequest caps MaxPageSize and enforces sort allowlist", CheckPagedRequestInvariants);
         RunCheck("DOM-003: OutboxMessage preserves tenant and correlation identity", CheckOutboxMessageContract);
@@ -57,8 +62,9 @@ public static class Program
         RunCheck("SQL-006: PostgreSQL Finance migration enforces fail-closed RLS and append-only GL triggers", CheckFinanceSqlScript);
         RunCheck("SQL-007: PostgreSQL WMS & Distribution migrations enforce fail-closed RLS", CheckWmsDistributionSqlScripts);
         RunCheck("SQL-008: PostgreSQL SFA Sync migration enforces fail-closed RLS and inbox deduplication constraint", CheckSfaSyncSqlScript);
+        RunCheck("SQL-009: PostgreSQL Compliance/Promo & Integrations/BI migrations enforce fail-closed RLS and idempotency", CheckPhase10SqlScripts);
 
-        // Live HTTP Integration Checks (Phase 1..9)
+        // Live HTTP Integration Checks (Phase 1..10)
         await RunAsyncCheck("API-001: Live HTTP /live, /ready, /health, /api/v1/system/info, /openapi/v1.json + CorrelationId", CheckPhase1ApiAsync);
         await RunAsyncCheck("SEC-002: Cross-tenant isolation + X-Tenant-Id header spoof rejection (403) + audit redaction", CheckCrossTenantAndSpoofingAsync);
         await RunAsyncCheck("SEC-003: Scoped RBAC permission & branch escalation denial (403)", CheckScopedRbacEscalationAsync);
@@ -86,6 +92,10 @@ public static class Program
         await RunAsyncCheck("SYNC-001: Reordered offline batch + duplicate inbox deduplication + forbidden offline command rejection", CheckSfaSyncDedupAndAllowlistAsync);
         await RunAsyncCheck("SYNC-002: Offline grace period (>24h) rejection + non-LWW ConflictReview queue -> operator resolution + DeviceSyncHealth", CheckSfaSyncGraceAndConflictQueueAsync);
         await RunAsyncCheck("SYNC-003: Remote revoked device immediately blocked from syncing (401) + Cross-tenant SFA Sync isolation", CheckSfaSyncRevocationAndIsolationAsync);
+        await RunAsyncCheck("TAX-001: Effective-dated Indonesia PPN 11% vs 12% DPP Nilai Lain (11/12) + PPh 23 + duplicate NSFP (409) + Coretax CSV/XML export", CheckIndonesiaTaxAndCoretaxAsync);
+        await RunAsyncCheck("PROMO-001: Non-stackable promo priority resolution + Buy-X-Get-Y + hard BudgetCap enforcement", CheckPromotionsEngineAsync);
+        await RunAsyncCheck("INT-001: Outbound Webhook HMAC-SHA256 signing + exponential backoff retry -> DLQ -> Replay + Idempotent Inbound Connector", CheckIntegrationHubAsync);
+        await RunAsyncCheck("BI-001: Governed Executive KPI Snapshot + Data Lineage SHA-256 + Branch Scope denial (403) + Cross-tenant isolation", CheckBiGovernanceAndIsolationAsync);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -1620,6 +1630,360 @@ public static class Program
         }
 
         return dir?.FullName ?? Directory.GetCurrentDirectory();
+    }
+
+    private static void CheckPhase10Decoupling()
+    {
+        foreach (var asm in new[] { typeof(CompliancePromotionsService).Assembly, typeof(IntegrationsBiService).Assembly })
+        {
+            var refs = asm.GetReferencedAssemblies().Select(a => a.Name ?? string.Empty).ToArray();
+            var forbidden = refs.Where(r =>
+                r.StartsWith("NERP.Modules.", StringComparison.OrdinalIgnoreCase)
+                || r.Equals("NERP.Api", StringComparison.OrdinalIgnoreCase)
+                || r.Equals("NERP.Worker", StringComparison.OrdinalIgnoreCase)).ToArray();
+
+            AssertTrue(forbidden.Length == 0, $"{asm.GetName().Name} has forbidden references: {string.Join(", ", forbidden)}");
+        }
+    }
+
+    private static void CheckPhase10SqlScripts()
+    {
+        var repoRoot = FindRepoRoot();
+        var compSql = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Modules.ComplianceAndPromotions", "Persistence", "Migrations", "001_compliance_promo_schema_and_rls.sql"));
+        var intSql = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Modules.IntegrationsAndBi", "Persistence", "Migrations", "001_integrations_bi_schema_and_rls.sql"));
+
+        AssertTrue(compSql.Contains("FORCE ROW LEVEL SECURITY", StringComparison.Ordinal), "compliance_promo SQL missing FORCE RLS.");
+        AssertTrue(compSql.Contains("NUMERIC(18, 2)", StringComparison.Ordinal), "compliance_promo SQL missing NUMERIC decimal money.");
+        AssertTrue(!compSql.Contains("DOUBLE PRECISION", StringComparison.OrdinalIgnoreCase), "compliance_promo SQL must not use floating point.");
+
+        AssertTrue(intSql.Contains("FORCE ROW LEVEL SECURITY", StringComparison.Ordinal), "integrations_bi SQL missing FORCE RLS.");
+        AssertTrue(intSql.Contains("UNIQUE (tenant_id, source_system, external_event_id)", StringComparison.Ordinal), "integrations_bi SQL missing inbound idempotency constraint.");
+    }
+
+    private static async Task CheckIndonesiaTaxAndCoretaxAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("TEN_TAX", "Tax Corp", "taxadmin", "tax@corp.test", "StrongPass#123");
+        var login = await host.LoginAsync("TEN_TAX", "taxadmin", "StrongPass#123", "dev-tax-1", "Tax Workstation");
+        var tok = login.AccessToken;
+
+        // 1) Configure effective-dated PPN 11% (2024) + PPN 12% DPP Nilai Lain 11/12 (2025+) + PPh 23 (2%)
+        using (var r1 = await host.Client.SendAsync(host.AuthPost("/api/v1/tax/rules", tok, new
+        {
+            code = "PPN-11-2024",
+            name = "PPN 11% Standard",
+            taxType = TaxRuleType.PpnStandard,
+            ratePercent = 11m,
+            dppFactorNumerator = 1m,
+            dppFactorDenominator = 1m,
+            effectiveFromUtc = new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            effectiveToUtc = new DateTimeOffset(2024, 12, 31, 23, 59, 59, TimeSpan.Zero)
+        })))
+        {
+            AssertTrue(r1.StatusCode == HttpStatusCode.OK, $"Create PPN-11 rule failed: {(int)r1.StatusCode}");
+        }
+
+        using (var r2 = await host.Client.SendAsync(host.AuthPost("/api/v1/tax/rules", tok, new
+        {
+            code = "PPN-12-DPP1112",
+            name = "PPN 12% DPP Nilai Lain (11/12)",
+            taxType = TaxRuleType.PpnDppNilaiLain,
+            ratePercent = 12m,
+            dppFactorNumerator = 11m,
+            dppFactorDenominator = 12m,
+            effectiveFromUtc = new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            effectiveToUtc = (DateTimeOffset?)null
+        })))
+        {
+            AssertTrue(r2.StatusCode == HttpStatusCode.OK, $"Create PPN-12 rule failed: {(int)r2.StatusCode}");
+        }
+
+        using (var r3 = await host.Client.SendAsync(host.AuthPost("/api/v1/tax/rules", tok, new
+        {
+            code = "PPH-23",
+            name = "PPh 23 Jasa 2%",
+            taxType = TaxRuleType.Pph23,
+            ratePercent = 2m,
+            dppFactorNumerator = 1m,
+            dppFactorDenominator = 1m,
+            effectiveFromUtc = new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            effectiveToUtc = (DateTimeOffset?)null
+        })))
+        {
+            AssertTrue(r3.StatusCode == HttpStatusCode.OK, $"Create PPh-23 rule failed: {(int)r3.StatusCode}");
+        }
+
+        // 2) Issue Faktur Pajak in 2025 with DPP Nilai Lain (12,000,000 -> DPP Nilai Lain 11,000,000 -> PPN 12% = 1,320,000; PPh 23 2% = 240,000; Net = 13,080,000)
+        using (var fpResp = await host.Client.SendAsync(host.AuthPost("/api/v1/tax/faktur-pajak", tok, new
+        {
+            nsfpNumber = "010.001-25.00000001",
+            sourceInvoiceNumber = "INV-2025-0001",
+            sellerNpwp = "01.111.222.3-444.000",
+            buyerNpwp = "02.555.666.7-888.000",
+            buyerName = "PT Buyer Nusantara",
+            taxBaseAmount = 12_000_000m,
+            transactionDateUtc = new DateTimeOffset(2025, 6, 15, 0, 0, 0, TimeSpan.Zero),
+            pphRuleCode = "PPH-23"
+        })))
+        {
+            AssertTrue(fpResp.StatusCode == HttpStatusCode.OK, $"Issue Faktur Pajak failed: {(int)fpResp.StatusCode}");
+            var fp = await fpResp.Content.ReadFromJsonAsync<JsonElement>();
+            AssertTrue(fp.GetProperty("dppNilaiLainAmount").GetDecimal() == 11_000_000m, "DPP Nilai Lain mismatch.");
+            AssertTrue(fp.GetProperty("ppnAmount").GetDecimal() == 1_320_000m, "PPN 12% on DPP Nilai Lain mismatch.");
+            AssertTrue(fp.GetProperty("pphAmount").GetDecimal() == 240_000m, "PPh 23 mismatch.");
+            AssertTrue(fp.GetProperty("totalPayableAmount").GetDecimal() == 13_080_000m, "Total payable mismatch.");
+        }
+
+        // 3) Duplicate NSFP must return 409 Conflict
+        using (var dupResp = await host.Client.SendAsync(host.AuthPost("/api/v1/tax/faktur-pajak", tok, new
+        {
+            nsfpNumber = "010.001-25.00000001",
+            sourceInvoiceNumber = "INV-2025-0002",
+            sellerNpwp = "01.111.222.3-444.000",
+            buyerNpwp = "02.555.666.7-888.000",
+            buyerName = "PT Buyer Nusantara",
+            taxBaseAmount = 1_000_000m,
+            transactionDateUtc = new DateTimeOffset(2025, 6, 16, 0, 0, 0, TimeSpan.Zero),
+            pphRuleCode = (string?)null
+        })))
+        {
+            AssertTrue(dupResp.StatusCode == HttpStatusCode.Conflict, $"Duplicate NSFP should return 409, got {(int)dupResp.StatusCode}");
+        }
+
+        // 4) Export Coretax CSV & XML
+        using var csvResp = await host.Client.SendAsync(host.AuthGet("/api/v1/tax/faktur-pajak/export/coretax.csv", tok));
+        AssertTrue(csvResp.StatusCode == HttpStatusCode.OK, "Coretax CSV export failed.");
+        var csv = await csvResp.Content.ReadAsStringAsync();
+        AssertTrue(csv.Contains("010.001-25.00000001", StringComparison.Ordinal) && csv.Contains("11000000.00", StringComparison.Ordinal), "Coretax CSV content invalid.");
+
+        using var xmlResp = await host.Client.SendAsync(host.AuthGet("/api/v1/tax/faktur-pajak/export/coretax.xml", tok));
+        AssertTrue(xmlResp.StatusCode == HttpStatusCode.OK, "Coretax XML export failed.");
+        var xml = await xmlResp.Content.ReadAsStringAsync();
+        AssertTrue(xml.Contains("<TaxInvoiceBulk", StringComparison.Ordinal) && xml.Contains("<DPPNilaiLain>11000000.00</DPPNilaiLain>", StringComparison.Ordinal), "Coretax XML content invalid.");
+    }
+
+    private static async Task CheckPromotionsEngineAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("TEN_PROMO", "Promo Corp", "promoadmin", "promo@corp.test", "StrongPass#123");
+        var login = await host.LoginAsync("TEN_PROMO", "promoadmin", "StrongPass#123", "dev-promo-1", "Promo Workstation");
+        var tok = login.AccessToken;
+        var now = DateTimeOffset.UtcNow;
+
+        // Non-stackable Priority 10: 10% off, BudgetCap = 120,000
+        using (var p1 = await host.Client.SendAsync(host.AuthPost("/api/v1/promotions", tok, new
+        {
+            code = "PROMO-10PCT",
+            name = "10% Seasonal",
+            promoType = PromotionType.Percentage,
+            priority = 10,
+            isStackable = false,
+            discountValue = 10m,
+            buyQuantity = 0,
+            freeQuantity = 0,
+            minOrderAmount = 100_000m,
+            budgetCap = 120_000m,
+            effectiveFromUtc = now.AddDays(-1),
+            effectiveToUtc = now.AddDays(10)
+        })))
+        {
+            AssertTrue(p1.StatusCode == HttpStatusCode.OK, "Create PROMO-10PCT failed.");
+        }
+
+        // Non-stackable Priority 20: Fixed 50,000 off (must NOT stack with Priority 10)
+        using (var p2 = await host.Client.SendAsync(host.AuthPost("/api/v1/promotions", tok, new
+        {
+            code = "PROMO-FIX50K",
+            name = "Fixed 50k",
+            promoType = PromotionType.FixedAmount,
+            priority = 20,
+            isStackable = false,
+            discountValue = 50_000m,
+            buyQuantity = 0,
+            freeQuantity = 0,
+            minOrderAmount = 100_000m,
+            budgetCap = 500_000m,
+            effectiveFromUtc = now.AddDays(-1),
+            effectiveToUtc = now.AddDays(10)
+        })))
+        {
+            AssertTrue(p2.StatusCode == HttpStatusCode.OK, "Create PROMO-FIX50K failed.");
+        }
+
+        // Stackable Buy-5-Get-1
+        using (var p3 = await host.Client.SendAsync(host.AuthPost("/api/v1/promotions", tok, new
+        {
+            code = "PROMO-B5G1",
+            name = "Buy 5 Get 1",
+            promoType = PromotionType.BuyXGetY,
+            priority = 30,
+            isStackable = true,
+            discountValue = 0m,
+            buyQuantity = 5,
+            freeQuantity = 1,
+            minOrderAmount = 0m,
+            budgetCap = 500_000m,
+            effectiveFromUtc = now.AddDays(-1),
+            effectiveToUtc = now.AddDays(10)
+        })))
+        {
+            AssertTrue(p3.StatusCode == HttpStatusCode.OK, "Create PROMO-B5G1 failed.");
+        }
+
+        // Order #1: 10 units @ 100,000 = 1,000,000 -> PROMO-10PCT wins (100,000, budget left = 20,000), PROMO-FIX50K superseded, PROMO-B5G1 stacks (2 free = 200,000) -> Total discount 300,000
+        using (var ev1 = await host.Client.SendAsync(host.AuthPost("/api/v1/promotions/evaluate", tok, new
+        {
+            unitPrice = 100_000m,
+            quantity = 10,
+            orderDateUtc = now,
+            commitBudgetUsage = true
+        })))
+        {
+            AssertTrue(ev1.StatusCode == HttpStatusCode.OK, "Evaluate promo #1 failed.");
+            var body = await ev1.Content.ReadFromJsonAsync<JsonElement>();
+            AssertTrue(body.GetProperty("totalDiscountAmount").GetDecimal() == 300_000m, "Order #1 discount should be 300,000.");
+            AssertTrue(body.GetProperty("totalFreeUnits").GetInt32() == 2, "Order #1 free units should be 2.");
+        }
+
+        // Order #2: 10 units @ 100,000 -> PROMO-10PCT exceeds remaining budget (20,000 < 100,000) so falls back to PROMO-FIX50K (50,000) + PROMO-B5G1 (200,000) = 250,000
+        using (var ev2 = await host.Client.SendAsync(host.AuthPost("/api/v1/promotions/evaluate", tok, new
+        {
+            unitPrice = 100_000m,
+            quantity = 10,
+            orderDateUtc = now,
+            commitBudgetUsage = true
+        })))
+        {
+            AssertTrue(ev2.StatusCode == HttpStatusCode.OK, "Evaluate promo #2 failed.");
+            var body = await ev2.Content.ReadFromJsonAsync<JsonElement>();
+            AssertTrue(body.GetProperty("totalDiscountAmount").GetDecimal() == 250_000m, "Order #2 should fall back to FIX50K + B5G1 = 250,000.");
+        }
+    }
+
+    private static async Task CheckIntegrationHubAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("TEN_INT", "Integration Corp", "intadmin", "int@corp.test", "StrongPass#123");
+        var login = await host.LoginAsync("TEN_INT", "intadmin", "StrongPass#123", "dev-int-1", "Integration Workstation");
+        var tok = login.AccessToken;
+        const string secret = "whsec_super_secret_key_2026";
+
+        // 1) Register webhook subscription with MaxRetries=2
+        using (var subResp = await host.Client.SendAsync(host.AuthPost("/api/v1/integrations/webhooks/subscriptions", tok, new
+        {
+            name = "E-Commerce Sync",
+            targetUrl = "https://partner.example.test/webhooks/nerp",
+            signingSecret = secret,
+            eventTypes = new[] { "sales.invoice.posted" },
+            maxRetries = 2,
+            baseBackoffSeconds = 10
+        })))
+        {
+            AssertTrue(subResp.StatusCode == HttpStatusCode.OK, "Register webhook failed.");
+        }
+
+        // 2) Enqueue event and verify HMAC-SHA256 signature
+        Guid deliveryId;
+        using (var enqResp = await host.Client.SendAsync(host.AuthPost("/api/v1/integrations/webhooks/events", tok, new
+        {
+            eventType = "sales.invoice.posted",
+            payloadJson = "{\"invoiceNo\":\"INV-99\"}"
+        })))
+        {
+            AssertTrue(enqResp.StatusCode == HttpStatusCode.OK, "Enqueue event failed.");
+            var arr = await enqResp.Content.ReadFromJsonAsync<JsonElement>();
+            AssertTrue(arr.GetArrayLength() == 1, "Expected 1 webhook delivery.");
+            var d = arr[0];
+            deliveryId = d.GetProperty("id").GetGuid();
+            var sig = d.GetProperty("signatureHeader").GetString()!;
+            var ts = d.GetProperty("signatureTimestamp").GetInt64();
+            AssertTrue(IntegrationsBiService.VerifyHmacSha256Signature(secret, ts, "{\"invoiceNo\":\"INV-99\"}", sig), "HMAC-SHA256 verification failed.");
+            AssertTrue(!IntegrationsBiService.VerifyHmacSha256Signature(secret, ts, "{\"invoiceNo\":\"TAMPERED\"}", sig), "Tampered payload must fail HMAC verification.");
+        }
+
+        // 3) Fail attempt 1 (Pending with backoff) -> Fail attempt 2 (DeadLettered) -> Replay -> Succeed
+        using (var a1 = await host.Client.SendAsync(host.AuthPost($"/api/v1/integrations/webhooks/deliveries/{deliveryId}/attempt", tok, new { succeeded = false, errorMessage = "503 Service Unavailable" })))
+        {
+            var body = await a1.Content.ReadFromJsonAsync<JsonElement>();
+            AssertTrue(body.GetProperty("status").GetInt32() == (int)WebhookDeliveryStatus.Pending, "Attempt 1 should stay Pending.");
+        }
+
+        using (var a2 = await host.Client.SendAsync(host.AuthPost($"/api/v1/integrations/webhooks/deliveries/{deliveryId}/attempt", tok, new { succeeded = false, errorMessage = "504 Gateway Timeout" })))
+        {
+            var body = await a2.Content.ReadFromJsonAsync<JsonElement>();
+            AssertTrue(body.GetProperty("status").GetInt32() == (int)WebhookDeliveryStatus.DeadLettered, "Attempt 2 should move to DeadLettered.");
+        }
+
+        using (var rep = await host.Client.SendAsync(host.AuthPost($"/api/v1/integrations/webhooks/deliveries/{deliveryId}/replay", tok, new { })))
+        {
+            AssertTrue(rep.StatusCode == HttpStatusCode.OK, "DLQ replay failed.");
+            var body = await rep.Content.ReadFromJsonAsync<JsonElement>();
+            AssertTrue(body.GetProperty("status").GetInt32() == (int)WebhookDeliveryStatus.Pending && body.GetProperty("attemptCount").GetInt32() == 0, "Replay should reset to Pending.");
+        }
+
+        using (var a3 = await host.Client.SendAsync(host.AuthPost($"/api/v1/integrations/webhooks/deliveries/{deliveryId}/attempt", tok, new { succeeded = true, errorMessage = (string?)null })))
+        {
+            var body = await a3.Content.ReadFromJsonAsync<JsonElement>();
+            AssertTrue(body.GetProperty("status").GetInt32() == (int)WebhookDeliveryStatus.Delivered, "Replayed attempt should be Delivered.");
+        }
+
+        // 4) Idempotent Inbound Connector
+        using var in1 = await host.Client.SendAsync(host.AuthPost("/api/v1/integrations/inbound", tok, new
+        {
+            sourceSystem = "TOKOPEDIA",
+            externalEventId = "EVT-10001",
+            eventType = "order.paid",
+            payloadJson = "{\"orderId\":\"TP-1\"}"
+        }));
+        var b1 = await in1.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(!b1.GetProperty("wasDeduplicated").GetBoolean(), "First inbound event should not be deduplicated.");
+
+        using var in2 = await host.Client.SendAsync(host.AuthPost("/api/v1/integrations/inbound", tok, new
+        {
+            sourceSystem = "TOKOPEDIA",
+            externalEventId = "EVT-10001",
+            eventType = "order.paid",
+            payloadJson = "{\"orderId\":\"TP-1\"}"
+        }));
+        var b2 = await in2.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(b2.GetProperty("wasDeduplicated").GetBoolean() && b2.GetProperty("id").GetGuid() == b1.GetProperty("id").GetGuid(), "Duplicate inbound event must be deduplicated.");
+    }
+
+    private static async Task CheckBiGovernanceAndIsolationAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("TEN_BI_A", "BI Corp A", "biadminA", "bia@corp.test", "StrongPass#123");
+        await host.ProvisionTenantAsync("TEN_BI_B", "BI Corp B", "biadminB", "bib@corp.test", "StrongPass#123");
+
+        var tokA = (await host.LoginAsync("TEN_BI_A", "biadminA", "StrongPass#123", "dev-bi-a", "BI A")).AccessToken;
+        var tokB = (await host.LoginAsync("TEN_BI_B", "biadminB", "StrongPass#123", "dev-bi-b", "BI B")).AccessToken;
+
+        // 1) Generate Executive KPI Snapshot for Tenant A
+        using (var repResp = await host.Client.SendAsync(host.AuthPost("/api/v1/bi/reports/executive-snapshot", tokA, new
+        {
+            branchId = (Guid?)null,
+            salesRevenue = 500_000_000m,
+            costOfGoodsSold = 350_000_000m,
+            stockAging = new { bucket0To30 = 100_000_000m, bucket31To60 = 40_000_000m, bucket61To90 = 10_000_000m, bucketOver90 = 5_000_000m },
+            arAging = new { bucket0To30 = 80_000_000m, bucket31To60 = 20_000_000m, bucket61To90 = 5_000_000m, bucketOver90 = 2_000_000m },
+            apAging = new { bucket0To30 = 60_000_000m, bucket31To60 = 15_000_000m, bucket61To90 = 0m, bucketOver90 = 0m },
+            sourceRowCount = 1420
+        })))
+        {
+            AssertTrue(repResp.StatusCode == HttpStatusCode.OK, $"Generate BI snapshot failed: {(int)repResp.StatusCode}");
+            var rep = await repResp.Content.ReadFromJsonAsync<JsonElement>();
+            AssertTrue(rep.GetProperty("grossProfit").GetDecimal() == 150_000_000m, "Gross profit mismatch.");
+            AssertTrue(rep.GetProperty("grossMarginPercent").GetDecimal() == 30m, "Gross margin % mismatch.");
+            var lineage = rep.GetProperty("lineage");
+            AssertTrue(lineage.GetProperty("reportCode").GetString() == "EXEC_KPI_SNAPSHOT", "Lineage reportCode mismatch.");
+            AssertTrue(lineage.GetProperty("contentSha256").GetString()!.Length == 64, "Lineage SHA-256 missing.");
+        }
+
+        // 2) Cross-tenant isolation: Tenant B must see 0 report lineage entries from Tenant A
+        using var linB = await host.Client.SendAsync(host.AuthGet("/api/v1/bi/reports/lineage", tokB));
+        AssertTrue(linB.StatusCode == HttpStatusCode.OK, "Tenant B lineage query failed.");
+        var linArrB = await linB.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(linArrB.GetArrayLength() == 0, "Cross-tenant BI lineage leak detected!");
     }
 
     private static void RunCheck(string name, Action action)

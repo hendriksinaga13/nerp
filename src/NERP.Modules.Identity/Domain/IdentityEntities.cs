@@ -56,6 +56,12 @@ public static class PermissionCodes
     public const string SfaSyncRead = "sfa:sync:read";
     public const string SfaConflictResolve = "sfa:conflict:resolve";
     public const string SfaPolicyManage = "sfa:policy:manage";
+    public const string TaxManage = "tax:manage";
+    public const string TaxExport = "tax:export";
+    public const string PromoManage = "promo:manage";
+    public const string PromoEvaluate = "promo:evaluate";
+    public const string IntegrationsManage = "integrations:manage";
+    public const string BiReportRead = "bi:report:read";
 
     public static readonly IReadOnlyList<string> TenantAdminDefaults =
     [
@@ -107,7 +113,13 @@ public static class PermissionCodes
         SfaSyncSubmit,
         SfaSyncRead,
         SfaConflictResolve,
-        SfaPolicyManage
+        SfaPolicyManage,
+        TaxManage,
+        TaxExport,
+        PromoManage,
+        PromoEvaluate,
+        IntegrationsManage,
+        BiReportRead
     ];
 }
 

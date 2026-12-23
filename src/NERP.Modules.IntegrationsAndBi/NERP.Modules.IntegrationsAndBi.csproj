@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>NERP.Modules.IntegrationsAndBi</AssemblyName>
+    <RootNamespace>NERP.Modules.IntegrationsAndBi</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\NERP.Domain.Shared\NERP.Domain.Shared.csproj" />
+    <ProjectReference Include="..\NERP.BuildingBlocks.Application\NERP.BuildingBlocks.Application.csproj" />
+  </ItemGroup>
+</Project>
