@@ -121,6 +121,7 @@ public static class Program
         await RunAsyncCheck("SETUP-001: Live First-Run /api/v1/setup/status & single-use /bootstrap permanently locks with 409 after first tenant", CheckFirstRunBootstrapLockAsync);
         await RunAsyncCheck("SETUP-002: Live FirstRunSetupViewModel + ClientConfigStore -> seamless immediate Login via Desktop Core", CheckDesktopFirstRunWizardEndToEndAsync);
         RunCheck("SETUP-003: Dual-Mode Inno Setup wizard ([Components], client-config.json, NerpV3Api service, zero hardcoded secrets)", CheckDualModeInstallerContract);
+        RunCheck("CLOUD-001: Hardened Cloud stack (Caddy HTTPS 80/443 only, internal-only PG16, HSTS, installer Cloud URL pre-fill)", CheckCloudStackAndInstallerPreFill);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -2749,6 +2750,24 @@ public static class Program
             "Inno Setup must invoke install-local-api-service.ps1 for All-in-One mode.");
         AssertTrue(svcPs1.Contains("NerpV3Api", StringComparison.Ordinal) && svcPs1.Contains("RandomNumberGenerator", StringComparison.Ordinal) && svcPs1.Contains("server-secrets.json", StringComparison.Ordinal),
             "Service bootstrapper must register NerpV3Api and generate random JWT secret locally.");
+    }
+
+    private static void CheckCloudStackAndInstallerPreFill()
+    {
+        var repoRoot = FindRepoRoot();
+        var composeCloud = File.ReadAllText(Path.Combine(repoRoot, "docker-compose.cloud.yml"));
+        var caddy = File.ReadAllText(Path.Combine(repoRoot, "deploy", "Caddyfile"));
+        var iss = File.ReadAllText(Path.Combine(repoRoot, "installer", "windows", "NERP.Desktop.Wpf.iss"));
+        var ps1 = File.ReadAllText(Path.Combine(repoRoot, "scripts", "build-windows-installer.ps1"));
+
+        AssertTrue(composeCloud.Contains("\"80:80\"", StringComparison.Ordinal) && composeCloud.Contains("\"443:443\"", StringComparison.Ordinal),
+            "docker-compose.cloud.yml must expose 80/443 via Caddy.");
+        AssertTrue(!composeCloud.Contains("5432:5432", StringComparison.Ordinal) && !composeCloud.Contains("8080:8080", StringComparison.Ordinal),
+            "docker-compose.cloud.yml must NOT expose PostgreSQL 5432 or raw API 8080 publicly.");
+        AssertTrue(caddy.Contains("Strict-Transport-Security", StringComparison.Ordinal) && caddy.Contains("reverse_proxy api:8080", StringComparison.Ordinal),
+            "Caddyfile missing HSTS security header or reverse_proxy to api:8080.");
+        AssertTrue(iss.Contains("{#DefaultServerUrl}", StringComparison.Ordinal) && ps1.Contains("/DDefaultServerUrl=", StringComparison.Ordinal),
+            "Windows installer missing DefaultServerUrl Cloud pre-fill support.");
     }
 
     private static void RunCheck(string name, Action action)

@@ -7,7 +7,8 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = "3.0.0-rc.1"
+    [string]$Version = "3.0.0-rc.1",
+    [string]$DefaultServerUrl = "http://localhost:8080"
 )
 
 Set-StrictMode -Version Latest
@@ -22,6 +23,7 @@ $log = [System.Collections.Generic.List[string]]::new()
 $log.Add("=== NERP Enterprise V3 — Wave B Windows Verification Evidence ===")
 $log.Add("Timestamp UTC : $([DateTimeOffset]::UtcNow.ToString('O'))")
 $log.Add("Version       : $Version")
+$log.Add("DefaultServer : $DefaultServerUrl")
 $log.Add("Machine       : $env:COMPUTERNAME")
 
 Write-Host "[1/5] Restoring & building NERP.Windows.sln (including NERP.Desktop.Wpf)..." -ForegroundColor Cyan
@@ -42,13 +44,13 @@ $vulnOutput = dotnet list (Join-Path $RepoRoot "NERP.Windows.sln") package --vul
 $log.Add("--- Vulnerability Scan ---")
 $log.Add($vulnOutput.Trim())
 
-Write-Host "[4/5] Running full 76-check automated verification suite..." -ForegroundColor Cyan
+Write-Host "[4/5] Running full automated verification suite..." -ForegroundColor Cyan
 dotnet run --project (Join-Path $RepoRoot "tests\NERP.Foundation.Checks\NERP.Foundation.Checks.csproj") -c Release --no-build
 if ($LASTEXITCODE -ne 0) { throw "NERP.Foundation.Checks failed." }
 $log.Add("[PASS] NERP.Foundation.Checks passed.")
 
 Write-Host "[5/5] Building Self-Contained Inno Setup Windows Installer (.exe + SHA-256)..." -ForegroundColor Cyan
-& (Join-Path $PSScriptRoot "build-windows-installer.ps1") -Version $Version
+& (Join-Path $PSScriptRoot "build-windows-installer.ps1") -Version $Version -DefaultServerUrl $DefaultServerUrl
 if ($LASTEXITCODE -ne 0) { throw "build-windows-installer.ps1 failed." }
 $log.Add("[PASS] Self-contained Inno Setup installer & SHA-256 checksum generated.")
 
