@@ -9,9 +9,9 @@
                     <TextBlock Text="Warehouse ID" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
                     <TextBox Text="{Binding WarehouseId, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
                 </StackPanel>
-                <StackPanel Margin="0,0,10,6" Width="210">
-                    <TextBlock Text="Product ID" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
-                    <TextBox Text="{Binding ProductId, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                <StackPanel Margin="0,0,10,6" Width="230">
+                    <TextBlock Text="Produk (Lookup)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                    <ComboBox ItemsSource="{Binding ProductLookups}" SelectedItem="{Binding SelectedProduct}" DisplayMemberPath="DisplayLabel" Padding="4" />
                 </StackPanel>
                 <StackPanel Margin="0,0,10,6" Width="100">
                     <TextBlock Text="Quantity" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />

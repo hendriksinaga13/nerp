@@ -114,6 +114,10 @@ public static class Program
         await RunAsyncCheck("DESK-007: Live SalesO2cTabViewModel SO creation & A4/Half-A4 Invoice Print Preview via NERP.Api", CheckDesktopSalesTabAsync);
         await RunAsyncCheck("DESK-008: Live FinanceGlTabViewModel unbalanced guard, balanced GL journal post & Trial Balance DataGrid via NERP.Api", CheckDesktopFinanceTabAsync);
         RunCheck("OPS-002: Production multi-stage Dockerfiles (non-root) & EF Core/Npgsql Core ERP decimal/RLS persistence contract", CheckProductionDockerfilesAndEfCoreContract);
+        await RunAsyncCheck("DESK-009: Desktop Server Version & Capability Negotiation (/api/v1/system/info) in LoginViewModel", CheckDesktopVersionNegotiationAsync);
+        await RunAsyncCheck("DESK-010: Zero-GUID Lookup Dropdowns (Products, Customers, Suppliers, PriceLists, Accounts) auto-bind IDs", CheckDesktopZeroGuidLookupsAsync);
+        await RunAsyncCheck("DESK-011: Live SfaConflictsTabViewModel & ExecutiveBiTabViewModel (KPI Margin + Lineage SHA-256) via NERP.Api", CheckDesktopExtendedModulesAsync);
+        RunCheck("DESK-012: All 10 WPF XAML module views + Zero-Touch PostgreSQL 16 Docker bootstrap init scripts", CheckWaveA2ViewsAndBootstrapScripts);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -2559,6 +2563,106 @@ public static class Program
             "NerpPostgresDbContext missing decimal numeric(18,2) or concurrency token configuration.");
         AssertTrue(diExt.Contains("UseNpgsql", StringComparison.Ordinal) && diExt.Contains("AddInterceptors(rlsInterceptor)", StringComparison.Ordinal),
             "PostgresPersistenceServiceCollectionExtensions missing UseNpgsql or TenantRlsConnectionInterceptor wiring.");
+    }
+
+    private static async Task CheckDesktopVersionNegotiationAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        var store = new InMemoryTokenStore();
+        var api = new NerpDesktopApiClient(new HttpClient { BaseAddress = host.Client.BaseAddress }, store);
+        var login = new LoginViewModel(api) { ServerUrl = host.Client.BaseAddress!.ToString() };
+
+        AssertTrue(await login.TestConnectionAsync(), $"TestConnection + version check failed: {login.ConnectionStatus}");
+        AssertTrue(login.IsServerCompatible && login.ServerVersion.StartsWith("3.", StringComparison.Ordinal),
+            $"Expected compatible v3.x server, got '{login.ServerVersion}'.");
+    }
+
+    private static async Task CheckDesktopZeroGuidLookupsAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("TEN_LKP", "Lookup Corp", "lkpadmin", "lkp@corp.test", "StrongPass#123");
+
+        var store = new InMemoryTokenStore();
+        var api = new NerpDesktopApiClient(new HttpClient { BaseAddress = host.Client.BaseAddress }, store);
+        var shell = new ShellViewModel(api, store);
+        shell.Login.ServerUrl = host.Client.BaseAddress!.ToString();
+        shell.Login.TenantCode = "TEN_LKP";
+        shell.Login.Username = "lkpadmin";
+        shell.Login.Password = "StrongPass#123";
+        AssertTrue(await shell.Login.LoginAsync(), "Lookup login failed.");
+        var tok = store.Load()!.AccessToken;
+
+        // Seed MasterData + Finance accounts
+        var uomId = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", tok, new { code = "PCS", name = "Pieces" });
+        var catId = await host.PostAndGetIdAsync("/api/v1/masterdata/categories", tok, new { code = "CAT", name = "Cat" });
+        var brdId = await host.PostAndGetIdAsync("/api/v1/masterdata/brands", tok, new { code = "BRD", name = "Brand" });
+        var prodId = await host.PostAndGetIdAsync("/api/v1/masterdata/products", tok, new { sku = "SKU-LKP", name = "Lookup Product", baseUomId = uomId, categoryId = catId, brandId = brdId });
+        var custId = await host.PostAndGetIdAsync("/api/v1/masterdata/customers", tok, new { code = "C-LKP", name = "Customer Lookup", creditLimit = 10_000_000m, paymentTermsDays = 30 });
+        var supId = await host.PostAndGetIdAsync("/api/v1/masterdata/suppliers", tok, new { code = "S-LKP", name = "Supplier Lookup", paymentTermsDays = 30 });
+        var plId = await host.PostAndGetIdAsync("/api/v1/masterdata/price-lists", tok, new { code = "PL-LKP", name = "Lookup PriceList", currencyCode = "IDR", isDefault = true });
+
+        var leId = Guid.NewGuid();
+        var acc1 = await host.PostAndGetIdAsync("/api/v1/finance/accounts", tok, new { legalEntityId = leId, code = "1101", name = "Kas", accountType = AccountType.Asset });
+        var acc2 = await host.PostAndGetIdAsync("/api/v1/finance/accounts", tok, new { legalEntityId = leId, code = "4101", name = "Penjualan", accountType = AccountType.Revenue });
+
+        // Verify Zero-GUID Lookup auto-binding across Inventory, Procurement, Sales, Finance
+        var inv = (InventoryTabViewModel)shell.OpenOrFocusTab("inventory")!;
+        await inv.LoadLookupsAsync();
+        AssertTrue(inv.ProductId == prodId && inv.SelectedProduct!.DisplayLabel.Contains("SKU-LKP", StringComparison.Ordinal), "Inventory Product lookup failed.");
+
+        var proc = (ProcurementTabViewModel)shell.OpenOrFocusTab("procurement")!;
+        await proc.LoadLookupsAsync();
+        AssertTrue(proc.SupplierId == supId && proc.ProductId == prodId, "Procurement Supplier/Product lookup failed.");
+
+        var sales = (SalesO2cTabViewModel)shell.OpenOrFocusTab("sales")!;
+        await sales.LoadLookupsAsync();
+        AssertTrue(sales.CustomerId == custId && sales.PriceListId == plId && sales.ProductId == prodId, "Sales Customer/PriceList/Product lookup failed.");
+
+        var fin = (FinanceGlTabViewModel)shell.OpenOrFocusTab("finance")!;
+        fin.LegalEntityId = leId;
+        await fin.LoadLookupsAsync();
+        AssertTrue(fin.DebitAccountId == acc1 && fin.CreditAccountId == acc2, "Finance Account lookup auto-bind failed.");
+    }
+
+    private static async Task CheckDesktopExtendedModulesAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("TEN_EXT", "Extended Corp", "extadmin", "ext@corp.test", "StrongPass#123");
+
+        var store = new InMemoryTokenStore();
+        var api = new NerpDesktopApiClient(new HttpClient { BaseAddress = host.Client.BaseAddress }, store);
+        var shell = new ShellViewModel(api, store);
+        shell.Login.ServerUrl = host.Client.BaseAddress!.ToString();
+        shell.Login.TenantCode = "TEN_EXT";
+        shell.Login.Username = "extadmin";
+        shell.Login.Password = "StrongPass#123";
+        AssertTrue(await shell.Login.LoginAsync(), "Extended login failed.");
+
+        AssertTrue(shell.NavigationItems.Count == 10 && shell.NavigationItems.All(n => n.IsVisible), "All 10 module nav items should be visible to TenantAdmin.");
+
+        var sfaTab = (SfaConflictsTabViewModel)shell.OpenOrFocusTab("sfa")!;
+        await sfaTab.RefreshAsync();
+        AssertTrue(sfaTab.OpenConflicts.Count == 0, "Expected 0 initial SFA conflicts.");
+
+        var biTab = (ExecutiveBiTabViewModel)shell.OpenOrFocusTab("bi")!;
+        biTab.SalesRevenue = 200_000_000m;
+        biTab.CostOfGoodsSold = 140_000_000m;
+        AssertTrue(await biTab.GenerateSnapshotAsync(), $"ExecutiveBiTabViewModel failed: {biTab.StatusMessage}");
+        AssertTrue(biTab.LastSnapshot is not null && biTab.LastSnapshot.GrossMarginPercent == 30m && biTab.LastSnapshot.ContentSha256.Length == 64,
+            "ExecutiveBiTabViewModel KPI or Lineage SHA-256 mismatch.");
+    }
+
+    private static void CheckWaveA2ViewsAndBootstrapScripts()
+    {
+        var repoRoot = FindRepoRoot();
+        var viewsDir = Path.Combine(repoRoot, "src", "NERP.Desktop.Wpf", "Views");
+        var xamlViews = Directory.GetFiles(viewsDir, "*View.xaml");
+        AssertTrue(xamlViews.Length == 10, $"Expected 10 WPF XAML module views, found {xamlViews.Length}.");
+
+        var init0 = Path.Combine(repoRoot, "scripts", "postgres-init", "00_create_nerp_app_role.sh");
+        var init1 = Path.Combine(repoRoot, "scripts", "postgres-init", "01_apply_all_migrations.sh");
+        AssertTrue(File.Exists(init0) && File.Exists(init1), "Missing Zero-Touch PostgreSQL 16 init scripts.");
+        AssertTrue(File.ReadAllText(init0).Contains("NOBYPASSRLS", StringComparison.Ordinal), "nerp_app role must enforce NOBYPASSRLS.");
     }
 
     private static void RunCheck(string name, Action action)

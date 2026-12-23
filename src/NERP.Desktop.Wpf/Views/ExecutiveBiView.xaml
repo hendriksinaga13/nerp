@@ -1,0 +1,19 @@
+<UserControl x:Class="NERP.Desktop.Wpf.Views.ExecutiveBiView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel Margin="12">
+        <TextBlock Text="Governed Executive BI — KPI Snapshot &amp; Data Lineage (SHA-256)" FontSize="18" FontWeight="Bold" Margin="0,0,0,10" />
+        <WrapPanel Margin="0,0,0,10">
+            <StackPanel Margin="0,0,12,6" Width="180">
+                <TextBlock Text="Sales Revenue (IDR)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                <TextBox Text="{Binding SalesRevenue, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+            </StackPanel>
+            <StackPanel Margin="0,0,12,6" Width="180">
+                <TextBlock Text="COGS (IDR)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                <TextBox Text="{Binding CostOfGoodsSold, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+            </StackPanel>
+        </WrapPanel>
+        <Button Content="Generate Executive KPI Snapshot" Command="{Binding GenerateSnapshotCommand}" HorizontalAlignment="Left" Padding="14,6" FontWeight="SemiBold" />
+        <TextBlock Text="{Binding StatusMessage}" Foreground="{DynamicResource AccentBrush}" Margin="0,10,0,0" FontWeight="SemiBold" />
+    </StackPanel>
+</UserControl>

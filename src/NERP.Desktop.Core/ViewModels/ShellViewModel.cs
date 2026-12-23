@@ -136,7 +136,11 @@ public sealed class ShellViewModel : ViewModelBase
             new("procurement", "Procurement (P2P)", "procurement:read", "Alt+3"),
             new("sales", "Sales (O2C)", "sales:read", "Alt+4"),
             new("finance", "Finance & GL", "finance:read", "Alt+5"),
-            new("tax", "Pajak & Coretax", "tax:manage", "Alt+6")
+            new("tax", "Pajak & Coretax", "tax:manage", "Alt+6"),
+            new("wms", "WMS & Picking", "wms:read", "Alt+7"),
+            new("distribution", "Distribution & POD", "distribution:read", "Alt+8"),
+            new("sfa", "SFA Sync & Conflicts", "sfa:sync:read", "Alt+9"),
+            new("bi", "Executive BI", "bi:report:read", "Alt+0")
         ];
 
         OpenModuleCommand = new RelayCommand(p => { if (p is string key) OpenOrFocusTab(key); });
@@ -191,6 +195,10 @@ public sealed class ShellViewModel : ViewModelBase
             "sales" => new SalesO2cTabViewModel(_api, HasPermission("sales:credit:override"), SensitiveActionModal),
             "finance" => new FinanceGlTabViewModel(_api, HasPermission("finance:period:reopen"), SensitiveActionModal),
             "tax" => new IndonesiaTaxTabViewModel(_api, SelectedLegalEntity),
+            "wms" => new WmsTabViewModel(),
+            "distribution" => new DistributionTabViewModel(),
+            "sfa" => new SfaConflictsTabViewModel(_api),
+            "bi" => new ExecutiveBiTabViewModel(_api),
             _ => throw new ArgumentOutOfRangeException(nameof(moduleKey))
         };
 

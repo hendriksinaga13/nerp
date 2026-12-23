@@ -17,13 +17,13 @@
                     <TextBlock Text="Warehouse ID" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
                     <TextBox Text="{Binding WarehouseId, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
                 </StackPanel>
-                <StackPanel Margin="0,0,10,6" Width="180">
-                    <TextBlock Text="Supplier ID" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
-                    <TextBox Text="{Binding SupplierId, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                <StackPanel Margin="0,0,10,6" Width="210">
+                    <TextBlock Text="Supplier (Lookup)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                    <ComboBox ItemsSource="{Binding SupplierLookups}" SelectedItem="{Binding SelectedSupplier}" DisplayMemberPath="DisplayLabel" Padding="4" />
                 </StackPanel>
-                <StackPanel Margin="0,0,10,6" Width="180">
-                    <TextBlock Text="Product ID" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
-                    <TextBox Text="{Binding ProductId, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                <StackPanel Margin="0,0,10,6" Width="210">
+                    <TextBlock Text="Produk (Lookup)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                    <ComboBox ItemsSource="{Binding ProductLookups}" SelectedItem="{Binding SelectedProduct}" DisplayMemberPath="DisplayLabel" Padding="4" />
                 </StackPanel>
                 <StackPanel Margin="0,0,10,6" Width="90">
                     <TextBlock Text="Qty" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />

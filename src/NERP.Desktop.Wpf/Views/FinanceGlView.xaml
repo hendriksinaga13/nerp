@@ -9,13 +9,13 @@
                     <TextBlock Text="Legal Entity ID" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
                     <TextBox Text="{Binding LegalEntityId, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
                 </StackPanel>
-                <StackPanel Margin="0,0,10,6" Width="180">
-                    <TextBlock Text="Akun Debit ID" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
-                    <TextBox Text="{Binding DebitAccountId, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                <StackPanel Margin="0,0,10,6" Width="210">
+                    <TextBlock Text="Akun Debit (COA Lookup)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                    <ComboBox ItemsSource="{Binding AccountLookups}" SelectedItem="{Binding SelectedDebitAccount}" DisplayMemberPath="DisplayLabel" Padding="4" />
                 </StackPanel>
-                <StackPanel Margin="0,0,10,6" Width="180">
-                    <TextBlock Text="Akun Kredit ID" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
-                    <TextBox Text="{Binding CreditAccountId, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                <StackPanel Margin="0,0,10,6" Width="210">
+                    <TextBlock Text="Akun Kredit (COA Lookup)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                    <ComboBox ItemsSource="{Binding AccountLookups}" SelectedItem="{Binding SelectedCreditAccount}" DisplayMemberPath="DisplayLabel" Padding="4" />
                 </StackPanel>
                 <StackPanel Margin="0,0,10,6" Width="120">
                     <TextBlock Text="Debit (IDR)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
