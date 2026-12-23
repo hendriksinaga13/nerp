@@ -20,6 +20,7 @@ using NERP.Modules.Procurement.Application;
 using NERP.Modules.Procurement.Infrastructure;
 using NERP.Modules.Sales.Application;
 using NERP.Modules.Sales.Infrastructure;
+using NERP.Modules.SfaSync.Application;
 using NERP.Modules.Warehouse.Application;
 
 namespace NERP.Api;
@@ -107,6 +108,9 @@ public static class Program
         builder.Services.AddSingleton<IDistributionRepository, InMemoryDistributionRepository>();
         builder.Services.AddSingleton<DistributionService>();
 
+        builder.Services.AddSingleton<ISfaSyncRepository, InMemorySfaSyncRepository>();
+        builder.Services.AddSingleton<SfaSyncService>();
+
         builder.Services.AddProblemDetails(options =>
         {
             options.CustomizeProblemDetails = ctx =>
@@ -174,9 +178,9 @@ public static class Program
         {
             product = "NERP Enterprise V3",
             service = "NERP.Api",
-            version = "3.0.0-alpha.8",
+            version = "3.0.0-alpha.9",
             architecture = "Modular Monolith",
-            modules = new[] { "NERP.Modules.Platform", "NERP.Modules.Identity", "NERP.Modules.MasterData", "NERP.Modules.Inventory", "NERP.Modules.Procurement", "NERP.Modules.Sales", "NERP.Modules.Finance", "NERP.Modules.Warehouse", "NERP.Modules.Distribution" },
+            modules = new[] { "NERP.Modules.Platform", "NERP.Modules.Identity", "NERP.Modules.MasterData", "NERP.Modules.Inventory", "NERP.Modules.Procurement", "NERP.Modules.Sales", "NERP.Modules.Finance", "NERP.Modules.Warehouse", "NERP.Modules.Distribution", "NERP.Modules.SfaSync" },
             stack = new
             {
                 desktop = "C# WPF (MVVM)",
@@ -195,6 +199,7 @@ public static class Program
         v1.MapPhase6SalesEndpoints();
         v1.MapPhase7FinanceEndpoints();
         v1.MapPhase8WmsDistributionEndpoints();
+        v1.MapPhase9SfaSyncEndpoints();
 
         app.MapGet("/openapi/v1.json", () => Results.Text(OpenApiDocumentJson, "application/json"));
 

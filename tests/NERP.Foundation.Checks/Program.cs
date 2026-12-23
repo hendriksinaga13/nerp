@@ -18,6 +18,8 @@ using NERP.Modules.Platform.Application;
 using NERP.Modules.Procurement.Application;
 using NERP.Modules.Sales.Application;
 using NERP.Modules.Sales.Domain;
+using NERP.Modules.SfaSync.Application;
+using NERP.Modules.SfaSync.Domain;
 using NERP.Modules.Warehouse.Application;
 
 namespace NERP.Foundation.Checks;
@@ -29,7 +31,7 @@ public static class Program
 
     public static async Task<int> Main()
     {
-        Console.WriteLine("=== NERP Enterprise V3 — Phase 1..8 Verification Suite ===");
+        Console.WriteLine("=== NERP Enterprise V3 — Phase 1..9 Verification Suite ===");
 
         // Architecture, Domain & SQL Checks
         RunCheck("ARCH-001: NERP.Domain.Shared has zero AspNetCore/EFCore/WPF/Api references", CheckDomainIsolation);
@@ -42,6 +44,7 @@ public static class Program
         RunCheck("ARCH-008: Sales module is strictly decoupled from all other domain modules, Api, and Worker", CheckSalesDecoupling);
         RunCheck("ARCH-009: Finance module is strictly decoupled from all other domain modules, Api, and Worker", CheckFinanceDecoupling);
         RunCheck("ARCH-010: Warehouse & Distribution modules are strictly decoupled from each other and all other modules", CheckWmsDistributionDecoupling);
+        RunCheck("ARCH-011: SfaSync module is strictly decoupled from all other domain modules, Api, and Worker", CheckSfaSyncDecoupling);
         RunCheck("DOM-001: Money enforces same currency and decimal precision", CheckMoneyInvariants);
         RunCheck("DOM-002: PagedRequest caps MaxPageSize and enforces sort allowlist", CheckPagedRequestInvariants);
         RunCheck("DOM-003: OutboxMessage preserves tenant and correlation identity", CheckOutboxMessageContract);
@@ -53,8 +56,9 @@ public static class Program
         RunCheck("SQL-005: PostgreSQL Sales migration enforces fail-closed RLS and decimal-only money", CheckSalesSqlScript);
         RunCheck("SQL-006: PostgreSQL Finance migration enforces fail-closed RLS and append-only GL triggers", CheckFinanceSqlScript);
         RunCheck("SQL-007: PostgreSQL WMS & Distribution migrations enforce fail-closed RLS", CheckWmsDistributionSqlScripts);
+        RunCheck("SQL-008: PostgreSQL SFA Sync migration enforces fail-closed RLS and inbox deduplication constraint", CheckSfaSyncSqlScript);
 
-        // Live HTTP Integration Checks (Phase 1..8)
+        // Live HTTP Integration Checks (Phase 1..9)
         await RunAsyncCheck("API-001: Live HTTP /live, /ready, /health, /api/v1/system/info, /openapi/v1.json + CorrelationId", CheckPhase1ApiAsync);
         await RunAsyncCheck("SEC-002: Cross-tenant isolation + X-Tenant-Id header spoof rejection (403) + audit redaction", CheckCrossTenantAndSpoofingAsync);
         await RunAsyncCheck("SEC-003: Scoped RBAC permission & branch escalation denial (403)", CheckScopedRbacEscalationAsync);
@@ -79,6 +83,9 @@ public static class Program
         await RunAsyncCheck("WMS-001: Bin Putaway with scan verification (mismatch 409) + FEFO Pick allocation (earliest expiry first) + Packing Slip", CheckWmsFefoPutawayPickPackAsync);
         await RunAsyncCheck("WMS-002: Cycle Count variance calculation + Cross-tenant WMS isolation", CheckWmsCycleCountAndIsolationAsync);
         await RunAsyncCheck("DIST-001: Fleet capacity overload blocked (409) -> Valid Dispatch Manifest -> POD (Delivered + PartialRejected) + Outbox", CheckDistributionFleetAndPodAsync);
+        await RunAsyncCheck("SYNC-001: Reordered offline batch + duplicate inbox deduplication + forbidden offline command rejection", CheckSfaSyncDedupAndAllowlistAsync);
+        await RunAsyncCheck("SYNC-002: Offline grace period (>24h) rejection + non-LWW ConflictReview queue -> operator resolution + DeviceSyncHealth", CheckSfaSyncGraceAndConflictQueueAsync);
+        await RunAsyncCheck("SYNC-003: Remote revoked device immediately blocked from syncing (401) + Cross-tenant SFA Sync isolation", CheckSfaSyncRevocationAndIsolationAsync);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -1486,6 +1493,122 @@ public static class Program
         // Verify 2 distribution.pod.recorded outbox events
         using var outbox = await host.Client.SendAsync(host.AuthGet("/api/v1/distribution/outbox", admin.AccessToken));
         AssertTrue((await outbox.Content.ReadFromJsonAsync<JsonElement>()).GetArrayLength() == 2, "Expected 2 Distribution POD outbox events.");
+    }
+
+    private static void CheckSfaSyncDecoupling()
+    {
+        var refs = typeof(SfaSyncService).Assembly.GetReferencedAssemblies().Select(a => a.Name ?? string.Empty).ToArray();
+        AssertTrue(!refs.Any(r => r.StartsWith("NERP.Modules.", StringComparison.Ordinal)), "SfaSync must not reference any other module.");
+        AssertTrue(!refs.Contains("NERP.Api") && !refs.Contains("NERP.Worker"), "SfaSync must not reference Api or Worker.");
+    }
+
+    private static void CheckSfaSyncSqlScript()
+    {
+        var repoRoot = FindRepoRoot();
+        var sql = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Modules.SfaSync", "Persistence", "Migrations", "001_sfa_sync_schema_and_rls.sql"));
+        AssertTrue(sql.Contains("ENABLE ROW LEVEL SECURITY", StringComparison.Ordinal) && sql.Contains("FORCE ROW LEVEL SECURITY", StringComparison.Ordinal), "SfaSync SQL missing RLS.");
+        AssertTrue(sql.Contains("uq_sfa_inbox_dedup", StringComparison.Ordinal), "SfaSync SQL missing inbox deduplication unique constraint.");
+    }
+
+    private static async Task CheckSfaSyncDedupAndAllowlistAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DIST-SYNC1", "PT Sync 1", "rep_1", "rep1@dist.id", "SyncStrongPass!2026");
+        var rep = await host.LoginAsync("DIST-SYNC1", "rep_1", "SyncStrongPass!2026", "tab-sfa-1", "SFA Tablet 1");
+
+        var ev1 = Guid.NewGuid();
+        var ev2 = Guid.NewGuid();
+        var evForbidden = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+
+        // Send OUT-OF-ORDER [seq=2, seq=1] + DUPLICATE [ev1] + FORBIDDEN [GL_JOURNAL_POST]
+        using var resp = await host.Client.SendAsync(host.AuthPost("/api/v1/sfa/sync/batch", rep.AccessToken, new
+        {
+            events = new[]
+            {
+                new { clientEventId = ev2, localSequence = 2L, commandType = AllowedOfflineCommands.DraftSalesOrder, payloadJson = "{\"so\":2}", monetaryAmount = 1_500_000m, clientCreatedAtUtc = now.AddMinutes(-10), hasVersionConflict = false },
+                new { clientEventId = ev1, localSequence = 1L, commandType = AllowedOfflineCommands.SalesVisitCheckIn, payloadJson = "{\"visit\":1}", monetaryAmount = 0m, clientCreatedAtUtc = now.AddMinutes(-20), hasVersionConflict = false },
+                new { clientEventId = ev1, localSequence = 1L, commandType = AllowedOfflineCommands.SalesVisitCheckIn, payloadJson = "{\"visit\":1}", monetaryAmount = 0m, clientCreatedAtUtc = now.AddMinutes(-20), hasVersionConflict = false },
+                new { clientEventId = evForbidden, localSequence = 3L, commandType = "GL_JOURNAL_POST", payloadJson = "{}", monetaryAmount = 500m, clientCreatedAtUtc = now.AddMinutes(-5), hasVersionConflict = false }
+            }
+        }));
+        AssertTrue(resp.StatusCode == HttpStatusCode.OK, "Sync batch failed.");
+        var json = await resp.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(json.GetProperty("appliedCount").GetInt32() == 2, "Expected 2 applied events.");
+        AssertTrue(json.GetProperty("duplicateCount").GetInt32() == 1, "Expected 1 duplicate ignored.");
+        AssertTrue(json.GetProperty("rejectedCount").GetInt32() == 1, "Expected 1 forbidden offline command rejected.");
+        AssertTrue(json.GetProperty("outcomes")[0].GetProperty("localSequence").GetInt64() == 1L, "Batch must process in LocalSequence ascending order.");
+    }
+
+    private static async Task CheckSfaSyncGraceAndConflictQueueAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DIST-SYNC2", "PT Sync 2", "rep_2", "rep2@dist.id", "Sync2StrongPass!2026");
+        var rep = await host.LoginAsync("DIST-SYNC2", "rep_2", "Sync2StrongPass!2026", "tab-sfa-2", "SFA Tablet 2");
+
+        // Policy: 24h grace, 5,000,000 max offline exposure
+        using var pol = await host.Client.SendAsync(host.AuthPut("/api/v1/sfa/policy", rep.AccessToken, new { maxOfflineGraceHours = 24, maxOfflineOrderExposure = 5_000_000m }));
+        AssertTrue(pol.StatusCode == HttpStatusCode.OK, "Set sync policy failed.");
+
+        var now = DateTimeOffset.UtcNow;
+        using var resp = await host.Client.SendAsync(host.AuthPost("/api/v1/sfa/sync/batch", rep.AccessToken, new
+        {
+            events = new[]
+            {
+                // Older than 24h grace -> RejectedPolicy
+                new { clientEventId = Guid.NewGuid(), localSequence = 1L, commandType = AllowedOfflineCommands.DraftSalesOrder, payloadJson = "{}", monetaryAmount = 100_000m, clientCreatedAtUtc = now.AddHours(-30), hasVersionConflict = false },
+                // Exceeds 5M offline exposure -> ConflictReview (NO LWW!)
+                new { clientEventId = Guid.NewGuid(), localSequence = 2L, commandType = AllowedOfflineCommands.DraftSalesOrder, payloadJson = "{}", monetaryAmount = 8_000_000m, clientCreatedAtUtc = now.AddMinutes(-15), hasVersionConflict = false },
+                // Version conflict -> ConflictReview (NO LWW!)
+                new { clientEventId = Guid.NewGuid(), localSequence = 3L, commandType = AllowedOfflineCommands.FieldCollectionReceipt, payloadJson = "{}", monetaryAmount = 500_000m, clientCreatedAtUtc = now.AddMinutes(-5), hasVersionConflict = true }
+            }
+        }));
+        AssertTrue(resp.StatusCode == HttpStatusCode.OK, "Sync batch failed.");
+        var json = await resp.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(json.GetProperty("rejectedCount").GetInt32() == 1 && json.GetProperty("conflictCount").GetInt32() == 2,
+            "Expected 1 grace-period rejection and 2 non-LWW conflicts.");
+
+        // Check DeviceSyncHealth shows 2 pending conflicts
+        using var healthResp = await host.Client.SendAsync(host.AuthGet($"/api/v1/sfa/health/{rep.DeviceId}", rep.AccessToken));
+        AssertTrue((await healthResp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("pendingConflictsCount").GetInt64() == 2L, "Expected 2 pending conflicts in device health.");
+
+        // Operator resolves first conflict ticket -> pendingConflictsCount drops to 1
+        using var conflictsResp = await host.Client.SendAsync(host.AuthGet("/api/v1/sfa/conflicts?onlyOpen=true", rep.AccessToken));
+        var ticketId = (await conflictsResp.Content.ReadFromJsonAsync<JsonElement>())[0].GetProperty("id").GetGuid();
+
+        using var resolveResp = await host.Client.SendAsync(host.AuthPost($"/api/v1/sfa/conflicts/{ticketId}/resolve", rep.AccessToken, new
+        {
+            action = (int)ConflictResolutionAction.AcceptServerRejectClient,
+            reason = "Server price/credit rules take precedence"
+        }));
+        AssertTrue(resolveResp.StatusCode == HttpStatusCode.OK, "Resolve conflict failed.");
+
+        using var healthAfter = await host.Client.SendAsync(host.AuthGet($"/api/v1/sfa/health/{rep.DeviceId}", rep.AccessToken));
+        AssertTrue((await healthAfter.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("pendingConflictsCount").GetInt64() == 1L, "Expected 1 remaining conflict after resolution.");
+    }
+
+    private static async Task CheckSfaSyncRevocationAndIsolationAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DIST-SYNC3", "PT Sync 3", "admin_sy3", "sy3@dist.id", "Sync3StrongPass!2026");
+        await host.ProvisionTenantAsync("DIST-SYNC4", "PT Sync 4", "admin_sy4", "sy4@dist.id", "Sync4StrongPass!2026");
+        var admin3 = await host.LoginAsync("DIST-SYNC3", "admin_sy3", "Sync3StrongPass!2026", "hq-pc", "HQ PC");
+        var lostTab = await host.LoginAsync("DIST-SYNC3", "admin_sy3", "Sync3StrongPass!2026", "lost-tablet", "Field Tablet");
+        var admin4 = await host.LoginAsync("DIST-SYNC4", "admin_sy4", "Sync4StrongPass!2026", "hq-pc-4", "HQ PC 4");
+
+        // Admin remotely revokes lost field tablet -> sync batch immediately blocked with 401!
+        using var rev = await host.Client.SendAsync(host.AuthPost($"/api/v1/iam/devices/{lostTab.DeviceId}/revoke", admin3.AccessToken, new { reason = "Lost field tablet" }));
+        AssertTrue(rev.StatusCode == HttpStatusCode.OK, "Revoke device failed.");
+
+        using var blockedSync = await host.Client.SendAsync(host.AuthPost("/api/v1/sfa/sync/batch", lostTab.AccessToken, new
+        {
+            events = new[] { new { clientEventId = Guid.NewGuid(), localSequence = 1L, commandType = AllowedOfflineCommands.SalesVisitCheckIn, payloadJson = "{}", monetaryAmount = 0m, clientCreatedAtUtc = DateTimeOffset.UtcNow, hasVersionConflict = false } }
+        }));
+        AssertTrue(blockedSync.StatusCode == HttpStatusCode.Unauthorized, $"Revoked device sync must return 401, got {(int)blockedSync.StatusCode}.");
+
+        // Cross-tenant isolation: Tenant 4 sees 0 conflicts from Tenant 3
+        using var t4Conflicts = await host.Client.SendAsync(host.AuthGet("/api/v1/sfa/conflicts", admin4.AccessToken));
+        AssertTrue((await t4Conflicts.Content.ReadFromJsonAsync<JsonElement>()).GetArrayLength() == 0, "CROSS-TENANT LEAK: Tenant 4 saw Tenant 3 SFA conflicts!");
     }
 
     private static string FindRepoRoot()

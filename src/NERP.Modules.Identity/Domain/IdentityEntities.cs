@@ -52,6 +52,10 @@ public static class PermissionCodes
     public const string DistributionWrite = "distribution:write";
     public const string DistributionDispatch = "distribution:dispatch";
     public const string DistributionPod = "distribution:pod";
+    public const string SfaSyncSubmit = "sfa:sync:submit";
+    public const string SfaSyncRead = "sfa:sync:read";
+    public const string SfaConflictResolve = "sfa:conflict:resolve";
+    public const string SfaPolicyManage = "sfa:policy:manage";
 
     public static readonly IReadOnlyList<string> TenantAdminDefaults =
     [
@@ -99,7 +103,11 @@ public static class PermissionCodes
         DistributionRead,
         DistributionWrite,
         DistributionDispatch,
-        DistributionPod
+        DistributionPod,
+        SfaSyncSubmit,
+        SfaSyncRead,
+        SfaConflictResolve,
+        SfaPolicyManage
     ];
 }
 

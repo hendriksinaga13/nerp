@@ -16,5 +16,6 @@
     <ProjectReference Include="..\NERP.Modules.Finance\NERP.Modules.Finance.csproj" />
     <ProjectReference Include="..\NERP.Modules.Warehouse\NERP.Modules.Warehouse.csproj" />
     <ProjectReference Include="..\NERP.Modules.Distribution\NERP.Modules.Distribution.csproj" />
+    <ProjectReference Include="..\NERP.Modules.SfaSync\NERP.Modules.SfaSync.csproj" />
   </ItemGroup>
 </Project>
