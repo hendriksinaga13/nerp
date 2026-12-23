@@ -122,6 +122,7 @@ public static class Program
         await RunAsyncCheck("SETUP-002: Live FirstRunSetupViewModel + ClientConfigStore -> seamless immediate Login via Desktop Core", CheckDesktopFirstRunWizardEndToEndAsync);
         RunCheck("SETUP-003: Dual-Mode Inno Setup wizard ([Components], client-config.json, NerpV3Api service, zero hardcoded secrets)", CheckDualModeInstallerContract);
         RunCheck("CLOUD-001: Hardened Cloud stack (Caddy HTTPS 80/443 only, internal-only PG16, HSTS, installer Cloud URL pre-fill)", CheckCloudStackAndInstallerPreFill);
+        RunCheck("DB-001: EF Core 8 + Npgsql runtime switch (AddNerpPostgresPersistence, HttpContextTenantContextAccessor, Postgres repos)", CheckEfCorePostgresSwitchContract);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -2768,6 +2769,24 @@ public static class Program
             "Caddyfile missing HSTS security header or reverse_proxy to api:8080.");
         AssertTrue(iss.Contains("{#DefaultServerUrl}", StringComparison.Ordinal) && ps1.Contains("/DDefaultServerUrl=", StringComparison.Ordinal),
             "Windows installer missing DefaultServerUrl Cloud pre-fill support.");
+    }
+
+    private static void CheckEfCorePostgresSwitchContract()
+    {
+        var repoRoot = FindRepoRoot();
+        var apiCsproj = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Api", "NERP.Api.csproj"));
+        var apiProgram = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Api", "Program.cs"));
+        var diExt = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Persistence.Postgres", "PostgresPersistenceServiceCollectionExtensions.cs"));
+        var pgPlat = Path.Combine(repoRoot, "src", "NERP.Persistence.Postgres", "PostgresPlatformRepository.cs");
+        var pgComp = Path.Combine(repoRoot, "src", "NERP.Persistence.Postgres", "PostgresCompliancePromotionsRepository.cs");
+
+        AssertTrue(apiCsproj.Contains("NERP.Persistence.Postgres.csproj", StringComparison.Ordinal) && apiCsproj.Contains("NERP_POSTGRES_ENABLED", StringComparison.Ordinal),
+            "NERP.Api.csproj must enable NERP.Persistence.Postgres by default.");
+        AssertTrue(apiProgram.Contains("HttpContextTenantContextAccessor", StringComparison.Ordinal) && apiProgram.Contains("AddNerpPostgresPersistence", StringComparison.Ordinal),
+            "NERP.Api/Program.cs must wire HttpContextTenantContextAccessor and AddNerpPostgresPersistence.");
+        AssertTrue(File.Exists(pgPlat) && File.Exists(pgComp), "Missing EF Core/Npgsql repository implementations.");
+        AssertTrue(diExt.Contains("AddPooledDbContextFactory<NerpPostgresDbContext>", StringComparison.Ordinal) && diExt.Contains("PostgresPlatformRepository", StringComparison.Ordinal),
+            "AddNerpPostgresPersistence must register pooled DbContextFactory and replace InMemory repositories.");
     }
 
     private static void RunCheck(string name, Action action)

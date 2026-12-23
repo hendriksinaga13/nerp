@@ -122,11 +122,25 @@ public static class Program
         builder.Services.AddSingleton<ISfaSyncRepository, InMemorySfaSyncRepository>();
         builder.Services.AddSingleton<SfaSyncService>();
 
+        builder.Services.AddHttpContextAccessor();
+        builder.Services.AddSingleton<NERP.BuildingBlocks.Application.ITenantContextAccessor, HttpContextTenantContextAccessor>();
+
         builder.Services.AddSingleton<ICompliancePromotionsRepository, InMemoryCompliancePromotionsRepository>();
         builder.Services.AddSingleton<CompliancePromotionsService>();
 
         builder.Services.AddSingleton<IIntegrationsBiRepository, InMemoryIntegrationsBiRepository>();
         builder.Services.AddSingleton<IntegrationsBiService>();
+
+        var pgConnectionString = builder.Configuration["Nerp:Database:ConnectionString"]
+            ?? builder.Configuration["NERP_DB_CONNECTION_STRING"];
+        var postgresActive = false;
+#if NERP_POSTGRES_ENABLED
+        if (!string.IsNullOrWhiteSpace(pgConnectionString))
+        {
+            NERP.Persistence.Postgres.PostgresPersistenceServiceCollectionExtensions.AddNerpPostgresPersistence(builder.Services, builder.Configuration);
+            postgresActive = true;
+        }
+#endif
 
         builder.Services.AddProblemDetails(options =>
         {
@@ -247,7 +261,8 @@ public static class Program
                 desktop = "C# WPF (MVVM)",
                 backend = "ASP.NET Core 8",
                 database = "PostgreSQL 16 (Shared Schema + FORCE RLS)",
-                orm = "EF Core + Npgsql"
+                orm = "EF Core + Npgsql",
+                persistenceMode = postgresActive ? "EF Core 8 + Npgsql (PostgreSQL 16)" : "InMemory (Set NERP_DB_CONNECTION_STRING to activate EF Core/Npgsql)"
             },
             environment = env.EnvironmentName,
             serverTimeUtc = clock.UtcNow
