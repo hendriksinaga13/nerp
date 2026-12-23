@@ -29,7 +29,7 @@ vendor-keys/
 *.sqlite
 *.log
 logs/
-data/
+/data/
 deploy/secrets/
 
 # OS
