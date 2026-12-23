@@ -21,6 +21,7 @@ public enum ConflictResolutionAction
 public static class AllowedOfflineCommands
 {
     public const string SalesVisitCheckIn = "SALES_VISIT_CHECKIN";
+    public const string OutletRegistration = "OUTLET_REGISTRATION";
     public const string DraftSalesOrder = "DRAFT_SALES_ORDER";
     public const string FieldCollectionReceipt = "FIELD_COLLECTION_RECEIPT";
     public const string ProofOfDelivery = "PROOF_OF_DELIVERY";
@@ -28,6 +29,7 @@ public static class AllowedOfflineCommands
     public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
     {
         SalesVisitCheckIn,
+        OutletRegistration,
         DraftSalesOrder,
         FieldCollectionReceipt,
         ProofOfDelivery

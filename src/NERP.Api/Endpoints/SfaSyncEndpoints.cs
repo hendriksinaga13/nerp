@@ -17,6 +17,21 @@ public static class SfaSyncEndpoints
     {
         var sfa = v1.MapGroup("/sfa");
 
+        sfa.MapGet("/policy", async (HttpContext http, SfaSyncService service, CancellationToken ct) =>
+        {
+            var principal = http.GetNerpPrincipal();
+            if (principal is null) return Problem(http, StatusCodes.Status401Unauthorized, "AUTH_REQUIRED", "Authentication is required.");
+
+            var canRead = ScopedAuthorizationEvaluator.IsAuthorized(principal, PermissionCodes.SfaSyncRead, principal.TenantId)
+                          || ScopedAuthorizationEvaluator.IsAuthorized(principal, PermissionCodes.SfaSyncSubmit, principal.TenantId);
+            if (!canRead)
+            {
+                return Problem(http, StatusCodes.Status403Forbidden, "FORBIDDEN", "Missing 'sfa:sync:read' or 'sfa:sync:submit' permission.");
+            }
+
+            return Results.Ok(await service.GetPolicyAsync(principal.TenantId, ct));
+        });
+
         sfa.MapPut("/policy", async (HttpContext http, SetSyncPolicyRequest req, SfaSyncService service, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.SfaPolicyManage, async p =>
             {

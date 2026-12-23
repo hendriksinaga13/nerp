@@ -43,6 +43,9 @@ public sealed record SyncBatchResponse(
 
 public sealed class SfaSyncService(ISfaSyncRepository repository, IClock clock)
 {
+    public Task<OfflineSyncPolicy> GetPolicyAsync(Guid tenantId, CancellationToken ct = default) =>
+        repository.GetPolicyAsync(tenantId, ct);
+
     public async Task<Result<OfflineSyncPolicy>> SetPolicyAsync(Guid tenantId, int maxOfflineGraceHours, decimal maxOfflineOrderExposure, CancellationToken ct = default)
     {
         if (maxOfflineGraceHours <= 0 || maxOfflineOrderExposure < 0m)

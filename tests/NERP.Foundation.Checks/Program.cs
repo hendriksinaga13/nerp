@@ -124,6 +124,7 @@ public static class Program
         RunCheck("CLOUD-001: Hardened Cloud stack (Caddy HTTPS 80/443 only, internal-only PG16, HSTS, installer Cloud URL pre-fill)", CheckCloudStackAndInstallerPreFill);
         RunCheck("DB-001: EF Core 8 + Npgsql runtime switch (AddNerpPostgresPersistence, HttpContextTenantContextAccessor, Postgres repos)", CheckEfCorePostgresSwitchContract);
         RunCheck("DB-002: All 12/12 domain modules wired to EF Core 8 + Npgsql + RLS module_documents & document_sequences", CheckAllTwelveModulesPostgresPersistence);
+        await RunAsyncCheck("SFA-001: Live GET /sfa/policy + 5-command sync (incl. OUTLET_REGISTRATION NOO) + Kotlin Android SFA OWASP contract", CheckSfaAndroidKotlinWave1Async);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -2826,6 +2827,69 @@ public static class Program
             "002_module_documents_and_sequences_rls.sql must enforce FORCE ROW LEVEL SECURITY on platform.document_sequences.");
         AssertTrue(portable.Contains("CREATE TABLE IF NOT EXISTS platform.module_documents", StringComparison.Ordinal),
             "deploy/nerp-v3-portable-bootstrap.sql must include platform.module_documents.");
+    }
+
+    private static async Task CheckSfaAndroidKotlinWave1Async()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("TEN_SFAW1", "SFA Wave1 Corp", "sfaadmin", "sfa@corp.test", "StrongPass#123");
+        var login = await host.LoginAsync("TEN_SFAW1", "sfaadmin", "StrongPass#123", "android-pixel-01", "Pixel Field");
+
+        // 1) Live GET /api/v1/sfa/policy
+        using (var polResp = await host.Client.SendAsync(host.AuthGet("/api/v1/sfa/policy", login.AccessToken)))
+        {
+            AssertTrue(polResp.StatusCode == HttpStatusCode.OK, $"GET /api/v1/sfa/policy failed with {(int)polResp.StatusCode}.");
+            var pol = await polResp.Content.ReadFromJsonAsync<JsonElement>();
+            AssertTrue(pol.GetProperty("maxOfflineGraceHours").GetInt32() == 24, "Expected default 24h offline grace period.");
+            AssertTrue(pol.GetProperty("maxOfflineOrderExposure").GetDecimal() == 25_000_000m, "Expected default 25M offline exposure limit.");
+        }
+
+        // 2) Live POST /api/v1/sfa/sync/batch with all 5 ADR-012 commands including OUTLET_REGISTRATION (NOO)
+        var now = DateTimeOffset.UtcNow;
+        var batchPayload = new
+        {
+            events = new object[]
+            {
+                new { clientEventId = Guid.NewGuid(), localSequence = 1L, commandType = "SALES_VISIT_CHECKIN", payloadJson = "{\"customerName\":\"Toko Maju\"}", monetaryAmount = 0m, clientCreatedAtUtc = now, hasVersionConflict = false },
+                new { clientEventId = Guid.NewGuid(), localSequence = 2L, commandType = "OUTLET_REGISTRATION", payloadJson = "{\"outletName\":\"Toko Baru Jaya\",\"ownerName\":\"Budi\"}", monetaryAmount = 0m, clientCreatedAtUtc = now, hasVersionConflict = false },
+                new { clientEventId = Guid.NewGuid(), localSequence = 3L, commandType = "DRAFT_SALES_ORDER", payloadJson = "{\"customerName\":\"Toko Maju\"}", monetaryAmount = 500_000m, clientCreatedAtUtc = now, hasVersionConflict = false },
+                new { clientEventId = Guid.NewGuid(), localSequence = 4L, commandType = "FIELD_COLLECTION_RECEIPT", payloadJson = "{\"invoiceRef\":\"INV-001\"}", monetaryAmount = 250_000m, clientCreatedAtUtc = now, hasVersionConflict = false },
+                new { clientEventId = Guid.NewGuid(), localSequence = 5L, commandType = "PROOF_OF_DELIVERY", payloadJson = "{\"manifestOrDeliveryNo\":\"DSP-001\"}", monetaryAmount = 0m, clientCreatedAtUtc = now, hasVersionConflict = false }
+            }
+        };
+
+        using (var syncResp = await host.Client.SendAsync(host.AuthPost("/api/v1/sfa/sync/batch", login.AccessToken, batchPayload)))
+        {
+            AssertTrue(syncResp.StatusCode == HttpStatusCode.OK, $"POST /api/v1/sfa/sync/batch failed with {(int)syncResp.StatusCode}.");
+            var body = await syncResp.Content.ReadFromJsonAsync<JsonElement>();
+            AssertTrue(body.GetProperty("appliedCount").GetInt32() == 5, $"Expected 5 applied SFA commands (incl. OUTLET_REGISTRATION), got {body.GetProperty("appliedCount").GetInt32()}.");
+        }
+
+        using (var healthResp = await host.Client.SendAsync(host.AuthGet($"/api/v1/sfa/health/{login.DeviceId}", login.AccessToken)))
+        {
+            AssertTrue(healthResp.StatusCode == HttpStatusCode.OK, "GET /api/v1/sfa/health/{deviceId} failed.");
+            var health = await healthResp.Content.ReadFromJsonAsync<JsonElement>();
+            AssertTrue(health.GetProperty("lastLocalSequence").GetInt64() == 5, "Expected lastLocalSequence == 5.");
+        }
+
+        // 3) Verify Kotlin Android SFA project structure & OWASP MASVS v2 security controls
+        var repoRoot = FindRepoRoot();
+        var sfaRoot = Path.Combine(repoRoot, "mobile", "nerp-sfa-android");
+        var manifest = File.ReadAllText(Path.Combine(sfaRoot, "app", "src", "main", "AndroidManifest.xml"));
+        var store = File.ReadAllText(Path.Combine(sfaRoot, "app", "src", "main", "java", "id", "nerp", "sfa", "data", "local", "SecureSessionStore.kt"));
+        var domain = File.ReadAllText(Path.Combine(sfaRoot, "app", "src", "main", "java", "id", "nerp", "sfa", "domain", "SfaDomainModels.kt"));
+        var worker = File.ReadAllText(Path.Combine(sfaRoot, "app", "src", "main", "java", "id", "nerp", "sfa", "sync", "SfaSyncWorker.kt"));
+        var mainAct = File.ReadAllText(Path.Combine(sfaRoot, "app", "src", "main", "java", "id", "nerp", "sfa", "ui", "MainActivity.kt"));
+
+        AssertTrue(manifest.Contains("android:allowBackup=\"false\"", StringComparison.Ordinal) && manifest.Contains("android:usesCleartextTraffic=\"false\"", StringComparison.Ordinal),
+            "AndroidManifest.xml must enforce allowBackup=false and usesCleartextTraffic=false (OWASP MASVS).");
+        AssertTrue(store.Contains("EncryptedSharedPreferences", StringComparison.Ordinal) && store.Contains("AES256_GCM", StringComparison.Ordinal),
+            "SecureSessionStore.kt must use EncryptedSharedPreferences + AES256_GCM.");
+        AssertTrue(domain.Contains("OUTLET_REGISTRATION", StringComparison.Ordinal) && domain.Contains("BigDecimal", StringComparison.Ordinal),
+            "SfaDomainModels.kt must include OUTLET_REGISTRATION and BigDecimal money calculations.");
+        AssertTrue(worker.Contains("NetworkType.CONNECTED", StringComparison.Ordinal) && worker.Contains("BackoffPolicy.EXPONENTIAL", StringComparison.Ordinal),
+            "SfaSyncWorker.kt must configure WorkManager with NetworkType.CONNECTED and exponential backoff.");
+        AssertTrue(mainAct.Contains("isMock", StringComparison.Ordinal), "MainActivity.kt must enforce Mock/Fake GPS detection.");
     }
 
     private static void RunCheck(string name, Action action)
