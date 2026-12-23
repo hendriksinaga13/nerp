@@ -45,6 +45,13 @@ public static class PermissionCodes
     public const string FinancePeriodReopen = "finance:period:reopen";
     public const string FinanceArPost = "finance:ar:post";
     public const string FinanceApPost = "finance:ap:post";
+    public const string WmsRead = "wms:read";
+    public const string WmsWrite = "wms:write";
+    public const string WmsExecute = "wms:execute";
+    public const string DistributionRead = "distribution:read";
+    public const string DistributionWrite = "distribution:write";
+    public const string DistributionDispatch = "distribution:dispatch";
+    public const string DistributionPod = "distribution:pod";
 
     public static readonly IReadOnlyList<string> TenantAdminDefaults =
     [
@@ -85,7 +92,14 @@ public static class PermissionCodes
         FinanceJournalReverse,
         FinancePeriodManage,
         FinanceArPost,
-        FinanceApPost
+        FinanceApPost,
+        WmsRead,
+        WmsWrite,
+        WmsExecute,
+        DistributionRead,
+        DistributionWrite,
+        DistributionDispatch,
+        DistributionPod
     ];
 }
 

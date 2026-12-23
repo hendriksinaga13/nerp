@@ -5,6 +5,7 @@ using NERP.Api.Adapters;
 using NERP.Api.Endpoints;
 using NERP.Api.Middleware;
 using NERP.Domain.Shared;
+using NERP.Modules.Distribution.Application;
 using NERP.Modules.Finance.Application;
 using NERP.Modules.Finance.Infrastructure;
 using NERP.Modules.Identity.Application;
@@ -19,6 +20,7 @@ using NERP.Modules.Procurement.Application;
 using NERP.Modules.Procurement.Infrastructure;
 using NERP.Modules.Sales.Application;
 using NERP.Modules.Sales.Infrastructure;
+using NERP.Modules.Warehouse.Application;
 
 namespace NERP.Api;
 
@@ -99,6 +101,12 @@ public static class Program
         builder.Services.AddSingleton<IFinanceRepository, InMemoryFinanceRepository>();
         builder.Services.AddSingleton<FinanceService>();
 
+        builder.Services.AddSingleton<IWarehouseRepository, InMemoryWarehouseRepository>();
+        builder.Services.AddSingleton<WarehouseService>();
+
+        builder.Services.AddSingleton<IDistributionRepository, InMemoryDistributionRepository>();
+        builder.Services.AddSingleton<DistributionService>();
+
         builder.Services.AddProblemDetails(options =>
         {
             options.CustomizeProblemDetails = ctx =>
@@ -166,9 +174,9 @@ public static class Program
         {
             product = "NERP Enterprise V3",
             service = "NERP.Api",
-            version = "3.0.0-alpha.7",
+            version = "3.0.0-alpha.8",
             architecture = "Modular Monolith",
-            modules = new[] { "NERP.Modules.Platform", "NERP.Modules.Identity", "NERP.Modules.MasterData", "NERP.Modules.Inventory", "NERP.Modules.Procurement", "NERP.Modules.Sales", "NERP.Modules.Finance" },
+            modules = new[] { "NERP.Modules.Platform", "NERP.Modules.Identity", "NERP.Modules.MasterData", "NERP.Modules.Inventory", "NERP.Modules.Procurement", "NERP.Modules.Sales", "NERP.Modules.Finance", "NERP.Modules.Warehouse", "NERP.Modules.Distribution" },
             stack = new
             {
                 desktop = "C# WPF (MVVM)",
@@ -186,6 +194,7 @@ public static class Program
         v1.MapPhase5ProcurementEndpoints();
         v1.MapPhase6SalesEndpoints();
         v1.MapPhase7FinanceEndpoints();
+        v1.MapPhase8WmsDistributionEndpoints();
 
         app.MapGet("/openapi/v1.json", () => Results.Text(OpenApiDocumentJson, "application/json"));
 

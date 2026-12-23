@@ -5,6 +5,8 @@ using System.Reflection;
 using System.Text.Json;
 using NERP.BuildingBlocks.Application;
 using NERP.Domain.Shared;
+using NERP.Modules.Distribution.Application;
+using NERP.Modules.Distribution.Domain;
 using NERP.Modules.Finance.Application;
 using NERP.Modules.Finance.Domain;
 using NERP.Modules.Identity.Application;
@@ -16,6 +18,7 @@ using NERP.Modules.Platform.Application;
 using NERP.Modules.Procurement.Application;
 using NERP.Modules.Sales.Application;
 using NERP.Modules.Sales.Domain;
+using NERP.Modules.Warehouse.Application;
 
 namespace NERP.Foundation.Checks;
 
@@ -26,7 +29,7 @@ public static class Program
 
     public static async Task<int> Main()
     {
-        Console.WriteLine("=== NERP Enterprise V3 — Phase 1..7 Verification Suite ===");
+        Console.WriteLine("=== NERP Enterprise V3 — Phase 1..8 Verification Suite ===");
 
         // Architecture, Domain & SQL Checks
         RunCheck("ARCH-001: NERP.Domain.Shared has zero AspNetCore/EFCore/WPF/Api references", CheckDomainIsolation);
@@ -38,6 +41,7 @@ public static class Program
         RunCheck("ARCH-007: Procurement module is strictly decoupled from Platform, Identity, MasterData, Inventory, Api, and Worker", CheckProcurementDecoupling);
         RunCheck("ARCH-008: Sales module is strictly decoupled from all other domain modules, Api, and Worker", CheckSalesDecoupling);
         RunCheck("ARCH-009: Finance module is strictly decoupled from all other domain modules, Api, and Worker", CheckFinanceDecoupling);
+        RunCheck("ARCH-010: Warehouse & Distribution modules are strictly decoupled from each other and all other modules", CheckWmsDistributionDecoupling);
         RunCheck("DOM-001: Money enforces same currency and decimal precision", CheckMoneyInvariants);
         RunCheck("DOM-002: PagedRequest caps MaxPageSize and enforces sort allowlist", CheckPagedRequestInvariants);
         RunCheck("DOM-003: OutboxMessage preserves tenant and correlation identity", CheckOutboxMessageContract);
@@ -48,8 +52,9 @@ public static class Program
         RunCheck("SQL-004: PostgreSQL Procurement migration enforces fail-closed RLS and decimal-only money", CheckProcurementSqlScript);
         RunCheck("SQL-005: PostgreSQL Sales migration enforces fail-closed RLS and decimal-only money", CheckSalesSqlScript);
         RunCheck("SQL-006: PostgreSQL Finance migration enforces fail-closed RLS and append-only GL triggers", CheckFinanceSqlScript);
+        RunCheck("SQL-007: PostgreSQL WMS & Distribution migrations enforce fail-closed RLS", CheckWmsDistributionSqlScripts);
 
-        // Live HTTP Integration Checks (Phase 1..7)
+        // Live HTTP Integration Checks (Phase 1..8)
         await RunAsyncCheck("API-001: Live HTTP /live, /ready, /health, /api/v1/system/info, /openapi/v1.json + CorrelationId", CheckPhase1ApiAsync);
         await RunAsyncCheck("SEC-002: Cross-tenant isolation + X-Tenant-Id header spoof rejection (403) + audit redaction", CheckCrossTenantAndSpoofingAsync);
         await RunAsyncCheck("SEC-003: Scoped RBAC permission & branch escalation denial (403)", CheckScopedRbacEscalationAsync);
@@ -71,6 +76,9 @@ public static class Program
         await RunAsyncCheck("FIN-001: Unbalanced journal rejected (400), closed period blocks posting (409), unauthorized reopen (403), finance:period:reopen succeeds + append-only Reversal", CheckFinancePeriodAndJournalInvariantsAsync);
         await RunAsyncCheck("FIN-002: AR Invoice + partial AR Receipt + over-allocation (409), AP Bill + AP Payment -> Subledger-to-GL Reconciliation (AR & AP)", CheckFinanceSubledgerAndReconciliationAsync);
         await RunAsyncCheck("FIN-003: Trial Balance (Dr==Cr), Profit & Loss (exact NetIncome), Balance Sheet (Assets==Liabilities+Equity) + Cross-tenant Finance isolation", CheckFinanceStatementsAndIsolationAsync);
+        await RunAsyncCheck("WMS-001: Bin Putaway with scan verification (mismatch 409) + FEFO Pick allocation (earliest expiry first) + Packing Slip", CheckWmsFefoPutawayPickPackAsync);
+        await RunAsyncCheck("WMS-002: Cycle Count variance calculation + Cross-tenant WMS isolation", CheckWmsCycleCountAndIsolationAsync);
+        await RunAsyncCheck("DIST-001: Fleet capacity overload blocked (409) -> Valid Dispatch Manifest -> POD (Delivered + PartialRejected) + Outbox", CheckDistributionFleetAndPodAsync);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -1338,6 +1346,146 @@ public static class Program
         // Cross-tenant isolation: Tenant 4 sees 0 journals for Tenant 3's legalEntityId
         using var t4Journals = await host.Client.SendAsync(host.AuthGet($"/api/v1/finance/journals?legalEntityId={leId}", admin4.AccessToken));
         AssertTrue((await t4Journals.Content.ReadFromJsonAsync<JsonElement>()).GetArrayLength() == 0, "CROSS-TENANT LEAK: Tenant 4 saw Tenant 3 GL journals!");
+    }
+
+    private static void CheckWmsDistributionDecoupling()
+    {
+        var wmsRefs = typeof(WarehouseService).Assembly.GetReferencedAssemblies().Select(a => a.Name ?? string.Empty).ToArray();
+        AssertTrue(!wmsRefs.Any(r => r.StartsWith("NERP.Modules.", StringComparison.Ordinal)), "Warehouse must not reference any other module.");
+        AssertTrue(!wmsRefs.Contains("NERP.Api") && !wmsRefs.Contains("NERP.Worker"), "Warehouse must not reference Api or Worker.");
+
+        var distRefs = typeof(DistributionService).Assembly.GetReferencedAssemblies().Select(a => a.Name ?? string.Empty).ToArray();
+        AssertTrue(!distRefs.Any(r => r.StartsWith("NERP.Modules.", StringComparison.Ordinal)), "Distribution must not reference any other module.");
+        AssertTrue(!distRefs.Contains("NERP.Api") && !distRefs.Contains("NERP.Worker"), "Distribution must not reference Api or Worker.");
+    }
+
+    private static void CheckWmsDistributionSqlScripts()
+    {
+        var repoRoot = FindRepoRoot();
+        var wmsSql = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Modules.Warehouse", "Persistence", "Migrations", "001_wms_schema_and_rls.sql"));
+        var distSql = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Modules.Distribution", "Persistence", "Migrations", "001_distribution_schema_and_rls.sql"));
+        AssertTrue(wmsSql.Contains("ENABLE ROW LEVEL SECURITY", StringComparison.Ordinal) && wmsSql.Contains("FORCE ROW LEVEL SECURITY", StringComparison.Ordinal), "WMS SQL missing RLS.");
+        AssertTrue(distSql.Contains("ENABLE ROW LEVEL SECURITY", StringComparison.Ordinal) && distSql.Contains("FORCE ROW LEVEL SECURITY", StringComparison.Ordinal), "Distribution SQL missing RLS.");
+    }
+
+    private static async Task CheckWmsFefoPutawayPickPackAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DIST-W1", "PT WMS 1", "admin_w1", "w1@dist.id", "WmsStrongPass!2026");
+        var admin = await host.LoginAsync("DIST-W1", "admin_w1", "WmsStrongPass!2026", "dev-w1", "W1 WPF");
+
+        var whId = Guid.NewGuid();
+        var prodId = Guid.NewGuid();
+
+        var binA = await host.PostAndGetIdAsync("/api/v1/wms/bins", admin.AccessToken, new { warehouseId = whId, zoneCode = "Z1", binCode = "A-01" });
+        var binB = await host.PostAndGetIdAsync("/api/v1/wms/bins", admin.AccessToken, new { warehouseId = whId, zoneCode = "Z1", binCode = "B-01" });
+
+        // Putaway LATER expiry into binA (2027-06-01, qty 10), EARLIER expiry into binB (2027-01-15, qty 5)
+        var putA = await host.PostAndGetIdAsync("/api/v1/wms/putaway", admin.AccessToken, new { warehouseId = whId, targetBinId = binA, productId = prodId, lotNo = "LOT-LATER", expiryDate = "2027-06-01", qty = 10m });
+        // Wrong bin scan -> 409 Conflict!
+        using var badScan = await host.Client.SendAsync(host.AuthPost($"/api/v1/wms/putaway/{putA}/confirm", admin.AccessToken, new { scannedBinCode = "WRONG-BIN" }));
+        AssertTrue(badScan.StatusCode == HttpStatusCode.Conflict, "Wrong bin scan must return 409.");
+        using var okPutA = await host.Client.SendAsync(host.AuthPost($"/api/v1/wms/putaway/{putA}/confirm", admin.AccessToken, new { scannedBinCode = "A-01" }));
+        AssertTrue(okPutA.StatusCode == HttpStatusCode.OK, "Putaway A confirm failed.");
+
+        var putB = await host.PostAndGetIdAsync("/api/v1/wms/putaway", admin.AccessToken, new { warehouseId = whId, targetBinId = binB, productId = prodId, lotNo = "LOT-EARLY", expiryDate = "2027-01-15", qty = 5m });
+        using var okPutB = await host.Client.SendAsync(host.AuthPost($"/api/v1/wms/putaway/{putB}/confirm", admin.AccessToken, new { scannedBinCode = "B-01" }));
+        AssertTrue(okPutB.StatusCode == HttpStatusCode.OK, "Putaway B confirm failed.");
+
+        // FEFO Pick 7 units -> MUST allocate 5 from B-01 (LOT-EARLY) FIRST, then 2 from A-01 (LOT-LATER)!
+        using var pickResp = await host.Client.SendAsync(host.AuthPost("/api/v1/wms/picks", admin.AccessToken, new { warehouseId = whId, sourceDocId = "DO-001", productId = prodId, requestedQty = 7m }));
+        AssertTrue(pickResp.StatusCode == HttpStatusCode.Created, "FEFO pick creation failed.");
+        var pickJson = await pickResp.Content.ReadFromJsonAsync<JsonElement>();
+        var pickId = pickJson.GetProperty("id").GetGuid();
+        var allocs = pickJson.GetProperty("allocations");
+        AssertTrue(allocs.GetArrayLength() == 2 && allocs[0].GetProperty("binCode").GetString() == "B-01" && allocs[0].GetProperty("allocatedQty").GetDecimal() == 5m,
+            "FEFO allocation order violated (must pick B-01 LOT-EARLY first)!");
+
+        // Confirm pick with scanned bins -> Create Packing Slip
+        using var confPick = await host.Client.SendAsync(host.AuthPost($"/api/v1/wms/picks/{pickId}/confirm", admin.AccessToken, new { scannedBinCodes = new[] { "B-01", "A-01" } }));
+        AssertTrue(confPick.StatusCode == HttpStatusCode.OK, "Pick confirm failed.");
+
+        var packId = await host.PostAndGetIdAsync("/api/v1/wms/packing-slips", admin.AccessToken, new { pickTaskId = pickId, packageCode = "PKG-001", grossWeightKg = 35.5m, volumeM3 = 0.8m });
+        AssertTrue(packId != Guid.Empty, "Packing slip creation failed.");
+    }
+
+    private static async Task CheckWmsCycleCountAndIsolationAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DIST-W2", "PT WMS 2", "admin_w2", "w2@dist.id", "Wms2StrongPass!2026");
+        await host.ProvisionTenantAsync("DIST-W3", "PT WMS 3", "admin_w3", "w3@dist.id", "Wms3StrongPass!2026");
+        var admin2 = await host.LoginAsync("DIST-W2", "admin_w2", "Wms2StrongPass!2026", "dev-w2", "W2 WPF");
+        var admin3 = await host.LoginAsync("DIST-W3", "admin_w3", "Wms3StrongPass!2026", "dev-w3", "W3 WPF");
+
+        var whId = Guid.NewGuid();
+        var prodId = Guid.NewGuid();
+        var binId = await host.PostAndGetIdAsync("/api/v1/wms/bins", admin2.AccessToken, new { warehouseId = whId, zoneCode = "Z2", binCode = "C-01" });
+        var putId = await host.PostAndGetIdAsync("/api/v1/wms/putaway", admin2.AccessToken, new { warehouseId = whId, targetBinId = binId, productId = prodId, lotNo = "L1", expiryDate = (string?)null, qty = 10m });
+        await host.Client.SendAsync(host.AuthPost($"/api/v1/wms/putaway/{putId}/confirm", admin2.AccessToken, new { scannedBinCode = "C-01" }));
+
+        using var ccResp = await host.Client.SendAsync(host.AuthPost("/api/v1/wms/cycle-counts", admin2.AccessToken, new { warehouseId = whId, binId, productId = prodId, lotNo = "L1", countedQty = 8m }));
+        AssertTrue(ccResp.StatusCode == HttpStatusCode.Created, "Cycle count failed.");
+        AssertTrue((await ccResp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("varianceQty").GetDecimal() == -2m, "Expected cycle count variance -2.");
+
+        // Cross-tenant isolation: Tenant 3 sees 0 bin stocks for Tenant 2's warehouse/product
+        using var t3Stocks = await host.Client.SendAsync(host.AuthGet($"/api/v1/wms/bin-stocks?warehouseId={whId}&productId={prodId}", admin3.AccessToken));
+        AssertTrue((await t3Stocks.Content.ReadFromJsonAsync<JsonElement>()).GetArrayLength() == 0, "CROSS-TENANT LEAK: Tenant 3 saw Tenant 2 WMS bin stocks!");
+    }
+
+    private static async Task CheckDistributionFleetAndPodAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DIST-L1", "PT Logistics 1", "admin_l1", "l1@dist.id", "LogStrongPass!2026");
+        var admin = await host.LoginAsync("DIST-L1", "admin_l1", "LogStrongPass!2026", "dev-l1", "L1 WPF");
+
+        var whId = Guid.NewGuid();
+        var vehicleId = await host.PostAndGetIdAsync("/api/v1/distribution/vehicles", admin.AccessToken, new { plateNumber = "B 1234 NRP", vehicleType = "Box Truck", maxWeightKg = 1000m, maxVolumeM3 = 10m });
+        var routeId = await host.PostAndGetIdAsync("/api/v1/distribution/routes", admin.AccessToken, new { code = "JKT-SOUTH", name = "Jakarta Selatan", territoryCode = "JKT-S" });
+        var do1 = Guid.NewGuid();
+        var do2 = Guid.NewGuid();
+
+        // Overload vehicle (1200kg > 1000kg) -> 409 Conflict!
+        using var overload = await host.Client.SendAsync(host.AuthPost("/api/v1/distribution/manifests", admin.AccessToken, new
+        {
+            warehouseId = whId, vehicleId, routeId, driverName = "Budi",
+            stops = new[] { new { deliveryOrderId = do1, customerName = "Toko A", weightKg = 1200m, volumeM3 = 4m } }
+        }));
+        AssertTrue(overload.StatusCode == HttpStatusCode.Conflict, "Overloaded vehicle manifest must return 409.");
+
+        // Valid manifest (800kg, 6m3) -> 201 Created
+        var manifestId = await host.PostAndGetIdAsync("/api/v1/distribution/manifests", admin.AccessToken, new
+        {
+            warehouseId = whId, vehicleId, routeId, driverName = "Budi",
+            stops = new[]
+            {
+                new { deliveryOrderId = do1, customerName = "Toko A", weightKg = 500m, volumeM3 = 3.5m },
+                new { deliveryOrderId = do2, customerName = "Toko B", weightKg = 300m, volumeM3 = 2.5m }
+            }
+        });
+
+        // POD #1: Delivered with recipient name
+        using var pod1 = await host.Client.SendAsync(host.AuthPost($"/api/v1/distribution/manifests/{manifestId}/pod", admin.AccessToken, new
+        {
+            deliveryOrderId = do1, status = (int)PodStatus.Delivered, recipientName = "Ibu Sari"
+        }));
+        AssertTrue(pod1.StatusCode == HttpStatusCode.Created, "POD #1 failed.");
+
+        // POD #2: PartialRejected without reason -> 400; with reason -> 201
+        using var pod2Bad = await host.Client.SendAsync(host.AuthPost($"/api/v1/distribution/manifests/{manifestId}/pod", admin.AccessToken, new
+        {
+            deliveryOrderId = do2, status = (int)PodStatus.PartialRejected, recipientName = "Pak Joko"
+        }));
+        AssertTrue(pod2Bad.StatusCode == HttpStatusCode.BadRequest, "PartialRejected POD without reason must return 400.");
+
+        using var pod2Ok = await host.Client.SendAsync(host.AuthPost($"/api/v1/distribution/manifests/{manifestId}/pod", admin.AccessToken, new
+        {
+            deliveryOrderId = do2, status = (int)PodStatus.PartialRejected, recipientName = "Pak Joko", rejectionReason = "1 box wet"
+        }));
+        AssertTrue(pod2Ok.StatusCode == HttpStatusCode.Created, "POD #2 failed.");
+
+        // Verify 2 distribution.pod.recorded outbox events
+        using var outbox = await host.Client.SendAsync(host.AuthGet("/api/v1/distribution/outbox", admin.AccessToken));
+        AssertTrue((await outbox.Content.ReadFromJsonAsync<JsonElement>()).GetArrayLength() == 2, "Expected 2 Distribution POD outbox events.");
     }
 
     private static string FindRepoRoot()
