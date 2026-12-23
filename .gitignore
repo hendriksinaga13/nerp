@@ -35,3 +35,7 @@ deploy/secrets/
 # OS
 .DS_Store
 Thumbs.db
+
+# Build & installer packaging outputs
+artifacts/
+*.pfx

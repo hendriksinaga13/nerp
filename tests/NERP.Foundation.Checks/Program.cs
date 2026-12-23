@@ -106,6 +106,7 @@ public static class Program
         await RunAsyncCheck("DESK-002: Desktop Login (/ready TestConnection) + RBAC Sidebar + Multi-Tab Workspace + Re-Login preserves open tabs", CheckDesktopShellLoginAndTabsAsync);
         await RunAsyncCheck("DESK-003: Desktop MasterData + Indonesia Tax (DPP Nilai Lain 11/12) + Coretax CSV/XML + A4 Print Preview", CheckDesktopMasterDataAndTaxAsync);
         await RunAsyncCheck("DESK-004: Desktop ProblemDetails CorrelationId Banner + Sensitive Action Mandatory Reason Modal", CheckDesktopErrorBannerAndReasonModalAsync);
+        RunCheck("PKG-001: Windows Inno Setup installer script, self-contained win-x64 build script, optional signing & SHA-256 checksum contract", CheckWindowsInstallerPackaging);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -2285,6 +2286,30 @@ public static class Program
         shell.SensitiveActionModal.Reason = "Approved by Branch Manager ticket #402";
         AssertTrue(await shell.SensitiveActionModal.ConfirmAsync(), "Modal should accept valid audit reason.");
         AssertTrue(!shell.SensitiveActionModal.IsOpen && capturedReason == "Approved by Branch Manager ticket #402", "Audit reason callback not executed.");
+    }
+
+    private static void CheckWindowsInstallerPackaging()
+    {
+        var repoRoot = FindRepoRoot();
+        var issPath = Path.Combine(repoRoot, "installer", "windows", "NERP.Desktop.Wpf.iss");
+        var ps1Path = Path.Combine(repoRoot, "scripts", "build-windows-installer.ps1");
+        var ciPath = Path.Combine(repoRoot, ".github", "workflows", "windows-installer.yml");
+        var guidePath = Path.Combine(repoRoot, "docs", "ops", "WINDOWS_INSTALLER_GUIDE.md");
+
+        AssertTrue(File.Exists(issPath), "Missing Inno Setup script NERP.Desktop.Wpf.iss.");
+        AssertTrue(File.Exists(ps1Path), "Missing PowerShell build script build-windows-installer.ps1.");
+        AssertTrue(File.Exists(ciPath), "Missing GitHub Actions workflow windows-installer.yml.");
+        AssertTrue(File.Exists(guidePath), "Missing WINDOWS_INSTALLER_GUIDE.md.");
+
+        var iss = File.ReadAllText(issPath);
+        AssertTrue(iss.Contains("Compression=lzma2", StringComparison.Ordinal), "Inno Setup missing lzma2 compression.");
+        AssertTrue(iss.Contains("NERP.Desktop.Wpf.exe", StringComparison.Ordinal), "Inno Setup missing WPF exe reference.");
+        AssertTrue(iss.Contains("PrivilegesRequired=lowest", StringComparison.Ordinal), "Inno Setup should support non-admin per-user install.");
+
+        var ps1 = File.ReadAllText(ps1Path);
+        AssertTrue(ps1.Contains("--self-contained true", StringComparison.Ordinal), "Build script must publish self-contained runtime.");
+        AssertTrue(ps1.Contains("NERP_CODESIGN_PFX", StringComparison.Ordinal), "Build script must read code signing cert from env var.");
+        AssertTrue(ps1.Contains("Get-FileHash", StringComparison.Ordinal) && ps1.Contains("SHA256", StringComparison.Ordinal), "Build script must generate SHA-256 checksum.");
     }
 
     private static void RunCheck(string name, Action action)
