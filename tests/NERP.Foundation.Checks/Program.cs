@@ -5,6 +5,8 @@ using System.Reflection;
 using System.Text.Json;
 using NERP.BuildingBlocks.Application;
 using NERP.Domain.Shared;
+using NERP.Modules.Finance.Application;
+using NERP.Modules.Finance.Domain;
 using NERP.Modules.Identity.Application;
 using NERP.Modules.Identity.Domain;
 using NERP.Modules.Inventory.Application;
@@ -24,7 +26,7 @@ public static class Program
 
     public static async Task<int> Main()
     {
-        Console.WriteLine("=== NERP Enterprise V3 — Phase 1..6 Verification Suite ===");
+        Console.WriteLine("=== NERP Enterprise V3 — Phase 1..7 Verification Suite ===");
 
         // Architecture, Domain & SQL Checks
         RunCheck("ARCH-001: NERP.Domain.Shared has zero AspNetCore/EFCore/WPF/Api references", CheckDomainIsolation);
@@ -35,6 +37,7 @@ public static class Program
         RunCheck("ARCH-006: Inventory module is strictly decoupled from Platform, Identity, MasterData, Api, and Worker", CheckInventoryDecoupling);
         RunCheck("ARCH-007: Procurement module is strictly decoupled from Platform, Identity, MasterData, Inventory, Api, and Worker", CheckProcurementDecoupling);
         RunCheck("ARCH-008: Sales module is strictly decoupled from all other domain modules, Api, and Worker", CheckSalesDecoupling);
+        RunCheck("ARCH-009: Finance module is strictly decoupled from all other domain modules, Api, and Worker", CheckFinanceDecoupling);
         RunCheck("DOM-001: Money enforces same currency and decimal precision", CheckMoneyInvariants);
         RunCheck("DOM-002: PagedRequest caps MaxPageSize and enforces sort allowlist", CheckPagedRequestInvariants);
         RunCheck("DOM-003: OutboxMessage preserves tenant and correlation identity", CheckOutboxMessageContract);
@@ -44,8 +47,9 @@ public static class Program
         RunCheck("SQL-003: PostgreSQL Inventory migration enforces fail-closed RLS and append-only ledger trigger", CheckInventorySqlScript);
         RunCheck("SQL-004: PostgreSQL Procurement migration enforces fail-closed RLS and decimal-only money", CheckProcurementSqlScript);
         RunCheck("SQL-005: PostgreSQL Sales migration enforces fail-closed RLS and decimal-only money", CheckSalesSqlScript);
+        RunCheck("SQL-006: PostgreSQL Finance migration enforces fail-closed RLS and append-only GL triggers", CheckFinanceSqlScript);
 
-        // Live HTTP Integration Checks (Phase 1..6)
+        // Live HTTP Integration Checks (Phase 1..7)
         await RunAsyncCheck("API-001: Live HTTP /live, /ready, /health, /api/v1/system/info, /openapi/v1.json + CorrelationId", CheckPhase1ApiAsync);
         await RunAsyncCheck("SEC-002: Cross-tenant isolation + X-Tenant-Id header spoof rejection (403) + audit redaction", CheckCrossTenantAndSpoofingAsync);
         await RunAsyncCheck("SEC-003: Scoped RBAC permission & branch escalation denial (403)", CheckScopedRbacEscalationAsync);
@@ -64,6 +68,9 @@ public static class Program
         await RunAsyncCheck("SALES-001: Quotation expiry (409), single-use SQ->SO conversion (409), authoritative pricing & discount approval", CheckSalesQuotationAndDiscountAsync);
         await RunAsyncCheck("SALES-002: Credit Hold (exceeds CreditLimit) -> unauthorized release (403) -> sales:credit:override releases & reserves -> Cancel releases reserve", CheckSalesCreditHoldAndCancelAsync);
         await RunAsyncCheck("SALES-003: Partial DO #1+#2 (releases reserve + deducts OnHand), over-delivery (409), Invoice over-bill (409), Sales Return (Restock+Damaged) + AR Outbox + Tenant Isolation", CheckSalesDeliveryInvoiceReturnAsync);
+        await RunAsyncCheck("FIN-001: Unbalanced journal rejected (400), closed period blocks posting (409), unauthorized reopen (403), finance:period:reopen succeeds + append-only Reversal", CheckFinancePeriodAndJournalInvariantsAsync);
+        await RunAsyncCheck("FIN-002: AR Invoice + partial AR Receipt + over-allocation (409), AP Bill + AP Payment -> Subledger-to-GL Reconciliation (AR & AP)", CheckFinanceSubledgerAndReconciliationAsync);
+        await RunAsyncCheck("FIN-003: Trial Balance (Dr==Cr), Profit & Loss (exact NetIncome), Balance Sheet (Assets==Liabilities+Equity) + Cross-tenant Finance isolation", CheckFinanceStatementsAndIsolationAsync);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -1122,6 +1129,215 @@ public static class Program
         // Cross-tenant isolation: Tenant 4 sees 0 orders from Tenant 3
         using var t4Orders = await host.Client.SendAsync(host.AuthGet("/api/v1/sales/orders", admin4.AccessToken));
         AssertTrue((await t4Orders.Content.ReadFromJsonAsync<JsonElement>()).GetArrayLength() == 0, "CROSS-TENANT LEAK: Tenant 4 saw Tenant 3 Sales Orders!");
+    }
+
+    private static void CheckFinanceDecoupling()
+    {
+        var refs = typeof(FinanceService).Assembly.GetReferencedAssemblies().Select(a => a.Name ?? string.Empty).ToArray();
+        AssertTrue(!refs.Contains("NERP.Modules.Platform"), "Finance must not reference Platform.");
+        AssertTrue(!refs.Contains("NERP.Modules.Identity"), "Finance must not reference Identity.");
+        AssertTrue(!refs.Contains("NERP.Modules.MasterData"), "Finance must not reference MasterData.");
+        AssertTrue(!refs.Contains("NERP.Modules.Inventory"), "Finance must not reference Inventory.");
+        AssertTrue(!refs.Contains("NERP.Modules.Procurement"), "Finance must not reference Procurement.");
+        AssertTrue(!refs.Contains("NERP.Modules.Sales"), "Finance must not reference Sales.");
+        AssertTrue(!refs.Contains("NERP.Api"), "Finance must not reference Api.");
+        AssertTrue(!refs.Contains("NERP.Worker"), "Finance must not reference Worker.");
+    }
+
+    private static void CheckFinanceSqlScript()
+    {
+        var repoRoot = FindRepoRoot();
+        var sql = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Modules.Finance", "Persistence", "Migrations", "001_finance_schema_and_rls.sql"));
+        AssertTrue(sql.Contains("ENABLE ROW LEVEL SECURITY", StringComparison.Ordinal), "Finance SQL missing ENABLE RLS.");
+        AssertTrue(sql.Contains("FORCE ROW LEVEL SECURITY", StringComparison.Ordinal), "Finance SQL missing FORCE RLS.");
+        AssertTrue(sql.Contains("app.current_tenant_id", StringComparison.Ordinal), "Finance SQL missing app.current_tenant_id.");
+        AssertTrue(sql.Contains("prevent_journal_entry_mutation", StringComparison.Ordinal), "Finance SQL missing append-only GL trigger.");
+    }
+
+    private static async Task<(Guid LeId, Guid PeriodId, Guid CashAcc, Guid ArAcc, Guid ApAcc, Guid EquityAcc, Guid RevAcc, Guid ExpAcc, Guid CashBankId)> SeedFinanceCoaAsync(TestApiHost host, string token)
+    {
+        var leId = Guid.NewGuid();
+        var periodId = await host.PostAndGetIdAsync("/api/v1/finance/periods", token, new
+        {
+            legalEntityId = leId, code = "2026-FY",
+            startDateUtc = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            endDateUtc = new DateTimeOffset(2026, 12, 31, 23, 59, 59, TimeSpan.Zero)
+        });
+
+        var cashAcc = await host.PostAndGetIdAsync("/api/v1/finance/accounts", token, new { legalEntityId = leId, code = "1101", name = "Kas & Bank", accountType = (int)AccountType.Asset });
+        var arAcc = await host.PostAndGetIdAsync("/api/v1/finance/accounts", token, new { legalEntityId = leId, code = "1201", name = "Piutang Usaha", accountType = (int)AccountType.Asset });
+        var apAcc = await host.PostAndGetIdAsync("/api/v1/finance/accounts", token, new { legalEntityId = leId, code = "2101", name = "Hutang Usaha", accountType = (int)AccountType.Liability });
+        var equityAcc = await host.PostAndGetIdAsync("/api/v1/finance/accounts", token, new { legalEntityId = leId, code = "3101", name = "Modal Disetor", accountType = (int)AccountType.Equity });
+        var revAcc = await host.PostAndGetIdAsync("/api/v1/finance/accounts", token, new { legalEntityId = leId, code = "4101", name = "Pendapatan Penjualan", accountType = (int)AccountType.Revenue });
+        var expAcc = await host.PostAndGetIdAsync("/api/v1/finance/accounts", token, new { legalEntityId = leId, code = "5101", name = "Beban Operasional", accountType = (int)AccountType.Expense });
+
+        var cashBankId = await host.PostAndGetIdAsync("/api/v1/finance/cash-bank", token, new { legalEntityId = leId, glAccountId = cashAcc, code = "BCA-OPS", name = "BCA Operasional", currencyCode = "IDR" });
+        return (leId, periodId, cashAcc, arAcc, apAcc, equityAcc, revAcc, expAcc, cashBankId);
+    }
+
+    private static async Task CheckFinancePeriodAndJournalInvariantsAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DIST-F1", "PT Finance 1", "admin_f1", "f1@dist.id", "Fin1StrongPass!2026");
+        var admin = await host.LoginAsync("DIST-F1", "admin_f1", "Fin1StrongPass!2026", "dev-f1", "F1 WPF");
+        var (leId, periodId, cashAcc, _, _, equityAcc, _, _, _) = await SeedFinanceCoaAsync(host, admin.AccessToken);
+        var postDate = new DateTimeOffset(2026, 6, 15, 0, 0, 0, TimeSpan.Zero);
+
+        // 1. Unbalanced journal -> 400 Bad Request
+        using var unbal = await host.Client.SendAsync(host.AuthPost("/api/v1/finance/journals", admin.AccessToken, new
+        {
+            legalEntityId = leId, postingDateUtc = postDate, currencyCode = "IDR", description = "Unbalanced", sourceDocType = "MANUAL", sourceDocId = "M1",
+            idempotencyKey = "jv-unbal",
+            lines = new[] { new { accountId = cashAcc, debitAmount = 1000m, creditAmount = 0m }, new { accountId = equityAcc, debitAmount = 0m, creditAmount = 900m } }
+        }));
+        AssertTrue(unbal.StatusCode == HttpStatusCode.BadRequest, "Unbalanced journal must return 400.");
+
+        // 2. Balanced journal -> 201 Created
+        var jvId = await host.PostAndGetIdAsync("/api/v1/finance/journals", admin.AccessToken, new
+        {
+            legalEntityId = leId, postingDateUtc = postDate, currencyCode = "IDR", description = "Modal Awal", sourceDocType = "CAPITAL", sourceDocId = "CAP-1",
+            idempotencyKey = "jv-cap-1",
+            lines = new[] { new { accountId = cashAcc, debitAmount = 10_000_000m, creditAmount = 0m }, new { accountId = equityAcc, debitAmount = 0m, creditAmount = 10_000_000m } }
+        });
+
+        // 3. Close period -> posting into closed period returns 409 Conflict!
+        using var closeResp = await host.Client.SendAsync(host.AuthPost($"/api/v1/finance/periods/{periodId}/close", admin.AccessToken, new { }));
+        AssertTrue(closeResp.StatusCode == HttpStatusCode.OK, "Close period failed.");
+
+        using var closedPost = await host.Client.SendAsync(host.AuthPost("/api/v1/finance/journals", admin.AccessToken, new
+        {
+            legalEntityId = leId, postingDateUtc = postDate, currencyCode = "IDR", description = "Blocked", sourceDocType = "MANUAL", sourceDocId = "M2",
+            idempotencyKey = "jv-closed",
+            lines = new[] { new { accountId = cashAcc, debitAmount = 500m, creditAmount = 0m }, new { accountId = equityAcc, debitAmount = 0m, creditAmount = 500m } }
+        }));
+        AssertTrue(closedPost.StatusCode == HttpStatusCode.Conflict, "Posting to closed period must return 409.");
+
+        // 4. Unauthorized reopen (admin lacks explicit finance:period:reopen) -> 403 Forbidden
+        using var denyReopen = await host.Client.SendAsync(host.AuthPost($"/api/v1/finance/periods/{periodId}/reopen", admin.AccessToken, new { reason = "Audit adjustment" }));
+        AssertTrue(denyReopen.StatusCode == HttpStatusCode.Forbidden, "Unauthorized period reopen must return 403.");
+
+        // 5. Controller with finance:period:reopen reopens -> append-only Reversal succeeds!
+        using var createCtrl = await host.Client.SendAsync(host.AuthPost("/api/v1/iam/users", admin.AccessToken, new
+        {
+            username = "fin_ctrl", email = "ctrl@dist.id", password = "CtrlStrongPass!2026", roleCode = "CONTROLLER",
+            permissions = new[] { PermissionCodes.FinancePeriodReopen, PermissionCodes.FinanceJournalReverse }
+        }));
+        AssertTrue(createCtrl.StatusCode == HttpStatusCode.Created, "Create controller failed.");
+        var ctrl = await host.LoginAsync("DIST-F1", "fin_ctrl", "CtrlStrongPass!2026", "dev-ctrl", "CTRL WPF");
+
+        using var okReopen = await host.Client.SendAsync(host.AuthPost($"/api/v1/finance/periods/{periodId}/reopen", ctrl.AccessToken, new { reason = "Audit adjustment #42" }));
+        AssertTrue(okReopen.StatusCode == HttpStatusCode.OK, "Authorized period reopen failed.");
+
+        using var revResp = await host.Client.SendAsync(host.AuthPost($"/api/v1/finance/journals/{jvId}/reverse", ctrl.AccessToken, new
+        {
+            reversalDateUtc = postDate, reason = "Duplicate entry", idempotencyKey = "jv-rev-1"
+        }));
+        AssertTrue(revResp.StatusCode == HttpStatusCode.Created, "Append-only journal reversal failed.");
+    }
+
+    private static async Task CheckFinanceSubledgerAndReconciliationAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DIST-F2", "PT Finance 2", "admin_f2", "f2@dist.id", "Fin2StrongPass!2026");
+        var admin = await host.LoginAsync("DIST-F2", "admin_f2", "Fin2StrongPass!2026", "dev-f2", "F2 WPF");
+        var (leId, _, _, arAcc, apAcc, _, revAcc, expAcc, cbId) = await SeedFinanceCoaAsync(host, admin.AccessToken);
+        var postDate = new DateTimeOffset(2026, 6, 15, 0, 0, 0, TimeSpan.Zero);
+
+        // AR Invoice 5,000,000 -> Partial Receipt 3,000,000 (Open = 2,000,000) -> Over-allocation 2,500,000 fails 409!
+        var arId = await host.PostAndGetIdAsync("/api/v1/finance/ar/invoices", admin.AccessToken, new
+        {
+            legalEntityId = leId, customerId = Guid.NewGuid(), arControlAccountId = arAcc, revenueAccountId = revAcc,
+            sourceDocNo = "INV-2026-000001", totalAmount = 5_000_000m, currencyCode = "IDR", postingDateUtc = postDate, idempotencyKey = "ar-1"
+        });
+
+        using var arPay = await host.Client.SendAsync(host.AuthPost("/api/v1/finance/settlements", admin.AccessToken, new
+        {
+            subledgerDocumentId = arId, cashBankAccountId = cbId, amount = 3_000_000m, postingDateUtc = postDate, idempotencyKey = "ar-rcpt-1"
+        }));
+        AssertTrue(arPay.StatusCode == HttpStatusCode.Created, "AR partial receipt failed.");
+
+        using var arOver = await host.Client.SendAsync(host.AuthPost("/api/v1/finance/settlements", admin.AccessToken, new
+        {
+            subledgerDocumentId = arId, cashBankAccountId = cbId, amount = 2_500_000m, postingDateUtc = postDate, idempotencyKey = "ar-rcpt-over"
+        }));
+        AssertTrue(arOver.StatusCode == HttpStatusCode.Conflict, "AR over-allocation must return 409.");
+
+        // AP Bill 2,000,000 -> AP Payment 1,200,000 (Open = 800,000)
+        var apId = await host.PostAndGetIdAsync("/api/v1/finance/ap/bills", admin.AccessToken, new
+        {
+            legalEntityId = leId, supplierId = Guid.NewGuid(), apControlAccountId = apAcc, expenseOrClearingAccountId = expAcc,
+            sourceDocNo = "SINV-2026-000001", totalAmount = 2_000_000m, currencyCode = "IDR", postingDateUtc = postDate, idempotencyKey = "ap-1"
+        });
+
+        using var apPay = await host.Client.SendAsync(host.AuthPost("/api/v1/finance/settlements", admin.AccessToken, new
+        {
+            subledgerDocumentId = apId, cashBankAccountId = cbId, amount = 1_200_000m, postingDateUtc = postDate, idempotencyKey = "ap-pay-1"
+        }));
+        AssertTrue(apPay.StatusCode == HttpStatusCode.Created, "AP payment failed.");
+
+        // Subledger-to-GL Reconciliation: AR (2,000,000 == 2,000,000) AND AP (800,000 == 800,000)!
+        using var recAr = await host.Client.SendAsync(host.AuthGet($"/api/v1/finance/reconcile-subledger?legalEntityId={leId}&kind={(int)SubledgerKind.ArInvoice}&controlAccountId={arAcc}", admin.AccessToken));
+        var recArJson = await recAr.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(recArJson.GetProperty("isReconciled").GetBoolean() && recArJson.GetProperty("subledgerOpenTotal").GetDecimal() == 2_000_000m, "AR subledger-to-GL reconciliation mismatch.");
+
+        using var recAp = await host.Client.SendAsync(host.AuthGet($"/api/v1/finance/reconcile-subledger?legalEntityId={leId}&kind={(int)SubledgerKind.ApBill}&controlAccountId={apAcc}", admin.AccessToken));
+        var recApJson = await recAp.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(recApJson.GetProperty("isReconciled").GetBoolean() && recApJson.GetProperty("subledgerOpenTotal").GetDecimal() == 800_000m, "AP subledger-to-GL reconciliation mismatch.");
+    }
+
+    private static async Task CheckFinanceStatementsAndIsolationAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DIST-F3", "PT Finance 3", "admin_f3", "f3@dist.id", "Fin3StrongPass!2026");
+        await host.ProvisionTenantAsync("DIST-F4", "PT Finance 4", "admin_f4", "f4@dist.id", "Fin4StrongPass!2026");
+        var admin3 = await host.LoginAsync("DIST-F3", "admin_f3", "Fin3StrongPass!2026", "dev-f3", "F3 WPF");
+        var admin4 = await host.LoginAsync("DIST-F4", "admin_f4", "Fin4StrongPass!2026", "dev-f4", "F4 WPF");
+        var (leId, _, cashAcc, arAcc, apAcc, equityAcc, revAcc, expAcc, cbId) = await SeedFinanceCoaAsync(host, admin3.AccessToken);
+        var postDate = new DateTimeOffset(2026, 6, 15, 0, 0, 0, TimeSpan.Zero);
+
+        // Capital 10M + AR Revenue 6M (collected 4M) + AP Expense 2.5M (paid 1M)
+        await host.PostAndGetIdAsync("/api/v1/finance/journals", admin3.AccessToken, new
+        {
+            legalEntityId = leId, postingDateUtc = postDate, currencyCode = "IDR", description = "Capital", sourceDocType = "CAP", sourceDocId = "C1", idempotencyKey = "f3-cap",
+            lines = new[] { new { accountId = cashAcc, debitAmount = 10_000_000m, creditAmount = 0m }, new { accountId = equityAcc, debitAmount = 0m, creditAmount = 10_000_000m } }
+        });
+        var arId = await host.PostAndGetIdAsync("/api/v1/finance/ar/invoices", admin3.AccessToken, new
+        {
+            legalEntityId = leId, customerId = Guid.NewGuid(), arControlAccountId = arAcc, revenueAccountId = revAcc,
+            sourceDocNo = "INV-F3-1", totalAmount = 6_000_000m, currencyCode = "IDR", postingDateUtc = postDate, idempotencyKey = "f3-ar"
+        });
+        await host.PostAndGetIdAsync("/api/v1/finance/settlements", admin3.AccessToken, new
+        {
+            subledgerDocumentId = arId, cashBankAccountId = cbId, amount = 4_000_000m, postingDateUtc = postDate, idempotencyKey = "f3-ar-pay"
+        });
+        var apId = await host.PostAndGetIdAsync("/api/v1/finance/ap/bills", admin3.AccessToken, new
+        {
+            legalEntityId = leId, supplierId = Guid.NewGuid(), apControlAccountId = apAcc, expenseOrClearingAccountId = expAcc,
+            sourceDocNo = "SINV-F3-1", totalAmount = 2_500_000m, currencyCode = "IDR", postingDateUtc = postDate, idempotencyKey = "f3-ap"
+        });
+        await host.PostAndGetIdAsync("/api/v1/finance/settlements", admin3.AccessToken, new
+        {
+            subledgerDocumentId = apId, cashBankAccountId = cbId, amount = 1_000_000m, postingDateUtc = postDate, idempotencyKey = "f3-ap-pay"
+        });
+
+        // Trial Balance: Dr == Cr
+        using var tbResp = await host.Client.SendAsync(host.AuthGet($"/api/v1/finance/reports/trial-balance?legalEntityId={leId}&asOfUtc=2026-12-31T00:00:00Z", admin3.AccessToken));
+        var tbJson = await tbResp.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(tbJson.GetProperty("isBalanced").GetBoolean() && tbJson.GetProperty("totalDebit").GetDecimal() == tbJson.GetProperty("totalCredit").GetDecimal(), "Trial Balance not balanced.");
+
+        // P&L: Revenue 6M - Expense 2.5M = NetIncome 3.5M
+        using var plResp = await host.Client.SendAsync(host.AuthGet($"/api/v1/finance/reports/profit-and-loss?legalEntityId={leId}&fromUtc=2026-01-01T00:00:00Z&toUtc=2026-12-31T00:00:00Z", admin3.AccessToken));
+        var plJson = await plResp.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(plJson.GetProperty("netIncome").GetDecimal() == 3_500_000m, $"Expected NetIncome 3,500,000, got {plJson.GetProperty("netIncome").GetDecimal()}.");
+
+        // Balance Sheet: Assets (Cash 13M + AR 2M = 15M) == Liabilities (AP 1.5M) + Equity (10M + NetIncome 3.5M = 13.5M) => 15M == 15M!
+        using var bsResp = await host.Client.SendAsync(host.AuthGet($"/api/v1/finance/reports/balance-sheet?legalEntityId={leId}&asOfUtc=2026-12-31T00:00:00Z", admin3.AccessToken));
+        var bsJson = await bsResp.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(bsJson.GetProperty("isBalanced").GetBoolean() && bsJson.GetProperty("totalAssets").GetDecimal() == 15_000_000m, "Balance Sheet equation mismatch.");
+
+        // Cross-tenant isolation: Tenant 4 sees 0 journals for Tenant 3's legalEntityId
+        using var t4Journals = await host.Client.SendAsync(host.AuthGet($"/api/v1/finance/journals?legalEntityId={leId}", admin4.AccessToken));
+        AssertTrue((await t4Journals.Content.ReadFromJsonAsync<JsonElement>()).GetArrayLength() == 0, "CROSS-TENANT LEAK: Tenant 4 saw Tenant 3 GL journals!");
     }
 
     private static string FindRepoRoot()

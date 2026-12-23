@@ -37,6 +37,14 @@ public static class PermissionCodes
     public const string SalesDeliveryPost = "sales:delivery:post";
     public const string SalesInvoicePost = "sales:invoice:post";
     public const string SalesReturnPost = "sales:return:post";
+    public const string FinanceRead = "finance:read";
+    public const string FinanceCoaWrite = "finance:coa:write";
+    public const string FinanceJournalPost = "finance:journal:post";
+    public const string FinanceJournalReverse = "finance:journal:reverse";
+    public const string FinancePeriodManage = "finance:period:manage";
+    public const string FinancePeriodReopen = "finance:period:reopen";
+    public const string FinanceArPost = "finance:ar:post";
+    public const string FinanceApPost = "finance:ap:post";
 
     public static readonly IReadOnlyList<string> TenantAdminDefaults =
     [
@@ -70,7 +78,14 @@ public static class PermissionCodes
         SalesDiscountApprove,
         SalesDeliveryPost,
         SalesInvoicePost,
-        SalesReturnPost
+        SalesReturnPost,
+        FinanceRead,
+        FinanceCoaWrite,
+        FinanceJournalPost,
+        FinanceJournalReverse,
+        FinancePeriodManage,
+        FinanceArPost,
+        FinanceApPost
     ];
 }
 

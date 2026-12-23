@@ -13,5 +13,6 @@
     <ProjectReference Include="..\NERP.Modules.Inventory\NERP.Modules.Inventory.csproj" />
     <ProjectReference Include="..\NERP.Modules.Procurement\NERP.Modules.Procurement.csproj" />
     <ProjectReference Include="..\NERP.Modules.Sales\NERP.Modules.Sales.csproj" />
+    <ProjectReference Include="..\NERP.Modules.Finance\NERP.Modules.Finance.csproj" />
   </ItemGroup>
 </Project>
