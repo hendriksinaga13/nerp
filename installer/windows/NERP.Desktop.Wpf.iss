@@ -50,8 +50,8 @@ CloseApplications=yes
 RestartApplications=no
 
 [Types]
+Name: "allinone"; Description: "Server + Client (All-in-One Komputer Utama Kantor — Rekomendasi)"
 Name: "client"; Description: "Client Saja (Hubungkan ke Server Cloud / LAN)"
-Name: "allinone"; Description: "Server + Client (All-in-One Komputer Utama Kantor)"
 
 [Components]
 Name: "client"; Description: "NERP Enterprise V3 Desktop Client"; Types: client allinone; Flags: fixed

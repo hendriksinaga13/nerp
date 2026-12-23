@@ -1,7 +1,8 @@
 <#
 .SYNOPSIS
-    Zero-Code Windows Service & Local Secret Bootstrapper executed automatically by Inno Setup
+    Zero-Code Local API Server & Secret Bootstrapper executed automatically by Inno Setup
     when the customer selects "Server + Client (All-in-One Kantor)".
+    Works with OR without Administrator privileges (no Windows Service Error 1053).
 #>
 [CmdletBinding()]
 param(
@@ -11,13 +12,14 @@ param(
 )
 
 Set-StrictMode -Version Latest
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "SilentlyContinue"
 
-$ProgramDataDir = Join-Path $env:ProgramData "NERP.Enterprise.V3"
-New-Item -ItemType Directory -Force -Path $ProgramDataDir | Out-Null
+$ServiceName = "NerpV3Api"
+$LocalDataDir = Join-Path $env:LOCALAPPDATA "NERP.Enterprise.V3"
+New-Item -ItemType Directory -Force -Path $LocalDataDir | Out-Null
 
 # 1. Generate machine-unique 48-byte random JWT secret if not already present (zero hardcoded secrets)
-$SecretsFile = Join-Path $ProgramDataDir "server-secrets.json"
+$SecretsFile = Join-Path $LocalDataDir "server-secrets.json"
 if (-not (Test-Path $SecretsFile)) {
     $bytes = New-Object byte[] 48
     [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
@@ -33,18 +35,29 @@ if (-not (Test-Path $SecretsFile)) {
     $secretObj | ConvertTo-Json -Depth 4 | Set-Content -Path $SecretsFile -Encoding utf8
 }
 
-# 2. Register and start Windows Service (NerpV3Api) listening on LAN port 8080
-$ServiceName = "NerpV3Api"
-$binArg = "`"$ApiExePath`" --urls http://0.0.0.0:$Port"
-
-if (Get-Service -Name $ServiceName -ErrorAction SilentlyContinue) {
-    Stop-Service -Name $ServiceName -Force -ErrorAction SilentlyContinue
-    sc.exe config $ServiceName binPath= $binArg start= auto | Out-Null
-} else {
-    sc.exe create $ServiceName binPath= $binArg start= auto DisplayName= "NERP Enterprise V3 API Server" | Out-Null
+# 2. Register per-user Windows Startup shortcut so NerpV3Api auto-starts on sign-in (works without Admin)
+$StartupDir = [Environment]::GetFolderPath("Startup")
+if (Test-Path $StartupDir) {
+    $WshShell = New-Object -ComObject WScript.Shell
+    $Shortcut = $WshShell.CreateShortcut((Join-Path $StartupDir "$ServiceName.lnk"))
+    $Shortcut.TargetPath = $ApiExePath
+    $Shortcut.Arguments = "--urls http://0.0.0.0:$Port"
+    $Shortcut.WorkingDirectory = Split-Path -Parent $ApiExePath
+    $Shortcut.WindowStyle = 7
+    $Shortcut.Save()
 }
-Start-Service -Name $ServiceName -ErrorAction SilentlyContinue
 
-# 3. Open Windows Firewall for LAN Client PCs
+# 3. Start local NERP.Api.exe immediately in background if not already listening
+$ready = $false
+try {
+    $r = Invoke-WebRequest -Uri "http://localhost:$Port/ready" -UseBasicParsing -TimeoutSec 2
+    if ($r.StatusCode -eq 200) { $ready = $true }
+} catch {}
+
+if (-not $ready -and (Test-Path $ApiExePath)) {
+    Start-Process -FilePath $ApiExePath -ArgumentList "--urls", "http://0.0.0.0:$Port" -WorkingDirectory (Split-Path -Parent $ApiExePath) -WindowStyle Hidden
+}
+
+# 4. Best-effort LAN Firewall rule (succeeds if installed with Admin rights)
 New-NetFirewallRule -DisplayName "NERP Enterprise V3 API (Port $Port)" `
     -Direction Inbound -Protocol TCP -LocalPort $Port -Action Allow -ErrorAction SilentlyContinue | Out-Null
