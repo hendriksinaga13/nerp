@@ -72,11 +72,19 @@ public sealed class InMemoryProcurementRepository : IProcurementRepository
     public Task<SupplierInvoice?> GetSupplierInvoiceAsync(Guid tenantId, Guid id, CancellationToken ct = default) =>
         Task.FromResult(tenantId != Guid.Empty && _invoices.TryGetValue(id, out var inv) && inv.TenantId == tenantId ? inv : null);
 
+    public Task<SupplierInvoice?> GetSupplierInvoiceByNumberAsync(Guid tenantId, Guid poId, string supplierInvoiceNo, CancellationToken ct = default) =>
+        Task.FromResult(tenantId == Guid.Empty ? null : _invoices.Values.FirstOrDefault(i =>
+            i.TenantId == tenantId && i.PurchaseOrderId == poId && string.Equals(i.SupplierInvoiceNo, supplierInvoiceNo, StringComparison.OrdinalIgnoreCase)));
+
     public Task SaveSupplierInvoiceAsync(SupplierInvoice invoice, CancellationToken ct = default)
     {
         _invoices[invoice.Id] = invoice;
         return Task.CompletedTask;
     }
+
+    public Task<PurchaseReturn?> GetPurchaseReturnByIdempotencyAsync(Guid tenantId, string idempotencyKey, CancellationToken ct = default) =>
+        Task.FromResult(tenantId == Guid.Empty ? null : _returns.Values.FirstOrDefault(r =>
+            r.TenantId == tenantId && string.Equals(r.IdempotencyKey, idempotencyKey, StringComparison.Ordinal)));
 
     public Task SavePurchaseReturnAsync(PurchaseReturn purchaseReturn, CancellationToken ct = default)
     {

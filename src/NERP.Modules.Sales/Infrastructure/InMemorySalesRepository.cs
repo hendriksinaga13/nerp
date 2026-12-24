@@ -62,12 +62,13 @@ public sealed class InMemorySalesRepository : ISalesRepository
     public Task<decimal> GetOpenSalesOrderExposureAsync(Guid tenantId, Guid customerId, Guid? excludeOrderId = null, CancellationToken ct = default)
     {
         if (tenantId == Guid.Empty) return Task.FromResult(0m);
+        // BUG-P1-25: Count only remaining uninvoiced/unreturned SO exposure so invoiced orders don't double-count with Finance AR
         var exposure = _orders.Values
             .Where(o => o.TenantId == tenantId
                 && o.CustomerId == customerId
                 && (!excludeOrderId.HasValue || o.Id != excludeOrderId.Value)
                 && o.Status is SalesOrderStatus.Confirmed or SalesOrderStatus.PartiallyDelivered or SalesOrderStatus.FullyDelivered)
-            .Sum(o => o.TotalAmount);
+            .Sum(ComputeRemainingUninvoicedExposure);
         return Task.FromResult(exposure);
     }
 
@@ -80,11 +81,17 @@ public sealed class InMemorySalesRepository : ISalesRepository
         return Task.CompletedTask;
     }
 
+    public Task<SalesInvoice?> GetInvoiceByIdempotencyAsync(Guid tenantId, string idempotencyKey, CancellationToken ct = default) =>
+        Task.FromResult(tenantId == Guid.Empty ? null : _invoices.Values.FirstOrDefault(i => i.TenantId == tenantId && string.Equals(i.IdempotencyKey, idempotencyKey, StringComparison.Ordinal)));
+
     public Task SaveInvoiceAsync(SalesInvoice invoice, CancellationToken ct = default)
     {
         _invoices[invoice.Id] = invoice;
         return Task.CompletedTask;
     }
+
+    public Task<SalesReturn?> GetReturnByIdempotencyAsync(Guid tenantId, string idempotencyKey, CancellationToken ct = default) =>
+        Task.FromResult(tenantId == Guid.Empty ? null : _returns.Values.FirstOrDefault(r => r.TenantId == tenantId && string.Equals(r.IdempotencyKey, idempotencyKey, StringComparison.Ordinal)));
 
     public Task SaveReturnAsync(SalesReturn salesReturn, CancellationToken ct = default)
     {
@@ -100,4 +107,14 @@ public sealed class InMemorySalesRepository : ISalesRepository
 
     public Task<IReadOnlyList<OutboxMessage>> ListOutboxAsync(Guid tenantId, CancellationToken ct = default) =>
         Task.FromResult<IReadOnlyList<OutboxMessage>>(tenantId == Guid.Empty ? [] : _outbox.Where(m => m.TenantId == tenantId).ToList());
+
+    private static decimal ComputeRemainingUninvoicedExposure(SalesOrder o)
+    {
+        var uninvoicedSubtotal = o.Lines.Sum(l =>
+        {
+            var openQty = Math.Max(0m, l.OrderedQty - l.InvoicedQty - l.ReturnedQty);
+            return Math.Round(openQty * l.UnitPrice * (1m - l.DiscountPercent / 100m), 4, MidpointRounding.AwayFromZero);
+        });
+        return Math.Round(uninvoicedSubtotal * (1m + o.TaxRatePercent / 100m), 4, MidpointRounding.AwayFromZero);
+    }
 }

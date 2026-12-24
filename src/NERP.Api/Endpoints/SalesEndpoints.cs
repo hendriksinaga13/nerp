@@ -11,7 +11,7 @@ public sealed record CreateQuotationRequest(Guid LegalEntityId, Guid BranchId, G
 public sealed record CreateSalesOrderRequest(Guid LegalEntityId, Guid BranchId, Guid WarehouseId, Guid CustomerId, Guid PriceListId, decimal? TaxRateOverride, IReadOnlyList<SalesLineInput> Lines);
 public sealed record SalesReasonRequest(string Reason);
 public sealed record PostDeliveryOrderRequest(IReadOnlyList<PostDeliveryLineInput> Lines, string? IdempotencyKey = null);
-public sealed record PostSalesInvoiceRequest(Guid SalesOrderId, IReadOnlyList<PostSalesInvoiceLineInput> Lines);
+public sealed record PostSalesInvoiceRequest(Guid SalesOrderId, IReadOnlyList<PostSalesInvoiceLineInput> Lines, string? IdempotencyKey = null);
 public sealed record PostSalesReturnRequest(Guid SalesOrderId, IReadOnlyList<PostSalesReturnLineInput> Lines, string Reason, string? IdempotencyKey = null);
 
 public static class SalesEndpoints
@@ -98,7 +98,8 @@ public static class SalesEndpoints
         sales.MapPost("/invoices", async (HttpContext http, PostSalesInvoiceRequest req, SalesService service, PlatformService platform, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.SalesInvoicePost, null, null, async p =>
             {
-                var res = await service.PostSalesInvoiceAsync(p.TenantId, req.SalesOrderId, req.Lines, http.TraceIdentifier, p.Username, ct);
+                var idemKey = !string.IsNullOrWhiteSpace(req.IdempotencyKey) ? req.IdempotencyKey.Trim() : http.Request.Headers["Idempotency-Key"].ToString().Trim();
+                var res = await service.PostSalesInvoiceAsync(p.TenantId, req.SalesOrderId, req.Lines, http.TraceIdentifier, p.Username, ct, string.IsNullOrWhiteSpace(idemKey) ? null : idemKey);
                 if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
                 await AuditAsync(http, p, platform, "sales.invoice.posted", "SalesInvoice", res.Value!.Id.ToString(), res.Value, null, ct);
                 return Results.Created($"/api/v1/sales/invoices/{res.Value.Id}", res.Value);
@@ -139,14 +140,17 @@ public static class SalesEndpoints
 
     private static IResult MapError(HttpContext http, string code, string detail)
     {
-        var status = code is "SALES_QUOTATION_EXPIRED" or "SALES_QUOTATION_ALREADY_CONVERTED" or "SALES_ORDER_HAS_DELIVERIES"
-            or "SALES_OVER_DELIVERY" or "SALES_OVER_INVOICE" or "SALES_ORDER_NOT_DELIVERABLE"
-            or "SALES_ORDER_NOT_PENDING_DISCOUNT" or "SALES_ORDER_NOT_ON_CREDIT_HOLD"
-            || code.Contains("INSUFFICIENT", StringComparison.Ordinal)
-            ? StatusCodes.Status409Conflict
-            : code.Contains("NOT_FOUND", StringComparison.Ordinal)
-                ? StatusCodes.Status404NotFound
-                : StatusCodes.Status400BadRequest;
+        var status = code == "SALES_SOD_VIOLATION"
+            ? StatusCodes.Status403Forbidden
+            : code is "SALES_QUOTATION_EXPIRED" or "SALES_QUOTATION_ALREADY_CONVERTED" or "SALES_ORDER_HAS_DELIVERIES"
+                or "SALES_OVER_DELIVERY" or "SALES_OVER_INVOICE" or "SALES_ORDER_NOT_DELIVERABLE"
+                or "SALES_ORDER_NOT_PENDING_DISCOUNT" or "SALES_ORDER_NOT_ON_CREDIT_HOLD"
+                or "SALES_ORDER_INVALID_STATUS" or "SALES_ORDER_NOT_INVOICEABLE" or "SALES_CUSTOMER_INACTIVE"
+                || code.Contains("INSUFFICIENT", StringComparison.Ordinal)
+                ? StatusCodes.Status409Conflict
+                : code.Contains("NOT_FOUND", StringComparison.Ordinal)
+                    ? StatusCodes.Status404NotFound
+                    : StatusCodes.Status400BadRequest;
         return Problem(http, status, code, detail);
     }
 

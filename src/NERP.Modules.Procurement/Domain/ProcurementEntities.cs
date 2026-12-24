@@ -119,4 +119,5 @@ public sealed record PurchaseReturn(
     string Reason,
     IReadOnlyList<PurchaseReturnLine> Lines,
     string CreatedBy,
-    DateTimeOffset CreatedAtUtc) : ITenantScoped;
+    DateTimeOffset CreatedAtUtc,
+    string? IdempotencyKey = null) : ITenantScoped;

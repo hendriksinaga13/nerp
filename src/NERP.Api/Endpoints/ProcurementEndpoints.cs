@@ -145,7 +145,7 @@ public static class ProcurementEndpoints
     {
         var status = code == "PROC_SOD_VIOLATION"
             ? StatusCodes.Status403Forbidden
-            : code is "PROC_OVER_RECEIPT" or "PROC_PO_HAS_RECEIPTS" or "PROC_3WAY_QTY_EXCEEDED" or "PROC_PO_NOT_PENDING" or "PROC_PO_NOT_RECEIVABLE"
+            : code is "PROC_OVER_RECEIPT" or "PROC_PO_HAS_RECEIPTS" or "PROC_3WAY_QTY_EXCEEDED" or "PROC_PO_NOT_PENDING" or "PROC_PO_NOT_RECEIVABLE" or "PROC_PO_INVALID_STATUS" or "PROC_PO_NOT_INVOICEABLE"
                 ? StatusCodes.Status409Conflict
                 : code.Contains("NOT_FOUND", StringComparison.Ordinal)
                     ? StatusCodes.Status404NotFound

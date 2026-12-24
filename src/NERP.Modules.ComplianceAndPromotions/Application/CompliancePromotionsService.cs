@@ -9,16 +9,16 @@ namespace NERP.Modules.ComplianceAndPromotions.Application;
 
 public interface ICompliancePromotionsRepository
 {
-    void SaveTaxRule(TaxRule rule);
-    IReadOnlyList<TaxRule> ListTaxRules(Guid tenantId);
-    void SaveTaxInvoice(TaxInvoice invoice);
-    TaxInvoice? FindTaxInvoice(Guid tenantId, Guid invoiceId);
-    TaxInvoice? FindTaxInvoiceByNsfp(Guid tenantId, string nsfpNumber);
-    IReadOnlyList<TaxInvoice> ListTaxInvoices(Guid tenantId);
+    Task SaveTaxRuleAsync(TaxRule rule, CancellationToken ct = default);
+    Task<IReadOnlyList<TaxRule>> ListTaxRulesAsync(Guid tenantId, CancellationToken ct = default);
+    Task SaveTaxInvoiceAsync(TaxInvoice invoice, CancellationToken ct = default);
+    Task<TaxInvoice?> FindTaxInvoiceAsync(Guid tenantId, Guid invoiceId, CancellationToken ct = default);
+    Task<TaxInvoice?> FindTaxInvoiceByNsfpAsync(Guid tenantId, string nsfpNumber, CancellationToken ct = default);
+    Task<IReadOnlyList<TaxInvoice>> ListTaxInvoicesAsync(Guid tenantId, CancellationToken ct = default);
 
-    void SavePromotion(PromotionRule rule);
-    PromotionRule? FindPromotionByCode(Guid tenantId, string code);
-    IReadOnlyList<PromotionRule> ListPromotions(Guid tenantId);
+    Task SavePromotionAsync(PromotionRule rule, CancellationToken ct = default);
+    Task<PromotionRule?> FindPromotionByCodeAsync(Guid tenantId, string code, CancellationToken ct = default);
+    Task<IReadOnlyList<PromotionRule>> ListPromotionsAsync(Guid tenantId, CancellationToken ct = default);
 }
 
 public sealed class InMemoryCompliancePromotionsRepository : ICompliancePromotionsRepository
@@ -27,46 +27,65 @@ public sealed class InMemoryCompliancePromotionsRepository : ICompliancePromotio
     private readonly ConcurrentDictionary<(Guid TenantId, Guid Id), TaxInvoice> _taxInvoices = new();
     private readonly ConcurrentDictionary<(Guid TenantId, Guid Id), PromotionRule> _promotions = new();
 
-    public void SaveTaxRule(TaxRule rule) => _taxRules[(rule.TenantId, rule.Id)] = rule;
+    public Task SaveTaxRuleAsync(TaxRule rule, CancellationToken ct = default)
+    {
+        _taxRules[(rule.TenantId, rule.Id)] = rule;
+        return Task.CompletedTask;
+    }
 
-    public IReadOnlyList<TaxRule> ListTaxRules(Guid tenantId) =>
-        _taxRules.Values.Where(x => x.TenantId == tenantId).OrderBy(x => x.EffectiveFromUtc).ToList();
+    public Task<IReadOnlyList<TaxRule>> ListTaxRulesAsync(Guid tenantId, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<TaxRule>>(tenantId == Guid.Empty ? [] : _taxRules.Values.Where(x => x.TenantId == tenantId).OrderBy(x => x.EffectiveFromUtc).ToList());
 
-    public void SaveTaxInvoice(TaxInvoice invoice) => _taxInvoices[(invoice.TenantId, invoice.Id)] = invoice;
+    public Task SaveTaxInvoiceAsync(TaxInvoice invoice, CancellationToken ct = default)
+    {
+        _taxInvoices[(invoice.TenantId, invoice.Id)] = invoice;
+        return Task.CompletedTask;
+    }
 
-    public TaxInvoice? FindTaxInvoice(Guid tenantId, Guid invoiceId) =>
-        _taxInvoices.TryGetValue((tenantId, invoiceId), out var inv) ? inv : null;
+    public Task<TaxInvoice?> FindTaxInvoiceAsync(Guid tenantId, Guid invoiceId, CancellationToken ct = default) =>
+        Task.FromResult(tenantId != Guid.Empty && _taxInvoices.TryGetValue((tenantId, invoiceId), out var inv) ? inv : null);
 
-    public TaxInvoice? FindTaxInvoiceByNsfp(Guid tenantId, string nsfpNumber) =>
-        _taxInvoices.Values.FirstOrDefault(x =>
+    public Task<TaxInvoice?> FindTaxInvoiceByNsfpAsync(Guid tenantId, string nsfpNumber, CancellationToken ct = default) =>
+        Task.FromResult(tenantId == Guid.Empty ? null : _taxInvoices.Values.FirstOrDefault(x =>
             x.TenantId == tenantId &&
-            x.NsfpNumber.Equals(nsfpNumber, StringComparison.OrdinalIgnoreCase));
+            x.NsfpNumber.Equals(nsfpNumber.Trim(), StringComparison.OrdinalIgnoreCase)));
 
-    public IReadOnlyList<TaxInvoice> ListTaxInvoices(Guid tenantId) =>
-        _taxInvoices.Values.Where(x => x.TenantId == tenantId).OrderBy(x => x.CreatedAtUtc).ToList();
+    public Task<IReadOnlyList<TaxInvoice>> ListTaxInvoicesAsync(Guid tenantId, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<TaxInvoice>>(tenantId == Guid.Empty ? [] : _taxInvoices.Values.Where(x => x.TenantId == tenantId).OrderBy(x => x.CreatedAtUtc).ToList());
 
-    public void SavePromotion(PromotionRule rule) => _promotions[(rule.TenantId, rule.Id)] = rule;
+    public Task SavePromotionAsync(PromotionRule rule, CancellationToken ct = default)
+    {
+        _promotions[(rule.TenantId, rule.Id)] = rule;
+        return Task.CompletedTask;
+    }
 
-    public PromotionRule? FindPromotionByCode(Guid tenantId, string code) =>
-        _promotions.Values.FirstOrDefault(x =>
+    public Task<PromotionRule?> FindPromotionByCodeAsync(Guid tenantId, string code, CancellationToken ct = default) =>
+        Task.FromResult(tenantId == Guid.Empty ? null : _promotions.Values.FirstOrDefault(x =>
             x.TenantId == tenantId &&
-            x.Code.Equals(code, StringComparison.OrdinalIgnoreCase));
+            x.Code.Equals(code.Trim(), StringComparison.OrdinalIgnoreCase)));
 
-    public IReadOnlyList<PromotionRule> ListPromotions(Guid tenantId) =>
-        _promotions.Values.Where(x => x.TenantId == tenantId).OrderBy(x => x.Priority).ThenBy(x => x.Code).ToList();
+    public Task<IReadOnlyList<PromotionRule>> ListPromotionsAsync(Guid tenantId, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<PromotionRule>>(tenantId == Guid.Empty ? [] : _promotions.Values.Where(x => x.TenantId == tenantId).OrderBy(x => x.Priority).ThenBy(x => x.Code).ToList());
 }
 
 public sealed class CompliancePromotionsService
 {
     private readonly ICompliancePromotionsRepository _repo;
-    private readonly object _budgetLock = new();
+    private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _tenantPromoLocks = new();
+    private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _tenantTaxLocks = new();
 
     public CompliancePromotionsService(ICompliancePromotionsRepository repo)
     {
         _repo = repo;
     }
 
-    public Result<TaxRule> CreateTaxRule(
+    private SemaphoreSlim GetPromoLock(Guid tenantId) =>
+        _tenantPromoLocks.GetOrAdd(tenantId, _ => new SemaphoreSlim(1, 1));
+
+    private SemaphoreSlim GetTaxLock(Guid tenantId) =>
+        _tenantTaxLocks.GetOrAdd(tenantId, _ => new SemaphoreSlim(1, 1));
+
+    public async Task<Result<TaxRule>> CreateTaxRuleAsync(
         Guid tenantId,
         string code,
         string name,
@@ -75,10 +94,13 @@ public sealed class CompliancePromotionsService
         decimal dppFactorNumerator,
         decimal dppFactorDenominator,
         DateTimeOffset effectiveFromUtc,
-        DateTimeOffset? effectiveToUtc)
+        DateTimeOffset? effectiveToUtc,
+        CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(code))
             return Result<TaxRule>.Failure("tax.code_required", "Tax rule code is required.");
+        if (string.IsNullOrWhiteSpace(name))
+            return Result<TaxRule>.Failure("tax.name_required", "Tax rule name is required.");
         if (ratePercent < 0m || ratePercent > 100m)
             return Result<TaxRule>.Failure("tax.invalid_rate", "Tax rate must be between 0 and 100.");
         if (dppFactorNumerator <= 0m || dppFactorDenominator <= 0m)
@@ -86,10 +108,11 @@ public sealed class CompliancePromotionsService
         if (effectiveToUtc.HasValue && effectiveToUtc.Value < effectiveFromUtc)
             return Result<TaxRule>.Failure("tax.invalid_window", "EffectiveToUtc cannot precede EffectiveFromUtc.");
 
+        var normalizedCode = code.Trim().ToUpperInvariant();
         var rule = new TaxRule(
             Guid.NewGuid(),
             tenantId,
-            code.Trim().ToUpperInvariant(),
+            normalizedCode,
             name.Trim(),
             taxType,
             ratePercent,
@@ -99,20 +122,21 @@ public sealed class CompliancePromotionsService
             effectiveToUtc,
             true);
 
-        _repo.SaveTaxRule(rule);
+        await _repo.SaveTaxRuleAsync(rule, ct);
         return Result<TaxRule>.Success(rule);
     }
 
-    public Result<TaxCalculationResult> CalculateIndonesiaTax(
+    public async Task<Result<TaxCalculationResult>> CalculateIndonesiaTaxAsync(
         Guid tenantId,
         decimal taxBaseAmount,
         DateTimeOffset transactionDateUtc,
-        string? pphRuleCode = null)
+        string? pphRuleCode = null,
+        CancellationToken ct = default)
     {
         if (taxBaseAmount < 0m)
             return Result<TaxCalculationResult>.Failure("tax.invalid_base", "Tax base amount cannot be negative.");
 
-        var activeRules = _repo.ListTaxRules(tenantId)
+        var activeRules = (await _repo.ListTaxRulesAsync(tenantId, ct))
             .Where(r => r.IsActive
                         && r.EffectiveFromUtc <= transactionDateUtc
                         && (!r.EffectiveToUtc.HasValue || transactionDateUtc <= r.EffectiveToUtc.Value))
@@ -126,29 +150,38 @@ public sealed class CompliancePromotionsService
         if (ppnRule is null)
             return Result<TaxCalculationResult>.Failure("tax.ppn_rule_not_found", $"No active PPN rule found for {transactionDateUtc:yyyy-MM-dd}.");
 
+        // Multiply before dividing to avoid repeating decimal drift on 11/12 DPP Nilai Lain
         var dppNilaiLain = ppnRule.TaxType == TaxRuleType.PpnDppNilaiLain
-            ? Math.Round(taxBaseAmount * (ppnRule.DppFactorNumerator / ppnRule.DppFactorDenominator), 0, MidpointRounding.AwayFromZero)
+            ? Math.Round((taxBaseAmount * ppnRule.DppFactorNumerator) / ppnRule.DppFactorDenominator, 0, MidpointRounding.AwayFromZero)
             : Math.Round(taxBaseAmount, 0, MidpointRounding.AwayFromZero);
 
-        var ppnAmount = Math.Round(dppNilaiLain * (ppnRule.RatePercent / 100m), 0, MidpointRounding.AwayFromZero);
+        var ppnAmount = Math.Round((dppNilaiLain * ppnRule.RatePercent) / 100m, 0, MidpointRounding.AwayFromZero);
 
         decimal pphAmount = 0m;
         string? appliedPphCode = null;
+        TaxRuleType? appliedPphType = null;
         if (!string.IsNullOrWhiteSpace(pphRuleCode))
         {
-            var pphRule = activeRules.FirstOrDefault(r =>
-                r.Code.Equals(pphRuleCode.Trim(), StringComparison.OrdinalIgnoreCase) &&
-                r.TaxType is TaxRuleType.Pph22 or TaxRuleType.Pph23);
+            var trimmedPphCode = pphRuleCode.Trim();
+            var pphRule = activeRules
+                .Where(r => r.Code.Equals(trimmedPphCode, StringComparison.OrdinalIgnoreCase)
+                            && r.TaxType is TaxRuleType.Pph22 or TaxRuleType.Pph23)
+                .OrderByDescending(r => r.EffectiveFromUtc)
+                .FirstOrDefault();
 
             if (pphRule is null)
                 return Result<TaxCalculationResult>.Failure("tax.pph_rule_not_found", $"Active PPh rule '{pphRuleCode}' not found.");
 
             appliedPphCode = pphRule.Code;
-            pphAmount = Math.Round(taxBaseAmount * (pphRule.RatePercent / 100m), 0, MidpointRounding.AwayFromZero);
+            appliedPphType = pphRule.TaxType;
+            pphAmount = Math.Round((taxBaseAmount * pphRule.RatePercent) / 100m, 0, MidpointRounding.AwayFromZero);
         }
 
-        // Net payable: DPP + PPN - PPh withholding
-        var netPayable = Math.Round(taxBaseAmount + ppnAmount - pphAmount, 0, MidpointRounding.AwayFromZero);
+        // Indonesia tax rules:
+        // - PPh 22 is a tax collection (pungutan) ADDED to invoice payable (+ pphAmount)
+        // - PPh 23 is a tax withholding (pemotongan) DEDUCTED from invoice payable (- pphAmount)
+        var signedPphEffect = appliedPphType == TaxRuleType.Pph22 ? pphAmount : -pphAmount;
+        var netPayable = Math.Round(taxBaseAmount + ppnAmount + signedPphEffect, 0, MidpointRounding.AwayFromZero);
 
         return Result<TaxCalculationResult>.Success(new TaxCalculationResult(
             ppnRule.Code,
@@ -161,7 +194,7 @@ public sealed class CompliancePromotionsService
             netPayable));
     }
 
-    public Result<TaxInvoice> IssueFakturPajak(
+    public async Task<Result<TaxInvoice>> IssueFakturPajakAsync(
         Guid tenantId,
         string nsfpNumber,
         string sourceInvoiceNumber,
@@ -170,44 +203,66 @@ public sealed class CompliancePromotionsService
         string buyerName,
         decimal taxBaseAmount,
         DateTimeOffset transactionDateUtc,
-        string? pphRuleCode = null)
+        string? pphRuleCode = null,
+        CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(nsfpNumber))
             return Result<TaxInvoice>.Failure("tax.nsfp_required", "NSFP number is required.");
-        if (_repo.FindTaxInvoiceByNsfp(tenantId, nsfpNumber.Trim()) is not null)
-            return Result<TaxInvoice>.Failure("tax.duplicate_nsfp", $"NSFP '{nsfpNumber}' already issued.");
+        if (string.IsNullOrWhiteSpace(sourceInvoiceNumber)
+            || string.IsNullOrWhiteSpace(sellerNpwp)
+            || string.IsNullOrWhiteSpace(buyerNpwp)
+            || string.IsNullOrWhiteSpace(buyerName))
+        {
+            return Result<TaxInvoice>.Failure("tax.required_fields_missing", "SourceInvoiceNumber, SellerNpwp, BuyerNpwp, and BuyerName are required.");
+        }
 
-        var calc = CalculateIndonesiaTax(tenantId, taxBaseAmount, transactionDateUtc, pphRuleCode);
-        if (!calc.IsSuccess || calc.Value is null)
-            return Result<TaxInvoice>.Failure(calc.Error?.Code ?? "tax.calc_failed", calc.Error?.Message ?? "Tax calculation failed.");
+        var normalizedNsfp = nsfpNumber.Trim().ToUpperInvariant();
+        var taxLock = GetTaxLock(tenantId);
+        await taxLock.WaitAsync(ct);
+        try
+        {
+            if (await _repo.FindTaxInvoiceByNsfpAsync(tenantId, normalizedNsfp, ct) is not null)
+                return Result<TaxInvoice>.Failure("tax.duplicate_nsfp", $"NSFP '{normalizedNsfp}' already issued.");
 
-        var inv = new TaxInvoice(
-            Guid.NewGuid(),
-            tenantId,
-            nsfpNumber.Trim(),
-            sourceInvoiceNumber.Trim(),
-            sellerNpwp.Trim(),
-            buyerNpwp.Trim(),
-            buyerName.Trim(),
-            transactionDateUtc,
-            "IDR",
-            calc.Value.TaxBaseAmount,
-            calc.Value.DppNilaiLainAmount,
-            calc.Value.PpnRatePercent,
-            calc.Value.PpnAmount,
-            calc.Value.PphRuleCode,
-            calc.Value.PphAmount,
-            calc.Value.NetPayableAmount,
-            TaxInvoiceStatus.Issued,
-            DateTimeOffset.UtcNow);
+            var calc = await CalculateIndonesiaTaxAsync(tenantId, taxBaseAmount, transactionDateUtc, pphRuleCode, ct);
+            if (!calc.IsSuccess || calc.Value is null)
+                return Result<TaxInvoice>.Failure(calc.Error?.Code ?? "tax.calc_failed", calc.Error?.Message ?? "Tax calculation failed.");
 
-        _repo.SaveTaxInvoice(inv);
-        return Result<TaxInvoice>.Success(inv);
+            var inv = new TaxInvoice(
+                Guid.NewGuid(),
+                tenantId,
+                normalizedNsfp,
+                sourceInvoiceNumber.Trim(),
+                sellerNpwp.Trim(),
+                buyerNpwp.Trim(),
+                buyerName.Trim(),
+                transactionDateUtc,
+                "IDR",
+                calc.Value.TaxBaseAmount,
+                calc.Value.DppNilaiLainAmount,
+                calc.Value.PpnRatePercent,
+                calc.Value.PpnAmount,
+                calc.Value.PphRuleCode,
+                calc.Value.PphAmount,
+                calc.Value.NetPayableAmount,
+                TaxInvoiceStatus.Issued,
+                DateTimeOffset.UtcNow);
+
+            await _repo.SaveTaxInvoiceAsync(inv, ct);
+            return Result<TaxInvoice>.Success(inv);
+        }
+        finally
+        {
+            taxLock.Release();
+        }
     }
 
-    public Result<string> ExportCoretaxCsv(Guid tenantId)
+    public async Task<Result<string>> ExportCoretaxCsvAsync(Guid tenantId, CancellationToken ct = default)
     {
-        var invoices = _repo.ListTaxInvoices(tenantId);
+        var invoices = (await _repo.ListTaxInvoicesAsync(tenantId, ct))
+            .Where(i => i.Status == TaxInvoiceStatus.Issued)
+            .ToList();
+
         var sb = new StringBuilder();
         sb.AppendLine("NSFP,SourceInvoice,TransactionDate,SellerNPWP,BuyerNPWP,BuyerName,TaxBase,DPPNilaiLain,PPNRate,PPN,PPhCode,PPh,TotalPayable,Status");
         foreach (var i in invoices)
@@ -232,9 +287,12 @@ public sealed class CompliancePromotionsService
         return Result<string>.Success(sb.ToString());
     }
 
-    public Result<string> ExportCoretaxXml(Guid tenantId)
+    public async Task<Result<string>> ExportCoretaxXmlAsync(Guid tenantId, CancellationToken ct = default)
     {
-        var invoices = _repo.ListTaxInvoices(tenantId);
+        var invoices = (await _repo.ListTaxInvoicesAsync(tenantId, ct))
+            .Where(i => i.Status == TaxInvoiceStatus.Issued)
+            .ToList();
+
         var sb = new StringBuilder();
         sb.AppendLine("<?xml version=\"1.0\" encoding=\"utf-8\"?>");
         sb.AppendLine("<TaxInvoiceBulk xmlns=\"urn:id:go:pajak:coretax:faktur:v1\">");
@@ -251,6 +309,7 @@ public sealed class CompliancePromotionsService
             sb.AppendLine($"    <DPPNilaiLain>{i.DppNilaiLainAmount.ToString("0.00", CultureInfo.InvariantCulture)}</DPPNilaiLain>");
             sb.AppendLine($"    <PPNRate>{i.PpnRatePercent.ToString("0.00", CultureInfo.InvariantCulture)}</PPNRate>");
             sb.AppendLine($"    <PPN>{i.PpnAmount.ToString("0.00", CultureInfo.InvariantCulture)}</PPN>");
+            sb.AppendLine($"    <PPhCode>{SecurityElement.Escape(i.PphCode ?? string.Empty)}</PPhCode>");
             sb.AppendLine($"    <PPh>{i.PphAmount.ToString("0.00", CultureInfo.InvariantCulture)}</PPh>");
             sb.AppendLine($"    <TotalPayable>{i.TotalPayableAmount.ToString("0.00", CultureInfo.InvariantCulture)}</TotalPayable>");
             sb.AppendLine("  </TaxInvoice>");
@@ -259,7 +318,7 @@ public sealed class CompliancePromotionsService
         return Result<string>.Success(sb.ToString());
     }
 
-    public Result<PromotionRule> CreatePromotion(
+    public async Task<Result<PromotionRule>> CreatePromotionAsync(
         Guid tenantId,
         string code,
         string name,
@@ -272,54 +331,81 @@ public sealed class CompliancePromotionsService
         decimal minOrderAmount,
         decimal budgetCap,
         DateTimeOffset effectiveFromUtc,
-        DateTimeOffset effectiveToUtc)
+        DateTimeOffset effectiveToUtc,
+        CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(code))
             return Result<PromotionRule>.Failure("promo.code_required", "Promotion code is required.");
-        if (_repo.FindPromotionByCode(tenantId, code.Trim()) is not null)
-            return Result<PromotionRule>.Failure("promo.duplicate_code", $"Promotion '{code}' already exists.");
+        if (string.IsNullOrWhiteSpace(name))
+            return Result<PromotionRule>.Failure("promo.name_required", "Promotion name is required.");
+        if (discountValue < 0m)
+            return Result<PromotionRule>.Failure("promo.invalid_discount", "DiscountValue cannot be negative.");
+        if (promoType == PromotionType.Percentage && (discountValue <= 0m || discountValue > 100m))
+            return Result<PromotionRule>.Failure("promo.invalid_discount", "Percentage discount must be between 0 (exclusive) and 100.");
+        if (promoType == PromotionType.FixedAmount && discountValue <= 0m)
+            return Result<PromotionRule>.Failure("promo.invalid_discount", "FixedAmount discount must be positive.");
+        if (promoType == PromotionType.BuyXGetY && (buyQuantity <= 0 || freeQuantity <= 0))
+            return Result<PromotionRule>.Failure("promo.invalid_bxgy", "BuyXGetY requires positive BuyQuantity and FreeQuantity.");
+        if (minOrderAmount < 0m)
+            return Result<PromotionRule>.Failure("promo.invalid_min_order", "MinOrderAmount cannot be negative.");
         if (budgetCap <= 0m)
             return Result<PromotionRule>.Failure("promo.invalid_budget", "BudgetCap must be positive.");
         if (effectiveToUtc < effectiveFromUtc)
             return Result<PromotionRule>.Failure("promo.invalid_window", "EffectiveToUtc must be >= EffectiveFromUtc.");
 
-        var rule = new PromotionRule(
-            Guid.NewGuid(),
-            tenantId,
-            code.Trim().ToUpperInvariant(),
-            name.Trim(),
-            promoType,
-            priority,
-            isStackable,
-            discountValue,
-            buyQuantity,
-            freeQuantity,
-            minOrderAmount,
-            budgetCap,
-            0m,
-            effectiveFromUtc,
-            effectiveToUtc,
-            true);
+        var normalizedCode = code.Trim().ToUpperInvariant();
+        var promoLock = GetPromoLock(tenantId);
+        await promoLock.WaitAsync(ct);
+        try
+        {
+            if (await _repo.FindPromotionByCodeAsync(tenantId, normalizedCode, ct) is not null)
+                return Result<PromotionRule>.Failure("promo.duplicate_code", $"Promotion '{normalizedCode}' already exists.");
 
-        _repo.SavePromotion(rule);
-        return Result<PromotionRule>.Success(rule);
+            var rule = new PromotionRule(
+                Guid.NewGuid(),
+                tenantId,
+                normalizedCode,
+                name.Trim(),
+                promoType,
+                priority,
+                isStackable,
+                discountValue,
+                buyQuantity,
+                freeQuantity,
+                minOrderAmount,
+                budgetCap,
+                0m,
+                effectiveFromUtc,
+                effectiveToUtc,
+                true);
+
+            await _repo.SavePromotionAsync(rule, ct);
+            return Result<PromotionRule>.Success(rule);
+        }
+        finally
+        {
+            promoLock.Release();
+        }
     }
 
-    public Result<PromotionEvaluationResult> EvaluateAndApplyPromotions(
+    public async Task<Result<PromotionEvaluationResult>> EvaluateAndApplyPromotionsAsync(
         Guid tenantId,
         decimal unitPrice,
         int quantity,
         DateTimeOffset orderDateUtc,
-        bool commitBudgetUsage = true)
+        bool commitBudgetUsage = true,
+        CancellationToken ct = default)
     {
         if (unitPrice < 0m || quantity <= 0)
             return Result<PromotionEvaluationResult>.Failure("promo.invalid_order", "UnitPrice must be >= 0 and Quantity > 0.");
 
         var grossAmount = Math.Round(unitPrice * quantity, 2, MidpointRounding.AwayFromZero);
 
-        lock (_budgetLock)
+        var promoLock = GetPromoLock(tenantId);
+        await promoLock.WaitAsync(ct);
+        try
         {
-            var activePromos = _repo.ListPromotions(tenantId)
+            var activePromos = (await _repo.ListPromotionsAsync(tenantId, ct))
                 .Where(p => p.IsActive && p.EffectiveFromUtc <= orderDateUtc && orderDateUtc <= p.EffectiveToUtc)
                 .ToList();
 
@@ -345,6 +431,11 @@ public sealed class CompliancePromotionsService
                         discount = Math.Min(grossAmount, p.DiscountValue);
                         break;
                     case PromotionType.BuyXGetY:
+                        if (unitPrice <= 0m)
+                        {
+                            candidates.Add((p, 0m, 0, "BuyXGetY requires positive unit price for budget valuation"));
+                            continue;
+                        }
                         if (p.BuyQuantity > 0 && p.FreeQuantity > 0 && quantity >= p.BuyQuantity)
                         {
                             var bundles = quantity / p.BuyQuantity;
@@ -384,12 +475,13 @@ public sealed class CompliancePromotionsService
                     rejected.RejectReason!));
             }
 
-            // ADR-015: Non-stackable by default — pick single best non-stackable by Priority asc, then Discount desc
+            // ADR-015: Non-stackable by default — pick single best non-stackable by Priority asc, Discount desc, Code asc
             var selected = new List<(PromotionRule Rule, decimal Discount, int FreeUnits)>();
 
             var nonStackable = eligible.Where(e => !e.Rule.IsStackable)
                 .OrderBy(e => e.Rule.Priority)
                 .ThenByDescending(e => e.Discount)
+                .ThenBy(e => e.Rule.Code, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
             if (nonStackable.Count > 0)
@@ -409,7 +501,9 @@ public sealed class CompliancePromotionsService
                 }
             }
 
-            foreach (var stackable in eligible.Where(e => e.Rule.IsStackable).OrderBy(e => e.Rule.Priority))
+            foreach (var stackable in eligible.Where(e => e.Rule.IsStackable)
+                         .OrderBy(e => e.Rule.Priority)
+                         .ThenBy(e => e.Rule.Code, StringComparer.OrdinalIgnoreCase))
             {
                 selected.Add((stackable.Rule, stackable.Discount, stackable.FreeUnits));
             }
@@ -419,14 +513,51 @@ public sealed class CompliancePromotionsService
 
             foreach (var item in selected)
             {
-                var cappedDiscount = Math.Min(item.Discount, Math.Max(0m, grossAmount - totalDiscount));
+                var remainingOrderRoom = Math.Max(0m, grossAmount - totalDiscount);
+                var cappedDiscount = Math.Min(item.Discount, remainingOrderRoom);
+                var awardedFreeUnits = item.FreeUnits;
+
+                // Prevent free goods from being awarded when remaining order room cannot cover their valued cost
+                if (item.Rule.PromoType == PromotionType.BuyXGetY)
+                {
+                    awardedFreeUnits = unitPrice > 0m
+                        ? Math.Min(item.FreeUnits, (int)Math.Floor(cappedDiscount / unitPrice))
+                        : 0;
+                    cappedDiscount = Math.Round(awardedFreeUnits * unitPrice, 2, MidpointRounding.AwayFromZero);
+
+                    if (awardedFreeUnits <= 0 || cappedDiscount <= 0m)
+                    {
+                        breakdown.Add(new PromotionEvaluationItem(
+                            item.Rule.Code,
+                            item.Rule.Name,
+                            item.Rule.PromoType,
+                            0m,
+                            0,
+                            false,
+                            "No remaining order value for free goods"));
+                        continue;
+                    }
+                }
+                else if (cappedDiscount <= 0m)
+                {
+                    breakdown.Add(new PromotionEvaluationItem(
+                        item.Rule.Code,
+                        item.Rule.Name,
+                        item.Rule.PromoType,
+                        0m,
+                        0,
+                        false,
+                        "No remaining order value for discount"));
+                    continue;
+                }
+
                 totalDiscount += cappedDiscount;
-                totalFreeUnits += item.FreeUnits;
+                totalFreeUnits += awardedFreeUnits;
 
                 if (commitBudgetUsage && cappedDiscount > 0m)
                 {
                     var updated = item.Rule with { BudgetUsed = item.Rule.BudgetUsed + cappedDiscount };
-                    _repo.SavePromotion(updated);
+                    await _repo.SavePromotionAsync(updated, ct);
                 }
 
                 breakdown.Add(new PromotionEvaluationItem(
@@ -434,7 +565,7 @@ public sealed class CompliancePromotionsService
                     item.Rule.Name,
                     item.Rule.PromoType,
                     cappedDiscount,
-                    item.FreeUnits,
+                    awardedFreeUnits,
                     true,
                     "Applied"));
             }
@@ -447,15 +578,26 @@ public sealed class CompliancePromotionsService
                 totalFreeUnits,
                 breakdown));
         }
+        finally
+        {
+            promoLock.Release();
+        }
     }
 
-    public IReadOnlyList<TaxInvoice> ListTaxInvoices(Guid tenantId) => _repo.ListTaxInvoices(tenantId);
-    public IReadOnlyList<PromotionRule> ListPromotions(Guid tenantId) => _repo.ListPromotions(tenantId);
+    public Task<IReadOnlyList<TaxInvoice>> ListTaxInvoicesAsync(Guid tenantId, CancellationToken ct = default) => _repo.ListTaxInvoicesAsync(tenantId, ct);
+    public Task<IReadOnlyList<PromotionRule>> ListPromotionsAsync(Guid tenantId, CancellationToken ct = default) => _repo.ListPromotionsAsync(tenantId, ct);
 
-    private static string EscapeCsv(string value)
+    private static string EscapeCsv(string? value)
     {
-        if (value.Contains(',') || value.Contains('"') || value.Contains('\n'))
-            return $"\"{value.Replace("\"", "\"\"")}\"";
-        return value;
+        var safe = value ?? string.Empty;
+        // Neutralize spreadsheet CSV formula injection (CWE-1236)
+        if (safe.Length > 0 && safe[0] is '=' or '+' or '-' or '@' or '\t' or '\r')
+        {
+            safe = "'" + safe;
+        }
+
+        if (safe.Contains(',') || safe.Contains('"') || safe.Contains('\n') || safe.Contains('\r'))
+            return $"\"{safe.Replace("\"", "\"\"")}\"";
+        return safe;
     }
 }

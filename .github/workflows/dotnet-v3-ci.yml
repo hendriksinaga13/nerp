@@ -44,7 +44,17 @@ jobs:
       - name: Build Cross-Platform Solution (EF Core 8 + Npgsql enabled)
         run: dotnet build NERP.sln --configuration Release
       - name: Run NERP.Foundation.Checks (InMemory + Architecture + Security)
-        run: dotnet run --project tests/NERP.Foundation.Checks/NERP.Foundation.Checks.csproj --configuration Release --no-build
+        run: |
+          set +e
+          dotnet run --project tests/NERP.Foundation.Checks/NERP.Foundation.Checks.csproj --configuration Release --no-build 2>&1 | tee /tmp/linux-checks.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          if [ "$rc" -ne 0 ]; then
+            grep -E '\[FAIL\]|Exception|Error' /tmp/linux-checks.log | head -n 15 | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+            exit "$rc"
+          fi
       - name: Run Static Audit Gate Script
         run: bash .agents/skills/nerp-enterprise-v3-application-audit/scripts/run-nerp-audit.sh --skip-tests
 

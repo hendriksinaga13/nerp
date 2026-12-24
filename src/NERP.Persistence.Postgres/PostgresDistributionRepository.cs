@@ -17,20 +17,32 @@ public sealed class PostgresDistributionRepository(PostgresDocumentStore store) 
     public Task<VehicleRecord?> GetVehicleByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default) =>
         store.GetByIdAsync<VehicleRecord>(tenantId, Mod, "vehicle", id.ToString("D"), ct);
 
+    public Task<VehicleRecord?> GetVehicleByPlateAsync(Guid tenantId, string plateNumber, CancellationToken ct = default) =>
+        store.GetByNaturalKeyAsync<VehicleRecord>(tenantId, Mod, "vehicle", plateNumber.Trim().ToUpperInvariant(), ct);
+
     public Task SaveVehicleAsync(VehicleRecord vehicle, CancellationToken ct = default) =>
-        store.UpsertAsync(vehicle.TenantId, Mod, "vehicle", vehicle.Id.ToString("D"), vehicle, ct: ct);
+        store.UpsertAsync(vehicle.TenantId, Mod, "vehicle", vehicle.Id.ToString("D"), vehicle, naturalKey: vehicle.PlateNumber.Trim().ToUpperInvariant(), ct: ct);
 
     public Task<RouteRecord?> GetRouteByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default) =>
         store.GetByIdAsync<RouteRecord>(tenantId, Mod, "route", id.ToString("D"), ct);
 
+    public Task<RouteRecord?> GetRouteByCodeAsync(Guid tenantId, string code, CancellationToken ct = default) =>
+        store.GetByNaturalKeyAsync<RouteRecord>(tenantId, Mod, "route", code.Trim().ToUpperInvariant(), ct);
+
     public Task SaveRouteAsync(RouteRecord route, CancellationToken ct = default) =>
-        store.UpsertAsync(route.TenantId, Mod, "route", route.Id.ToString("D"), route, ct: ct);
+        store.UpsertAsync(route.TenantId, Mod, "route", route.Id.ToString("D"), route, naturalKey: route.Code.Trim().ToUpperInvariant(), ct: ct);
 
     public Task<DispatchManifestRecord?> GetManifestByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default) =>
         store.GetByIdAsync<DispatchManifestRecord>(tenantId, Mod, "manifest", id.ToString("D"), ct);
 
+    public async Task<IReadOnlyList<DispatchManifestRecord>> ListActiveManifestsByVehicleAsync(Guid tenantId, Guid vehicleId, CancellationToken ct = default)
+    {
+        var manifests = await store.ListByParentAsync<DispatchManifestRecord>(tenantId, Mod, "manifest", vehicleId.ToString("D"), ct);
+        return manifests.Where(m => m.Status == ManifestStatus.Dispatched).ToList();
+    }
+
     public Task SaveManifestAsync(DispatchManifestRecord manifest, CancellationToken ct = default) =>
-        store.UpsertAsync(manifest.TenantId, Mod, "manifest", manifest.Id.ToString("D"), manifest, ct: ct);
+        store.UpsertAsync(manifest.TenantId, Mod, "manifest", manifest.Id.ToString("D"), manifest, parentId: manifest.VehicleId.ToString("D"), ct: ct);
 
     public Task SavePodAsync(ProofOfDeliveryRecord pod, CancellationToken ct = default) =>
         store.UpsertAsync(pod.TenantId, Mod, "pod", pod.Id.ToString("D"), pod, parentId: pod.ManifestId.ToString("D"), ct: ct);

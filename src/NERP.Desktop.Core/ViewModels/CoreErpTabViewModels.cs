@@ -7,6 +7,7 @@ namespace NERP.Desktop.Core.ViewModels;
 public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
 {
     private readonly NerpDesktopApiClient _api;
+    private readonly SemaphoreSlim _refreshLock = new(1, 1);
     private string _searchQuery = string.Empty;
     private string _lastScannedBarcode = string.Empty;
     private string _statusMessage = "Siap mengelola Master Data.";
@@ -123,49 +124,57 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
 
     public async Task RefreshAsync()
     {
-        var prodTask = _api.ListProductsAsync();
-        var uomTask = _api.ListUomsAsync();
-        var catTask = _api.ListCategoriesAsync();
-        var brdTask = _api.ListBrandsAsync();
-        var custTask = _api.ListCustomerLookupsAsync();
-        var supTask = _api.ListSupplierLookupsAsync();
-        var plTask = _api.ListPriceListLookupsAsync();
-        await Task.WhenAll(prodTask, uomTask, catTask, brdTask, custTask, supTask, plTask);
-
-        if (prodTask.Result.IsSuccess && prodTask.Result.Value is not null)
+        await _refreshLock.WaitAsync();
+        try
         {
-            Products.Clear();
-            ProductLookups.Clear();
-            foreach (var p in prodTask.Result.Value)
+            var prodTask = _api.ListProductsAsync();
+            var uomTask = _api.ListUomsAsync();
+            var catTask = _api.ListCategoriesAsync();
+            var brdTask = _api.ListBrandsAsync();
+            var custTask = _api.ListCustomerLookupsAsync();
+            var supTask = _api.ListSupplierLookupsAsync();
+            var plTask = _api.ListPriceListLookupsAsync();
+            await Task.WhenAll(prodTask, uomTask, catTask, brdTask, custTask, supTask, plTask);
+
+            if (prodTask.Result.IsSuccess && prodTask.Result.Value is not null)
             {
-                if (string.IsNullOrWhiteSpace(SearchQuery)
-                    || p.Sku.Contains(SearchQuery, StringComparison.OrdinalIgnoreCase)
-                    || p.Name.Contains(SearchQuery, StringComparison.OrdinalIgnoreCase)
-                    || (p.Barcode?.Contains(SearchQuery, StringComparison.OrdinalIgnoreCase) ?? false))
+                Products.Clear();
+                ProductLookups.Clear();
+                foreach (var p in prodTask.Result.Value)
                 {
-                    Products.Add(p);
+                    if (string.IsNullOrWhiteSpace(SearchQuery)
+                        || p.Sku.Contains(SearchQuery, StringComparison.OrdinalIgnoreCase)
+                        || p.Name.Contains(SearchQuery, StringComparison.OrdinalIgnoreCase)
+                        || (p.Barcode?.Contains(SearchQuery, StringComparison.OrdinalIgnoreCase) ?? false))
+                    {
+                        Products.Add(p);
+                    }
+                    ProductLookups.Add(new LookupItemDto(p.Id, p.Sku, p.Name));
                 }
-                ProductLookups.Add(new LookupItemDto(p.Id, p.Sku, p.Name));
+                SelectedPriceProduct ??= ProductLookups.FirstOrDefault();
             }
-            SelectedPriceProduct ??= ProductLookups.FirstOrDefault();
+
+            ReplaceCollection(Uoms, uomTask.Result.Value);
+            SelectedUom ??= Uoms.FirstOrDefault();
+
+            ReplaceCollection(Categories, catTask.Result.Value);
+            SelectedCategory ??= Categories.FirstOrDefault();
+
+            ReplaceCollection(Brands, brdTask.Result.Value);
+            SelectedBrand ??= Brands.FirstOrDefault();
+
+            ReplaceCollection(Customers, custTask.Result.Value);
+            ReplaceCollection(Suppliers, supTask.Result.Value);
+
+            ReplaceCollection(PriceLists, plTask.Result.Value);
+            SelectedPriceList ??= PriceLists.FirstOrDefault();
+
+            StatusMessage = $"Dimuat: {Products.Count} produk, {Uoms.Count} satuan, {Customers.Count} customer, {Suppliers.Count} supplier, {PriceLists.Count} daftar harga.";
         }
-
-        ReplaceCollection(Uoms, uomTask.Result.Value);
-        SelectedUom ??= Uoms.FirstOrDefault();
-
-        ReplaceCollection(Categories, catTask.Result.Value);
-        SelectedCategory ??= Categories.FirstOrDefault();
-
-        ReplaceCollection(Brands, brdTask.Result.Value);
-        SelectedBrand ??= Brands.FirstOrDefault();
-
-        ReplaceCollection(Customers, custTask.Result.Value);
-        ReplaceCollection(Suppliers, supTask.Result.Value);
-
-        ReplaceCollection(PriceLists, plTask.Result.Value);
-        SelectedPriceList ??= PriceLists.FirstOrDefault();
-
-        StatusMessage = $"Dimuat: {Products.Count} produk, {Uoms.Count} satuan, {Customers.Count} customer, {Suppliers.Count} supplier, {PriceLists.Count} daftar harga.";
+        finally
+        {
+            _refreshLock.Release();
+        }
     }
 
     public async Task<bool> SeedDefaultMastersAsync()

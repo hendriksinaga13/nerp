@@ -178,6 +178,11 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
         string actor,
         CancellationToken ct = default)
     {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return Result<ProductRecord>.Failure("MD_INVALID_PRODUCT", "Product name is required.");
+        }
+
         var existing = await repository.GetProductByIdAsync(tenantId, productId, ct);
         if (existing is null)
         {
@@ -298,6 +303,11 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
             return Result<CustomerRecord>.Failure("MD_INVALID_CUSTOMER", "Credit limit and payment terms cannot be negative.");
         }
 
+        if (!TryNormalizeCurrencyCode(currencyCode, out var normalizedCurrency))
+        {
+            return Result<CustomerRecord>.Failure("MD_INVALID_CURRENCY", "Currency code must be a 3-letter ISO-4217 code.");
+        }
+
         var normalized = code.Trim().ToUpperInvariant();
         if (await repository.GetCustomerByCodeAsync(tenantId, normalized, ct) is not null)
         {
@@ -311,7 +321,7 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
             name.Trim(),
             taxId?.Trim(),
             territoryCode?.Trim().ToUpperInvariant(),
-            new Money(creditLimitAmount, string.IsNullOrWhiteSpace(currencyCode) ? "IDR" : currencyCode),
+            new Money(creditLimitAmount, normalizedCurrency),
             paymentTermsDays,
             true,
             0,
@@ -342,6 +352,11 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
             return Result<SupplierRecord>.Failure("MD_INVALID_SUPPLIER", "Payment terms cannot be negative.");
         }
 
+        if (!TryNormalizeCurrencyCode(currencyCode, out var normalizedCurrency))
+        {
+            return Result<SupplierRecord>.Failure("MD_INVALID_CURRENCY", "Currency code must be a 3-letter ISO-4217 code.");
+        }
+
         var normalized = code.Trim().ToUpperInvariant();
         if (await repository.GetSupplierByCodeAsync(tenantId, normalized, ct) is not null)
         {
@@ -354,7 +369,7 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
             normalized,
             name.Trim(),
             taxId?.Trim(),
-            string.IsNullOrWhiteSpace(currencyCode) ? "IDR" : currencyCode.Trim().ToUpperInvariant(),
+            normalizedCurrency,
             paymentTermsDays,
             true,
             0,
@@ -372,6 +387,11 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
             return Result<PriceListRecord>.Failure("MD_INVALID_PRICELIST", "Price list code and name are required.");
         }
 
+        if (!TryNormalizeCurrencyCode(currencyCode, out var normalizedCurrency))
+        {
+            return Result<PriceListRecord>.Failure("MD_INVALID_CURRENCY", "Currency code must be a 3-letter ISO-4217 code.");
+        }
+
         var normalized = code.Trim().ToUpperInvariant();
         if (await repository.GetPriceListByCodeAsync(tenantId, normalized, ct) is not null)
         {
@@ -383,7 +403,7 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
             tenantId,
             normalized,
             name.Trim(),
-            string.IsNullOrWhiteSpace(currencyCode) ? "IDR" : currencyCode.Trim().ToUpperInvariant(),
+            normalizedCurrency,
             isDefault,
             true,
             0,
@@ -420,6 +440,11 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
             return Result<PriceListItemRecord>.Failure("MD_PRICELIST_NOT_FOUND", "Price list not found.");
         }
 
+        if (!pl.IsActive)
+        {
+            return Result<PriceListItemRecord>.Failure("MD_PRICELIST_INACTIVE", "Price list is inactive.");
+        }
+
         var item = new PriceListItemRecord(
             Guid.NewGuid(),
             tenantId,
@@ -440,25 +465,69 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
         Guid priceListId,
         Guid productId,
         DateTimeOffset asOfUtc,
+        CancellationToken ct = default) =>
+        await ResolveEffectivePriceAsync(tenantId, priceListId, productId, asOfUtc, null, ct);
+
+    public async Task<Result<PriceListItemRecord>> ResolveEffectivePriceAsync(
+        Guid tenantId,
+        Guid priceListId,
+        Guid productId,
+        DateTimeOffset asOfUtc,
+        Guid? uomId,
         CancellationToken ct = default)
     {
+        var pl = await repository.GetPriceListByIdAsync(tenantId, priceListId, ct);
+        if (pl is null)
+        {
+            return Result<PriceListItemRecord>.Failure("MD_PRICELIST_NOT_FOUND", "Price list not found.");
+        }
+
+        if (!pl.IsActive)
+        {
+            return Result<PriceListItemRecord>.Failure("MD_PRICELIST_INACTIVE", "Price list is inactive.");
+        }
+
         var items = await repository.ListPriceListItemsAsync(tenantId, priceListId, productId, ct);
-        var active = items
-            .Where(i => i.ValidFromUtc <= asOfUtc && (!i.ValidToUtc.HasValue || i.ValidToUtc.Value > asOfUtc))
+        var effective = items
+            .Where(i => i.ValidFromUtc <= asOfUtc && (!i.ValidToUtc.HasValue || i.ValidToUtc.Value > asOfUtc));
+
+        if (uomId.HasValue)
+        {
+            effective = effective.Where(i => i.UomId == uomId.Value);
+        }
+        else
+        {
+            var product = await repository.GetProductByIdAsync(tenantId, productId, ct);
+            if (product is not null)
+            {
+                var baseUomMatches = effective.Where(i => i.UomId == product.BaseUomId).ToList();
+                if (baseUomMatches.Count > 0)
+                {
+                    effective = baseUomMatches;
+                }
+            }
+        }
+
+        var active = effective
             .OrderByDescending(i => i.ValidFromUtc)
             .FirstOrDefault();
 
         return active is not null
             ? Result<PriceListItemRecord>.Success(active)
-            : Result<PriceListItemRecord>.Failure("MD_PRICE_NOT_FOUND", "No effective price found for the requested date.");
+            : Result<PriceListItemRecord>.Failure("MD_PRICE_NOT_FOUND", "No effective price found for the requested date and UOM.");
     }
 
     /// <summary>
     /// Bulk imports products from CSV with header: sku,name,category_code,brand_code,base_uom_code,barcode
     /// Validates every row, enforces tenant scope, skips duplicates cleanly, and reports exact row errors.
     /// </summary>
-    public async Task<ProductCsvImportResult> ImportProductsCsvAsync(Guid tenantId, string csvContent, string actor, CancellationToken ct = default)
+    public async Task<ProductCsvImportResult> ImportProductsCsvAsync(Guid tenantId, string? csvContent, string actor, CancellationToken ct = default)
     {
+        if (string.IsNullOrWhiteSpace(csvContent))
+        {
+            return new ProductCsvImportResult(0, 0, 0, 1, [new CsvImportRowError(1, "CSV_EMPTY", "CSV content is required.")]);
+        }
+
         var lines = csvContent
             .Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries)
             .Select(l => l.Trim())
@@ -531,6 +600,7 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
         return new ProductCsvImportResult(lines.Length - 1, imported, skippedDuplicates, errors.Count, errors);
     }
 
+    public Task<ProductRecord?> GetProductByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default) => repository.GetProductByIdAsync(tenantId, id, ct);
     public Task<IReadOnlyList<UnitOfMeasure>> ListUomsAsync(Guid tenantId, CancellationToken ct = default) => repository.ListUomsAsync(tenantId, ct);
     public Task<IReadOnlyList<ProductCategory>> ListCategoriesAsync(Guid tenantId, CancellationToken ct = default) => repository.ListCategoriesAsync(tenantId, ct);
     public Task<IReadOnlyList<ProductBrand>> ListBrandsAsync(Guid tenantId, CancellationToken ct = default) => repository.ListBrandsAsync(tenantId, ct);
@@ -538,4 +608,23 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
     public Task<IReadOnlyList<CustomerRecord>> ListCustomersAsync(Guid tenantId, CancellationToken ct = default) => repository.ListCustomersAsync(tenantId, ct);
     public Task<IReadOnlyList<SupplierRecord>> ListSuppliersAsync(Guid tenantId, CancellationToken ct = default) => repository.ListSuppliersAsync(tenantId, ct);
     public Task<IReadOnlyList<PriceListRecord>> ListPriceListsAsync(Guid tenantId, CancellationToken ct = default) => repository.ListPriceListsAsync(tenantId, ct);
+
+    private static bool TryNormalizeCurrencyCode(string? currencyCode, out string normalized)
+    {
+        if (string.IsNullOrWhiteSpace(currencyCode))
+        {
+            normalized = "IDR";
+            return true;
+        }
+
+        var trimmed = currencyCode.Trim().ToUpperInvariant();
+        if (trimmed.Length == 3 && trimmed.All(char.IsAsciiLetter))
+        {
+            normalized = trimmed;
+            return true;
+        }
+
+        normalized = string.Empty;
+        return false;
+    }
 }

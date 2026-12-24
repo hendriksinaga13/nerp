@@ -190,7 +190,15 @@ public static class FinanceEndpoints
 
     private static IResult MapError(HttpContext http, string code, string detail)
     {
-        var status = code is "FIN_PERIOD_CLOSED" or "FIN_PERIOD_LOCKED" or "FIN_OVER_ALLOCATION" or "FIN_DUPLICATE_ACCOUNT"
+        var status = code is "FIN_PERIOD_CLOSED"
+            or "FIN_PERIOD_LOCKED"
+            or "FIN_PERIOD_OVERLAP"
+            or "FIN_DUPLICATE_PERIOD"
+            or "FIN_OVER_ALLOCATION"
+            or "FIN_DUPLICATE_ACCOUNT"
+            or "FIN_ALREADY_REVERSED"
+            or "FIN_CANNOT_REVERSE_REVERSAL"
+            or "FIN_CURRENCY_MISMATCH"
             ? StatusCodes.Status409Conflict
             : code.Contains("NOT_FOUND", StringComparison.Ordinal)
                 ? StatusCodes.Status404NotFound

@@ -52,11 +52,26 @@ public sealed class PostgresProcurementRepository(PostgresDocumentStore store) :
     public Task<SupplierInvoice?> GetSupplierInvoiceAsync(Guid tenantId, Guid id, CancellationToken ct = default) =>
         store.GetByIdAsync<SupplierInvoice>(tenantId, Mod, "supplier_invoice", id.ToString("D"), ct);
 
+    public Task<SupplierInvoice?> GetSupplierInvoiceByNumberAsync(Guid tenantId, Guid poId, string supplierInvoiceNo, CancellationToken ct = default) =>
+        store.GetByNaturalKeyAsync<SupplierInvoice>(tenantId, Mod, "supplier_invoice", $"{poId:D}:{supplierInvoiceNo.Trim().ToUpperInvariant()}", ct);
+
     public Task SaveSupplierInvoiceAsync(SupplierInvoice invoice, CancellationToken ct = default) =>
-        store.UpsertAsync(invoice.TenantId, Mod, "supplier_invoice", invoice.Id.ToString("D"), invoice, ct: ct);
+        store.UpsertAsync(invoice.TenantId, Mod, "supplier_invoice", invoice.Id.ToString("D"), invoice, naturalKey: $"{invoice.PurchaseOrderId:D}:{invoice.SupplierInvoiceNo.Trim().ToUpperInvariant()}", ct: ct);
+
+    public Task<PurchaseReturn?> GetPurchaseReturnByIdempotencyAsync(Guid tenantId, string idempotencyKey, CancellationToken ct = default) =>
+        string.IsNullOrWhiteSpace(idempotencyKey)
+            ? Task.FromResult<PurchaseReturn?>(null)
+            : store.GetByNaturalKeyAsync<PurchaseReturn>(tenantId, Mod, "purchase_return", idempotencyKey.Trim(), ct);
 
     public Task SavePurchaseReturnAsync(PurchaseReturn purchaseReturn, CancellationToken ct = default) =>
-        store.UpsertAsync(purchaseReturn.TenantId, Mod, "purchase_return", purchaseReturn.Id.ToString("D"), purchaseReturn, ct: ct);
+        store.UpsertAsync(
+            purchaseReturn.TenantId,
+            Mod,
+            "purchase_return",
+            purchaseReturn.Id.ToString("D"),
+            purchaseReturn,
+            naturalKey: string.IsNullOrWhiteSpace(purchaseReturn.IdempotencyKey) ? null : purchaseReturn.IdempotencyKey.Trim(),
+            ct: ct);
 
     public Task EnqueueOutboxAsync(OutboxMessage message, CancellationToken ct = default) =>
         store.EnqueueOutboxAsync(message, ct);

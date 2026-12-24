@@ -40,7 +40,8 @@ public sealed record SalesLine(
     decimal ReturnedQty,
     decimal UnitPrice,
     decimal DiscountPercent,
-    decimal NetLineAmount);
+    decimal NetLineAmount,
+    string? LotNo = null);
 
 public sealed record SalesQuotation(
     Guid Id,
@@ -119,7 +120,8 @@ public sealed record SalesInvoice(
     decimal TotalAmount,
     IReadOnlyList<SalesInvoiceLine> Lines,
     string CreatedBy,
-    DateTimeOffset CreatedAtUtc) : ITenantScoped;
+    DateTimeOffset CreatedAtUtc,
+    string? IdempotencyKey = null) : ITenantScoped;
 
 public sealed record SalesReturnLine(Guid ProductId, decimal ReturnedQty, decimal UnitPrice, ReturnCondition Condition, string? LotNo = null);
 
@@ -135,4 +137,5 @@ public sealed record SalesReturn(
     string Reason,
     IReadOnlyList<SalesReturnLine> Lines,
     string CreatedBy,
-    DateTimeOffset CreatedAtUtc) : ITenantScoped;
+    DateTimeOffset CreatedAtUtc,
+    string? IdempotencyKey = null) : ITenantScoped;

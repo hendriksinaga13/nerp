@@ -48,6 +48,9 @@ public sealed class PostgresFinanceRepository(PostgresDocumentStore store) : IFi
         return periods.FirstOrDefault(p => postingDateUtc >= p.StartDateUtc && postingDateUtc <= p.EndDateUtc);
     }
 
+    public async Task<IReadOnlyList<FiscalPeriodRecord>> ListPeriodsAsync(Guid tenantId, Guid legalEntityId, CancellationToken ct = default) =>
+        (await store.ListByParentAsync<FiscalPeriodRecord>(tenantId, Mod, "fiscal_period", legalEntityId.ToString("D"), ct)).OrderBy(p => p.StartDateUtc).ToList();
+
     public Task SavePeriodAsync(FiscalPeriodRecord period, CancellationToken ct = default) =>
         store.UpsertAsync(period.TenantId, Mod, "fiscal_period", period.Id.ToString("D"), period, parentId: period.LegalEntityId.ToString("D"), ct: ct);
 
@@ -56,6 +59,12 @@ public sealed class PostgresFinanceRepository(PostgresDocumentStore store) : IFi
 
     public Task<JournalEntryRecord?> GetJournalByIdempotencyAsync(Guid tenantId, string idempotencyKey, CancellationToken ct = default) =>
         store.GetByNaturalKeyAsync<JournalEntryRecord>(tenantId, Mod, "journal", idempotencyKey, ct);
+
+    public async Task<JournalEntryRecord?> GetReversalForJournalAsync(Guid tenantId, Guid legalEntityId, Guid originalJournalId, CancellationToken ct = default)
+    {
+        var journals = await store.ListByParentAsync<JournalEntryRecord>(tenantId, Mod, "journal", legalEntityId.ToString("D"), ct);
+        return journals.FirstOrDefault(j => j.ReversesJournalId == originalJournalId);
+    }
 
     public Task AppendJournalAsync(JournalEntryRecord entry, CancellationToken ct = default) =>
         store.InsertAppendOnlyAsync(
@@ -81,14 +90,31 @@ public sealed class PostgresFinanceRepository(PostgresDocumentStore store) : IFi
     public Task<SubledgerDocumentRecord?> GetSubledgerDocByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default) =>
         store.GetByIdAsync<SubledgerDocumentRecord>(tenantId, Mod, "subledger_doc", id.ToString("D"), ct);
 
+    public Task<SubledgerDocumentRecord?> GetSubledgerDocByJournalIdAsync(Guid tenantId, Guid journalEntryId, CancellationToken ct = default) =>
+        store.GetByNaturalKeyAsync<SubledgerDocumentRecord>(tenantId, Mod, "subledger_doc", $"jv:{journalEntryId:D}", ct);
+
     public async Task<IReadOnlyList<SubledgerDocumentRecord>> ListSubledgerDocsAsync(Guid tenantId, Guid legalEntityId, SubledgerKind kind, Guid? controlAccountId = null, CancellationToken ct = default)
     {
         var docs = await store.ListByParentAsync<SubledgerDocumentRecord>(tenantId, Mod, "subledger_doc", legalEntityId.ToString("D"), ct);
         return docs.Where(d => d.Kind == kind && (!controlAccountId.HasValue || d.ControlAccountId == controlAccountId.Value)).ToList();
     }
 
+    public async Task<IReadOnlyList<SubledgerDocumentRecord>> ListSubledgerDocsByPartyAsync(Guid tenantId, SubledgerKind kind, Guid partyId, CancellationToken ct = default)
+    {
+        var docs = await store.ListAsync<SubledgerDocumentRecord>(tenantId, Mod, "subledger_doc", ct);
+        return docs.Where(d => d.Kind == kind && d.PartyId == partyId).ToList();
+    }
+
     public Task SaveSubledgerDocAsync(SubledgerDocumentRecord doc, CancellationToken ct = default) =>
-        store.UpsertAsync(doc.TenantId, Mod, "subledger_doc", doc.Id.ToString("D"), doc, parentId: doc.LegalEntityId.ToString("D"), ct: ct);
+        store.UpsertAsync(
+            doc.TenantId,
+            Mod,
+            "subledger_doc",
+            doc.Id.ToString("D"),
+            doc,
+            naturalKey: $"jv:{doc.JournalEntryId:D}",
+            parentId: doc.LegalEntityId.ToString("D"),
+            ct: ct);
 
     public Task<SubledgerSettlementRecord?> GetSettlementByIdempotencyAsync(Guid tenantId, string idempotencyKey, CancellationToken ct = default) =>
         store.GetByNaturalKeyAsync<SubledgerSettlementRecord>(tenantId, Mod, "subledger_settlement", idempotencyKey, ct);

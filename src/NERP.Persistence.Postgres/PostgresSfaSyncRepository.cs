@@ -26,6 +26,9 @@ public sealed class PostgresSfaSyncRepository(PostgresDocumentStore store) : ISf
     public Task<SyncInboxEvent?> GetInboxEventByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default) =>
         store.GetByIdAsync<SyncInboxEvent>(tenantId, Mod, "inbox_event", id.ToString("D"), ct);
 
+    public async Task<IReadOnlyList<SyncInboxEvent>> ListInboxEventsAsync(Guid tenantId, CancellationToken ct = default) =>
+        await store.ListAsync<SyncInboxEvent>(tenantId, Mod, "inbox_event", ct);
+
     public Task SaveInboxEventAsync(SyncInboxEvent ev, CancellationToken ct = default) =>
         store.UpsertAsync(ev.TenantId, Mod, "inbox_event", ev.Id.ToString("D"), ev, naturalKey: $"{ev.DeviceId:D}:{ev.ClientEventId:D}", parentId: ev.DeviceId.ToString("D"), ct: ct);
 

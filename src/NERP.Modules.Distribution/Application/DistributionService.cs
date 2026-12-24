@@ -9,12 +9,15 @@ public interface IDistributionRepository
 {
     Task<string> NextManifestNumberAsync(Guid tenantId, int year, CancellationToken ct = default);
     Task<VehicleRecord?> GetVehicleByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default);
+    Task<VehicleRecord?> GetVehicleByPlateAsync(Guid tenantId, string plateNumber, CancellationToken ct = default);
     Task SaveVehicleAsync(VehicleRecord vehicle, CancellationToken ct = default);
 
     Task<RouteRecord?> GetRouteByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default);
+    Task<RouteRecord?> GetRouteByCodeAsync(Guid tenantId, string code, CancellationToken ct = default);
     Task SaveRouteAsync(RouteRecord route, CancellationToken ct = default);
 
     Task<DispatchManifestRecord?> GetManifestByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default);
+    Task<IReadOnlyList<DispatchManifestRecord>> ListActiveManifestsByVehicleAsync(Guid tenantId, Guid vehicleId, CancellationToken ct = default);
     Task SaveManifestAsync(DispatchManifestRecord manifest, CancellationToken ct = default);
 
     Task SavePodAsync(ProofOfDeliveryRecord pod, CancellationToken ct = default);
@@ -26,14 +29,29 @@ public interface IDistributionRepository
 
 public sealed class DistributionService(IDistributionRepository repository, IClock clock)
 {
+    private readonly ConcurrentDictionary<(Guid TenantId, Guid VehicleId), SemaphoreSlim> _vehicleLocks = new();
+    private readonly ConcurrentDictionary<(Guid TenantId, Guid ManifestId), SemaphoreSlim> _manifestLocks = new();
+
+    private SemaphoreSlim GetVehicleLock(Guid tenantId, Guid vehicleId) =>
+        _vehicleLocks.GetOrAdd((tenantId, vehicleId), _ => new SemaphoreSlim(1, 1));
+
+    private SemaphoreSlim GetManifestLock(Guid tenantId, Guid manifestId) =>
+        _manifestLocks.GetOrAdd((tenantId, manifestId), _ => new SemaphoreSlim(1, 1));
+
     public async Task<Result<VehicleRecord>> CreateVehicleAsync(Guid tenantId, string plateNumber, string vehicleType, decimal maxWeightKg, decimal maxVolumeM3, CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(plateNumber) || maxWeightKg <= 0m || maxVolumeM3 <= 0m)
+        if (string.IsNullOrWhiteSpace(plateNumber) || string.IsNullOrWhiteSpace(vehicleType) || maxWeightKg <= 0m || maxVolumeM3 <= 0m)
         {
-            return Result<VehicleRecord>.Failure("DIST_INVALID_VEHICLE", "Plate number and positive weight/volume capacities are required.");
+            return Result<VehicleRecord>.Failure("DIST_INVALID_VEHICLE", "Plate number, vehicle type, and positive weight/volume capacities are required.");
         }
 
-        var v = new VehicleRecord(Guid.NewGuid(), tenantId, plateNumber.Trim().ToUpperInvariant(), vehicleType.Trim(), maxWeightKg, maxVolumeM3, true);
+        var normalizedPlate = plateNumber.Trim().ToUpperInvariant();
+        if (await repository.GetVehicleByPlateAsync(tenantId, normalizedPlate, ct) is not null)
+        {
+            return Result<VehicleRecord>.Failure("DIST_DUPLICATE_VEHICLE", $"Vehicle with plate '{normalizedPlate}' already exists.");
+        }
+
+        var v = new VehicleRecord(Guid.NewGuid(), tenantId, normalizedPlate, vehicleType.Trim(), maxWeightKg, maxVolumeM3, true);
         await repository.SaveVehicleAsync(v, ct);
         return Result<VehicleRecord>.Success(v);
     }
@@ -45,7 +63,13 @@ public sealed class DistributionService(IDistributionRepository repository, IClo
             return Result<RouteRecord>.Failure("DIST_INVALID_ROUTE", "Route code and name are required.");
         }
 
-        var r = new RouteRecord(Guid.NewGuid(), tenantId, code.Trim().ToUpperInvariant(), name.Trim(), territoryCode?.Trim().ToUpperInvariant(), true);
+        var normalizedCode = code.Trim().ToUpperInvariant();
+        if (await repository.GetRouteByCodeAsync(tenantId, normalizedCode, ct) is not null)
+        {
+            return Result<RouteRecord>.Failure("DIST_DUPLICATE_ROUTE", $"Route code '{normalizedCode}' already exists.");
+        }
+
+        var r = new RouteRecord(Guid.NewGuid(), tenantId, normalizedCode, name.Trim(), territoryCode?.Trim().ToUpperInvariant(), true);
         await repository.SaveRouteAsync(r, ct);
         return Result<RouteRecord>.Success(r);
     }
@@ -59,32 +83,67 @@ public sealed class DistributionService(IDistributionRepository repository, IClo
         IReadOnlyList<ManifestStopItem> stops,
         CancellationToken ct = default)
     {
-        if (string.IsNullOrWhiteSpace(driverName) || stops.Count == 0)
+        if (string.IsNullOrWhiteSpace(driverName) || stops is null || stops.Count == 0)
         {
             return Result<DispatchManifestRecord>.Failure("DIST_INVALID_MANIFEST", "Driver name and at least one delivery stop are required.");
         }
 
-        var vehicle = await repository.GetVehicleByIdAsync(tenantId, vehicleId, ct);
-        if (vehicle is null) return Result<DispatchManifestRecord>.Failure("DIST_VEHICLE_NOT_FOUND", "Vehicle not found in tenant scope.");
-
-        var route = await repository.GetRouteByIdAsync(tenantId, routeId, ct);
-        if (route is null) return Result<DispatchManifestRecord>.Failure("DIST_ROUTE_NOT_FOUND", "Route not found in tenant scope.");
-
-        var totalWeight = stops.Sum(s => s.WeightKg);
-        var totalVolume = stops.Sum(s => s.VolumeM3);
-        if (totalWeight > vehicle.MaxWeightKg || totalVolume > vehicle.MaxVolumeM3)
+        var seenDoIds = new HashSet<Guid>();
+        foreach (var stop in stops)
         {
-            return Result<DispatchManifestRecord>.Failure("DIST_VEHICLE_OVERLOAD",
-                $"Vehicle capacity exceeded: load ({totalWeight}kg, {totalVolume}m3) > max ({vehicle.MaxWeightKg}kg, {vehicle.MaxVolumeM3}m3).");
+            if (stop is null
+                || stop.DeliveryOrderId == Guid.Empty
+                || string.IsNullOrWhiteSpace(stop.CustomerName)
+                || stop.WeightKg < 0m
+                || stop.VolumeM3 < 0m)
+            {
+                return Result<DispatchManifestRecord>.Failure("DIST_INVALID_STOP", "Each manifest stop requires a valid DeliveryOrderId, customer name, and non-negative weight/volume.");
+            }
+
+            if (!seenDoIds.Add(stop.DeliveryOrderId))
+            {
+                return Result<DispatchManifestRecord>.Failure("DIST_DUPLICATE_STOP", $"Duplicate DeliveryOrderId {stop.DeliveryOrderId} in dispatch manifest stops.");
+            }
         }
 
-        var manifestNo = await repository.NextManifestNumberAsync(tenantId, clock.UtcNow.Year, ct);
-        var manifest = new DispatchManifestRecord(
-            Guid.NewGuid(), tenantId, warehouseId, vehicleId, routeId, manifestNo, driverName.Trim(),
-            totalWeight, totalVolume, stops, ManifestStatus.Dispatched, clock.UtcNow, 0);
+        var vehicleLock = GetVehicleLock(tenantId, vehicleId);
+        await vehicleLock.WaitAsync(ct);
+        try
+        {
+            var vehicle = await repository.GetVehicleByIdAsync(tenantId, vehicleId, ct);
+            if (vehicle is null) return Result<DispatchManifestRecord>.Failure("DIST_VEHICLE_NOT_FOUND", "Vehicle not found in tenant scope.");
+            if (!vehicle.IsActive) return Result<DispatchManifestRecord>.Failure("DIST_VEHICLE_INACTIVE", "Vehicle is inactive.");
 
-        await repository.SaveManifestAsync(manifest, ct);
-        return Result<DispatchManifestRecord>.Success(manifest);
+            var route = await repository.GetRouteByIdAsync(tenantId, routeId, ct);
+            if (route is null) return Result<DispatchManifestRecord>.Failure("DIST_ROUTE_NOT_FOUND", "Route not found in tenant scope.");
+            if (!route.IsActive) return Result<DispatchManifestRecord>.Failure("DIST_ROUTE_INACTIVE", "Route is inactive.");
+
+            var activeManifests = await repository.ListActiveManifestsByVehicleAsync(tenantId, vehicleId, ct);
+            if (activeManifests.Count > 0)
+            {
+                return Result<DispatchManifestRecord>.Failure("DIST_VEHICLE_BUSY", $"Vehicle '{vehicle.PlateNumber}' is already assigned to active manifest '{activeManifests[0].ManifestNumber}'.");
+            }
+
+            var totalWeight = stops.Sum(s => s.WeightKg);
+            var totalVolume = stops.Sum(s => s.VolumeM3);
+            if (totalWeight > vehicle.MaxWeightKg || totalVolume > vehicle.MaxVolumeM3)
+            {
+                return Result<DispatchManifestRecord>.Failure("DIST_VEHICLE_OVERLOAD",
+                    $"Vehicle capacity exceeded: load ({totalWeight}kg, {totalVolume}m3) > max ({vehicle.MaxWeightKg}kg, {vehicle.MaxVolumeM3}m3).");
+            }
+
+            var manifestNo = await repository.NextManifestNumberAsync(tenantId, clock.UtcNow.Year, ct);
+            var manifest = new DispatchManifestRecord(
+                Guid.NewGuid(), tenantId, warehouseId, vehicleId, routeId, manifestNo, driverName.Trim(),
+                totalWeight, totalVolume, stops, ManifestStatus.Dispatched, clock.UtcNow, 0);
+
+            await repository.SaveManifestAsync(manifest, ct);
+            return Result<DispatchManifestRecord>.Success(manifest);
+        }
+        finally
+        {
+            vehicleLock.Release();
+        }
     }
 
     public async Task<Result<ProofOfDeliveryRecord>> RecordPodAsync(
@@ -98,42 +157,62 @@ public sealed class DistributionService(IDistributionRepository repository, IClo
         string actor,
         CancellationToken ct = default)
     {
-        var manifest = await repository.GetManifestByIdAsync(tenantId, manifestId, ct);
-        if (manifest is null) return Result<ProofOfDeliveryRecord>.Failure("DIST_MANIFEST_NOT_FOUND", "Dispatch manifest not found.");
-
-        if (!manifest.Stops.Any(s => s.DeliveryOrderId == deliveryOrderId))
+        var manifestLock = GetManifestLock(tenantId, manifestId);
+        await manifestLock.WaitAsync(ct);
+        try
         {
-            return Result<ProofOfDeliveryRecord>.Failure("DIST_DO_NOT_ON_MANIFEST", "Delivery order is not assigned to this manifest.");
-        }
+            var manifest = await repository.GetManifestByIdAsync(tenantId, manifestId, ct);
+            if (manifest is null) return Result<ProofOfDeliveryRecord>.Failure("DIST_MANIFEST_NOT_FOUND", "Dispatch manifest not found.");
 
-        if (status == PodStatus.Delivered && string.IsNullOrWhiteSpace(recipientName))
+            if (manifest.Status == ManifestStatus.Completed)
+            {
+                return Result<ProofOfDeliveryRecord>.Failure("DIST_MANIFEST_COMPLETED", $"Manifest '{manifest.ManifestNumber}' is already completed.");
+            }
+
+            if (!manifest.Stops.Any(s => s.DeliveryOrderId == deliveryOrderId))
+            {
+                return Result<ProofOfDeliveryRecord>.Failure("DIST_DO_NOT_ON_MANIFEST", "Delivery order is not assigned to this manifest.");
+            }
+
+            var existingPods = await repository.ListPodsByManifestAsync(tenantId, manifestId, ct);
+            if (existingPods.Any(p => p.DeliveryOrderId == deliveryOrderId))
+            {
+                return Result<ProofOfDeliveryRecord>.Failure("DIST_DUPLICATE_POD", $"Proof of delivery has already been recorded for delivery order {deliveryOrderId}.");
+            }
+
+            if (status == PodStatus.Delivered && string.IsNullOrWhiteSpace(recipientName))
+            {
+                return Result<ProofOfDeliveryRecord>.Failure("DIST_RECIPIENT_REQUIRED", "Recipient name is required for Delivered POD.");
+            }
+
+            if (status is PodStatus.PartialRejected or PodStatus.Failed && string.IsNullOrWhiteSpace(rejectionReason))
+            {
+                return Result<ProofOfDeliveryRecord>.Failure("DIST_REASON_REQUIRED", "Rejection/failure reason is mandatory for PartialRejected or Failed POD.");
+            }
+
+            var pod = new ProofOfDeliveryRecord(Guid.NewGuid(), tenantId, manifestId, deliveryOrderId, status, recipientName?.Trim(), rejectionReason?.Trim(), clock.UtcNow, actor);
+            await repository.SavePodAsync(pod, ct);
+
+            await repository.EnqueueOutboxAsync(new OutboxMessage(
+                Guid.NewGuid(),
+                tenantId,
+                "distribution.pod.recorded",
+                JsonSerializer.Serialize(new { pod.Id, pod.ManifestId, pod.DeliveryOrderId, Status = pod.Status.ToString(), pod.RecipientName, pod.RejectionReason, pod.DeliveredAtUtc }),
+                correlationId,
+                clock.UtcNow), ct);
+
+            var recordedPods = await repository.ListPodsByManifestAsync(tenantId, manifestId, ct);
+            if (manifest.Stops.All(s => recordedPods.Any(p => p.DeliveryOrderId == s.DeliveryOrderId)))
+            {
+                await repository.SaveManifestAsync(manifest with { Status = ManifestStatus.Completed, Version = manifest.Version + 1 }, ct);
+            }
+
+            return Result<ProofOfDeliveryRecord>.Success(pod);
+        }
+        finally
         {
-            return Result<ProofOfDeliveryRecord>.Failure("DIST_RECIPIENT_REQUIRED", "Recipient name is required for Delivered POD.");
+            manifestLock.Release();
         }
-
-        if (status is PodStatus.PartialRejected or PodStatus.Failed && string.IsNullOrWhiteSpace(rejectionReason))
-        {
-            return Result<ProofOfDeliveryRecord>.Failure("DIST_REASON_REQUIRED", "Rejection/failure reason is mandatory for PartialRejected or Failed POD.");
-        }
-
-        var pod = new ProofOfDeliveryRecord(Guid.NewGuid(), tenantId, manifestId, deliveryOrderId, status, recipientName?.Trim(), rejectionReason?.Trim(), clock.UtcNow, actor);
-        await repository.SavePodAsync(pod, ct);
-
-        await repository.EnqueueOutboxAsync(new OutboxMessage(
-            Guid.NewGuid(),
-            tenantId,
-            "distribution.pod.recorded",
-            JsonSerializer.Serialize(new { pod.Id, pod.ManifestId, pod.DeliveryOrderId, Status = pod.Status.ToString(), pod.RecipientName, pod.RejectionReason, pod.DeliveredAtUtc }),
-            correlationId,
-            clock.UtcNow), ct);
-
-        var recordedPods = await repository.ListPodsByManifestAsync(tenantId, manifestId, ct);
-        if (manifest.Stops.All(s => recordedPods.Any(p => p.DeliveryOrderId == s.DeliveryOrderId)))
-        {
-            await repository.SaveManifestAsync(manifest with { Status = ManifestStatus.Completed, Version = manifest.Version + 1 }, ct);
-        }
-
-        return Result<ProofOfDeliveryRecord>.Success(pod);
     }
 
     public Task<IReadOnlyList<OutboxMessage>> ListOutboxAsync(Guid tenantId, CancellationToken ct = default) => repository.ListOutboxAsync(tenantId, ct);
@@ -157,15 +236,24 @@ public sealed class InMemoryDistributionRepository : IDistributionRepository
     public Task<VehicleRecord?> GetVehicleByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default) =>
         Task.FromResult(tenantId != Guid.Empty && _vehicles.TryGetValue(id, out var v) && v.TenantId == tenantId ? v : null);
 
+    public Task<VehicleRecord?> GetVehicleByPlateAsync(Guid tenantId, string plateNumber, CancellationToken ct = default) =>
+        Task.FromResult(tenantId == Guid.Empty ? null : _vehicles.Values.FirstOrDefault(v => v.TenantId == tenantId && string.Equals(v.PlateNumber, plateNumber, StringComparison.OrdinalIgnoreCase)));
+
     public Task SaveVehicleAsync(VehicleRecord vehicle, CancellationToken ct = default) { _vehicles[vehicle.Id] = vehicle; return Task.CompletedTask; }
 
     public Task<RouteRecord?> GetRouteByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default) =>
         Task.FromResult(tenantId != Guid.Empty && _routes.TryGetValue(id, out var r) && r.TenantId == tenantId ? r : null);
 
+    public Task<RouteRecord?> GetRouteByCodeAsync(Guid tenantId, string code, CancellationToken ct = default) =>
+        Task.FromResult(tenantId == Guid.Empty ? null : _routes.Values.FirstOrDefault(r => r.TenantId == tenantId && string.Equals(r.Code, code, StringComparison.OrdinalIgnoreCase)));
+
     public Task SaveRouteAsync(RouteRecord route, CancellationToken ct = default) { _routes[route.Id] = route; return Task.CompletedTask; }
 
     public Task<DispatchManifestRecord?> GetManifestByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default) =>
         Task.FromResult(tenantId != Guid.Empty && _manifests.TryGetValue(id, out var m) && m.TenantId == tenantId ? m : null);
+
+    public Task<IReadOnlyList<DispatchManifestRecord>> ListActiveManifestsByVehicleAsync(Guid tenantId, Guid vehicleId, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<DispatchManifestRecord>>(tenantId == Guid.Empty ? [] : _manifests.Values.Where(m => m.TenantId == tenantId && m.VehicleId == vehicleId && m.Status == ManifestStatus.Dispatched).ToList());
 
     public Task SaveManifestAsync(DispatchManifestRecord manifest, CancellationToken ct = default) { _manifests[manifest.Id] = manifest; return Task.CompletedTask; }
 

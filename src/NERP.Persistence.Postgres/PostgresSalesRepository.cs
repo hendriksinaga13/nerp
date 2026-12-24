@@ -49,7 +49,15 @@ public sealed class PostgresSalesRepository(PostgresDocumentStore store) : ISale
         return orders
             .Where(o => (!excludeOrderId.HasValue || o.Id != excludeOrderId.Value)
                         && o.Status is SalesOrderStatus.Confirmed or SalesOrderStatus.PartiallyDelivered or SalesOrderStatus.FullyDelivered)
-            .Sum(o => o.TotalAmount);
+            .Sum(o =>
+            {
+                var uninvoicedSubtotal = o.Lines.Sum(l =>
+                {
+                    var openQty = Math.Max(0m, l.OrderedQty - l.InvoicedQty - l.ReturnedQty);
+                    return Math.Round(openQty * l.UnitPrice * (1m - l.DiscountPercent / 100m), 4, MidpointRounding.AwayFromZero);
+                });
+                return Math.Round(uninvoicedSubtotal * (1m + o.TaxRatePercent / 100m), 4, MidpointRounding.AwayFromZero);
+            });
     }
 
     public Task<DeliveryOrder?> GetDeliveryByIdempotencyAsync(Guid tenantId, string idempotencyKey, CancellationToken ct = default) =>
@@ -58,11 +66,35 @@ public sealed class PostgresSalesRepository(PostgresDocumentStore store) : ISale
     public Task SaveDeliveryAsync(DeliveryOrder delivery, CancellationToken ct = default) =>
         store.UpsertAsync(delivery.TenantId, Mod, "delivery", delivery.Id.ToString("D"), delivery, naturalKey: delivery.IdempotencyKey, ct: ct);
 
+    public Task<SalesInvoice?> GetInvoiceByIdempotencyAsync(Guid tenantId, string idempotencyKey, CancellationToken ct = default) =>
+        string.IsNullOrWhiteSpace(idempotencyKey)
+            ? Task.FromResult<SalesInvoice?>(null)
+            : store.GetByNaturalKeyAsync<SalesInvoice>(tenantId, Mod, "invoice", idempotencyKey.Trim(), ct);
+
     public Task SaveInvoiceAsync(SalesInvoice invoice, CancellationToken ct = default) =>
-        store.UpsertAsync(invoice.TenantId, Mod, "invoice", invoice.Id.ToString("D"), invoice, ct: ct);
+        store.UpsertAsync(
+            invoice.TenantId,
+            Mod,
+            "invoice",
+            invoice.Id.ToString("D"),
+            invoice,
+            naturalKey: string.IsNullOrWhiteSpace(invoice.IdempotencyKey) ? null : invoice.IdempotencyKey.Trim(),
+            ct: ct);
+
+    public Task<SalesReturn?> GetReturnByIdempotencyAsync(Guid tenantId, string idempotencyKey, CancellationToken ct = default) =>
+        string.IsNullOrWhiteSpace(idempotencyKey)
+            ? Task.FromResult<SalesReturn?>(null)
+            : store.GetByNaturalKeyAsync<SalesReturn>(tenantId, Mod, "return", idempotencyKey.Trim(), ct);
 
     public Task SaveReturnAsync(SalesReturn salesReturn, CancellationToken ct = default) =>
-        store.UpsertAsync(salesReturn.TenantId, Mod, "return", salesReturn.Id.ToString("D"), salesReturn, ct: ct);
+        store.UpsertAsync(
+            salesReturn.TenantId,
+            Mod,
+            "return",
+            salesReturn.Id.ToString("D"),
+            salesReturn,
+            naturalKey: string.IsNullOrWhiteSpace(salesReturn.IdempotencyKey) ? null : salesReturn.IdempotencyKey.Trim(),
+            ct: ct);
 
     public Task EnqueueOutboxAsync(OutboxMessage message, CancellationToken ct = default) =>
         store.EnqueueOutboxAsync(message, ct);
