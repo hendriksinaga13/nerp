@@ -34,7 +34,22 @@ public static class AuditRedactor
         "bank_account",
         "iban",
         "cvv",
-        "ktp"
+        "ktp",
+        "bpjs",
+        "salary",
+        "basesalary",
+        "base_salary",
+        "grosspay",
+        "gross_pay",
+        "netpay",
+        "net_pay",
+        "takehomepay",
+        "take_home_pay",
+        "severance",
+        "medical",
+        "diagnosis",
+        "wellnessnote",
+        "wellness_note"
     ];
 
     private static readonly HashSet<string> ExactTokenSensitiveKeywords = new(StringComparer.OrdinalIgnoreCase)

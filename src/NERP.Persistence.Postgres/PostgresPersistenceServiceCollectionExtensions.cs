@@ -104,6 +104,7 @@ public static class PostgresPersistenceServiceCollectionExtensions
         services.Replace(ServiceDescriptor.Singleton<ISfaSyncRepository, PostgresSfaSyncRepository>());
         services.Replace(ServiceDescriptor.Singleton<ICompliancePromotionsRepository, PostgresCompliancePromotionsRepository>());
         services.Replace(ServiceDescriptor.Singleton<IIntegrationsBiRepository, PostgresIntegrationsBiRepository>());
+        services.Replace(ServiceDescriptor.Singleton<NERP.Modules.Hr.Application.IHrRepository, PostgresHrRepository>());
 
         return services;
     }

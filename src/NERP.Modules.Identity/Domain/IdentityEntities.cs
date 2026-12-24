@@ -62,6 +62,24 @@ public static class PermissionCodes
     public const string PromoEvaluate = "promo:evaluate";
     public const string IntegrationsManage = "integrations:manage";
     public const string BiReportRead = "bi:report:read";
+    public const string HrRead = "hr:read";
+    public const string HrTerritoryManage = "hr:territory:manage";
+    public const string HrEmployeeWrite = "hr:employee:write";
+    public const string HrWfmManage = "hr:wfm:manage";
+    public const string HrAttendanceWrite = "hr:attendance:write";
+    public const string HrLeaveApprove = "hr:leave:approve";
+    public const string HrBenefitsManage = "hr:benefits:manage";
+    public const string HrPayrollRead = "hr:payroll:read";
+    public const string HrPayrollRun = "hr:payroll:run";
+    public const string HrPayrollApprove = "hr:payroll:approve";
+    public const string HrRecruitmentManage = "hr:recruitment:manage";
+    public const string HrLifecycleManage = "hr:lifecycle:manage";
+    public const string HrPerformanceManage = "hr:performance:manage";
+    public const string HrLmsManage = "hr:lms:manage";
+    public const string HrTalentManage = "hr:talent:manage";
+    public const string HrSuccessionManage = "hr:succession:manage";
+    public const string HrWellnessManage = "hr:wellness:manage";
+    public const string HrAnalyticsRead = "hr:analytics:read";
 
     public static readonly IReadOnlyList<string> TenantAdminDefaults =
     [
@@ -119,7 +137,25 @@ public static class PermissionCodes
         PromoManage,
         PromoEvaluate,
         IntegrationsManage,
-        BiReportRead
+        BiReportRead,
+        HrRead,
+        HrTerritoryManage,
+        HrEmployeeWrite,
+        HrWfmManage,
+        HrAttendanceWrite,
+        HrLeaveApprove,
+        HrBenefitsManage,
+        HrPayrollRead,
+        HrPayrollRun,
+        HrPayrollApprove,
+        HrRecruitmentManage,
+        HrLifecycleManage,
+        HrPerformanceManage,
+        HrLmsManage,
+        HrTalentManage,
+        HrSuccessionManage,
+        HrWellnessManage,
+        HrAnalyticsRead
     ];
 }
 

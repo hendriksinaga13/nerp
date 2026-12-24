@@ -21,6 +21,7 @@
     <ProjectReference Include="..\..\src\NERP.Modules.SfaSync\NERP.Modules.SfaSync.csproj" />
     <ProjectReference Include="..\..\src\NERP.Modules.ComplianceAndPromotions\NERP.Modules.ComplianceAndPromotions.csproj" />
     <ProjectReference Include="..\..\src\NERP.Modules.IntegrationsAndBi\NERP.Modules.IntegrationsAndBi.csproj" />
+    <ProjectReference Include="..\..\src\NERP.Modules.Hr\NERP.Modules.Hr.csproj" />
     <ProjectReference Include="..\..\src\NERP.Desktop.Core\NERP.Desktop.Core.csproj" />
     <ProjectReference Include="..\..\src\NERP.Api\NERP.Api.csproj" />
     <ProjectReference Include="..\..\src\NERP.Worker\NERP.Worker.csproj" />

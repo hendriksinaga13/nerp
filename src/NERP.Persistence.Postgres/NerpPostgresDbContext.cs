@@ -190,6 +190,22 @@ public sealed class NerpPostgresDbContext : DbContext
     public DbSet<InboundConnectorEventRow> InboundConnectorEvents => Set<InboundConnectorEventRow>();
     public DbSet<BiReportExecutionRow> BiReportExecutions => Set<BiReportExecutionRow>();
 
+    // HRMS & Multi-Territory Payroll (Direct Relational Tables — Wave HR-1)
+    public DbSet<NERP.Modules.Hr.Domain.HrTerritoryRecord> HrTerritories => Set<NERP.Modules.Hr.Domain.HrTerritoryRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.TerritoryHolidayRecord> HrTerritoryHolidays => Set<NERP.Modules.Hr.Domain.TerritoryHolidayRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.DepartmentRecord> HrDepartments => Set<NERP.Modules.Hr.Domain.DepartmentRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.JobPositionRecord> HrJobPositions => Set<NERP.Modules.Hr.Domain.JobPositionRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.WorkShiftRecord> HrWorkShifts => Set<NERP.Modules.Hr.Domain.WorkShiftRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.EmployeeRecord> HrEmployees => Set<NERP.Modules.Hr.Domain.EmployeeRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.EmployeeAssignmentRecord> HrEmployeeAssignments => Set<NERP.Modules.Hr.Domain.EmployeeAssignmentRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.HeadcountBudgetRecord> HrHeadcountBudgets => Set<NERP.Modules.Hr.Domain.HeadcountBudgetRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.ShiftRosterRecord> HrShiftRosters => Set<NERP.Modules.Hr.Domain.ShiftRosterRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.AttendanceRecord> HrAttendanceRecords => Set<NERP.Modules.Hr.Domain.AttendanceRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.OvertimeRequestRecord> HrOvertimeRequests => Set<NERP.Modules.Hr.Domain.OvertimeRequestRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.LeaveTypeRecord> HrLeaveTypes => Set<NERP.Modules.Hr.Domain.LeaveTypeRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.LeaveBalanceRecord> HrLeaveBalances => Set<NERP.Modules.Hr.Domain.LeaveBalanceRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.LeaveRequestRecord> HrLeaveRequests => Set<NERP.Modules.Hr.Domain.LeaveRequestRecord>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(NerpPostgresDbContext).Assembly);

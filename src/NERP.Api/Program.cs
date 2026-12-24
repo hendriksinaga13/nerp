@@ -137,6 +137,11 @@ public static class Program
         builder.Services.AddSingleton<IIntegrationsBiRepository, InMemoryIntegrationsBiRepository>();
         builder.Services.AddSingleton<IntegrationsBiService>();
 
+        builder.Services.AddSingleton<NERP.Modules.Hr.Application.IHrRepository, NERP.Modules.Hr.Infrastructure.InMemoryHrRepository>();
+        builder.Services.AddSingleton<NERP.Modules.Hr.Application.IHrFinancePostingPort, HrFinancePostingPortAdapter>();
+        builder.Services.AddSingleton<NERP.Modules.Hr.Application.IHrIdentityRevocationPort, HrIdentityRevocationPortAdapter>();
+        builder.Services.AddSingleton<NERP.Modules.Hr.Application.HrService>();
+
         var pgConnectionString = builder.Configuration["Nerp:Database:ConnectionString"]
             ?? builder.Configuration["NERP_DB_CONNECTION_STRING"];
         var postgresActive = false;
@@ -327,6 +332,7 @@ public static class Program
         v1.MapPhase8WmsDistributionEndpoints();
         v1.MapPhase9SfaSyncEndpoints();
         v1.MapPhase10Endpoints();
+        v1.MapHrEndpoints();
         v1.MapFirstRunSetupEndpoints();
 
         app.MapGet("/openapi/v1.json", (EndpointDataSource endpointDataSource, RuntimePersistenceInfo persistence) =>

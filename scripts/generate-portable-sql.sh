@@ -29,13 +29,14 @@ MIGRATIONS=(
   "src/NERP.Modules.Platform/Persistence/Migrations/003_composite_tenant_fks_and_locks.sql"
   "src/NERP.Modules.Platform/Persistence/Migrations/004_platform_outbox_and_hardening.sql"
   "src/NERP.Modules.Platform/Persistence/Migrations/005_wave_db2_relational_parity_fks_indexes_grants.sql"
+  "src/NERP.Modules.Hr/Persistence/Migrations/001_hr_core_wfm_attendance_leave_rls.sql"
 )
 
 cat > "$TMP_FILE" <<'HEADER'
 -- =============================================================================
 -- NERP Enterprise V3 — 100% Portable, Idempotent PostgreSQL 16 Bootstrap SQL
 -- =============================================================================
--- Vendor-neutral standard PostgreSQL 16 DDL (12 Schemas, 16 Migrations, ZERO vendor lock-in):
+-- Vendor-neutral standard PostgreSQL 16 DDL (13 Schemas, 17 Migrations, ZERO vendor lock-in):
 --   Works identically on Supabase, AWS RDS, Neon, Railway, Render, VPS Linux,
 --   Docker, and Windows PostgreSQL — and is safe to re-run idempotently.
 --
@@ -46,8 +47,8 @@ cat > "$TMP_FILE" <<'HEADER'
 -- After running this schema file, create your least-privilege runtime role
 -- (NOSUPERUSER NOBYPASSRLS) with your own strong password:
 --   CREATE ROLE nerp_app LOGIN PASSWORD '<STRONG_PASSWORD>' NOSUPERUSER NOBYPASSRLS;
---   GRANT USAGE ON SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi TO nerp_app;
---   GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi TO nerp_app;
+--   GRANT USAGE ON SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi, hr TO nerp_app;
+--   GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi, hr TO nerp_app;
 --   REVOKE UPDATE, DELETE ON platform.audit_logs, inventory.stock_ledger_entries, finance.journal_entries, finance.journal_lines FROM nerp_app;
 -- =============================================================================
 
