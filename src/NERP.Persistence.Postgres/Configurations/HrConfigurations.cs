@@ -464,3 +464,197 @@ public sealed class PayrollItemRecordConfiguration : IEntityTypeConfiguration<Pa
         b.Property(x => x.CreatedAtUtc).HasColumnName("created_at_utc");
     }
 }
+
+public sealed class JobRequisitionRecordConfiguration : IEntityTypeConfiguration<JobRequisitionRecord>
+{
+    public void Configure(EntityTypeBuilder<JobRequisitionRecord> b)
+    {
+        b.ToTable("job_requisitions", "hr");
+        b.HasKey(x => x.Id);
+        b.Property(x => x.Id).HasColumnName("id");
+        b.Property(x => x.TenantId).HasColumnName("tenant_id");
+        b.Property(x => x.DepartmentId).HasColumnName("department_id");
+        b.Property(x => x.TerritoryId).HasColumnName("territory_id");
+        b.Property(x => x.PositionId).HasColumnName("position_id");
+        b.Property(x => x.FiscalYear).HasColumnName("fiscal_year");
+        b.Property(x => x.Code).HasColumnName("code").HasMaxLength(32).IsRequired();
+        b.Property(x => x.Title).HasColumnName("title").HasMaxLength(160).IsRequired();
+        b.Property(x => x.OpeningsCount).HasColumnName("openings_count");
+        b.Property(x => x.HiredCount).HasColumnName("hired_count");
+        b.Property(x => x.Status).HasColumnName("status").HasConversion<string>().HasMaxLength(32);
+        b.Property(x => x.CreatedBy).HasColumnName("created_by").HasMaxLength(128).IsRequired();
+        b.Property(x => x.CreatedAtUtc).HasColumnName("created_at_utc");
+    }
+}
+
+public sealed class CandidateRecordConfiguration : IEntityTypeConfiguration<CandidateRecord>
+{
+    public void Configure(EntityTypeBuilder<CandidateRecord> b)
+    {
+        b.ToTable("candidates", "hr");
+        b.HasKey(x => x.Id);
+        b.Property(x => x.Id).HasColumnName("id");
+        b.Property(x => x.TenantId).HasColumnName("tenant_id");
+        b.Property(x => x.FullName).HasColumnName("full_name").HasMaxLength(200).IsRequired();
+        b.Property(x => x.Email).HasColumnName("email").HasMaxLength(200).IsRequired();
+        b.Property(x => x.PhoneNumber).HasColumnName("phone_number").HasMaxLength(40);
+        b.Property(x => x.SourceChannel).HasColumnName("source_channel").HasMaxLength(64).IsRequired();
+        b.Property(x => x.ResumeSummary).HasColumnName("resume_summary");
+        b.Property(x => x.CreatedAtUtc).HasColumnName("created_at_utc");
+    }
+}
+
+public sealed class JobApplicationRecordConfiguration : IEntityTypeConfiguration<JobApplicationRecord>
+{
+    public void Configure(EntityTypeBuilder<JobApplicationRecord> b)
+    {
+        b.ToTable("job_applications", "hr");
+        b.HasKey(x => x.Id);
+        b.Property(x => x.Id).HasColumnName("id");
+        b.Property(x => x.TenantId).HasColumnName("tenant_id");
+        b.Property(x => x.RequisitionId).HasColumnName("requisition_id");
+        b.Property(x => x.CandidateId).HasColumnName("candidate_id");
+        b.Property(x => x.Stage).HasColumnName("stage").HasConversion<string>().HasMaxLength(32);
+        b.Property(x => x.InterviewScore).HasColumnName("interview_score").HasColumnType("numeric(18,4)");
+        b.Property(x => x.OfferedSalaryMonthly).HasColumnName("offered_salary_monthly").HasColumnType("numeric(18,4)");
+        b.Property(x => x.HiredEmployeeId).HasColumnName("hired_employee_id");
+        b.Property(x => x.Notes).HasColumnName("notes");
+        b.Property(x => x.UpdatedAtUtc).HasColumnName("updated_at_utc");
+    }
+}
+
+public sealed class LifecycleTemplateRecordConfiguration : IEntityTypeConfiguration<LifecycleTemplateRecord>
+{
+    public void Configure(EntityTypeBuilder<LifecycleTemplateRecord> b)
+    {
+        b.ToTable("lifecycle_templates", "hr");
+        b.HasKey(x => x.Id);
+        b.Property(x => x.Id).HasColumnName("id");
+        b.Property(x => x.TenantId).HasColumnName("tenant_id");
+        b.Property(x => x.Code).HasColumnName("code").HasMaxLength(32).IsRequired();
+        b.Property(x => x.Name).HasColumnName("name").HasMaxLength(160).IsRequired();
+        b.Property(x => x.CaseType).HasColumnName("case_type").HasConversion<string>().HasMaxLength(32);
+        b.Property(x => x.DefaultTasksJson).HasColumnName("default_tasks_json").HasColumnType("jsonb").IsRequired();
+        b.Property(x => x.IsActive).HasColumnName("is_active");
+        b.Property(x => x.CreatedAtUtc).HasColumnName("created_at_utc");
+    }
+}
+
+public sealed class LifecycleCaseRecordConfiguration : IEntityTypeConfiguration<LifecycleCaseRecord>
+{
+    public void Configure(EntityTypeBuilder<LifecycleCaseRecord> b)
+    {
+        b.ToTable("lifecycle_cases", "hr");
+        b.HasKey(x => x.Id);
+        b.Property(x => x.Id).HasColumnName("id");
+        b.Property(x => x.TenantId).HasColumnName("tenant_id");
+        b.Property(x => x.EmployeeId).HasColumnName("employee_id");
+        b.Property(x => x.CaseType).HasColumnName("case_type").HasConversion<string>().HasMaxLength(32);
+        b.Property(x => x.Status).HasColumnName("status").HasConversion<string>().HasMaxLength(32);
+        b.Property(x => x.TargetDate).HasColumnName("target_date");
+        b.Property(x => x.YearsOfService).HasColumnName("years_of_service").HasColumnType("numeric(18,4)");
+        b.Property(x => x.SeveranceAmount).HasColumnName("severance_amount").HasColumnType("numeric(18,4)");
+        b.Property(x => x.ServicePayUpmkAmount).HasColumnName("service_pay_upmk_amount").HasColumnType("numeric(18,4)");
+        b.Property(x => x.TotalSeveranceAmount).HasColumnName("total_severance_amount").HasColumnType("numeric(18,4)");
+        b.Property(x => x.IamAccessRevoked).HasColumnName("iam_access_revoked");
+        b.Property(x => x.Reason).HasColumnName("reason");
+        b.Property(x => x.CreatedBy).HasColumnName("created_by").HasMaxLength(128).IsRequired();
+        b.Property(x => x.CreatedAtUtc).HasColumnName("created_at_utc");
+        b.Property(x => x.CompletedAtUtc).HasColumnName("completed_at_utc");
+    }
+}
+
+public sealed class LifecycleTaskRecordConfiguration : IEntityTypeConfiguration<LifecycleTaskRecord>
+{
+    public void Configure(EntityTypeBuilder<LifecycleTaskRecord> b)
+    {
+        b.ToTable("lifecycle_tasks", "hr");
+        b.HasKey(x => x.Id);
+        b.Property(x => x.Id).HasColumnName("id");
+        b.Property(x => x.TenantId).HasColumnName("tenant_id");
+        b.Property(x => x.CaseId).HasColumnName("case_id");
+        b.Property(x => x.Title).HasColumnName("title").HasMaxLength(200).IsRequired();
+        b.Property(x => x.OwnerRole).HasColumnName("owner_role").HasMaxLength(64).IsRequired();
+        b.Property(x => x.IsCompleted).HasColumnName("is_completed");
+        b.Property(x => x.CompletedBy).HasColumnName("completed_by").HasMaxLength(128);
+        b.Property(x => x.CompletedAtUtc).HasColumnName("completed_at_utc");
+    }
+}
+
+public sealed class PerformanceCycleRecordConfiguration : IEntityTypeConfiguration<PerformanceCycleRecord>
+{
+    public void Configure(EntityTypeBuilder<PerformanceCycleRecord> b)
+    {
+        b.ToTable("performance_cycles", "hr");
+        b.HasKey(x => x.Id);
+        b.Property(x => x.Id).HasColumnName("id");
+        b.Property(x => x.TenantId).HasColumnName("tenant_id");
+        b.Property(x => x.Code).HasColumnName("code").HasMaxLength(32).IsRequired();
+        b.Property(x => x.Name).HasColumnName("name").HasMaxLength(160).IsRequired();
+        b.Property(x => x.StartDate).HasColumnName("start_date");
+        b.Property(x => x.EndDate).HasColumnName("end_date");
+        b.Property(x => x.Status).HasColumnName("status").HasConversion<string>().HasMaxLength(32);
+        b.Property(x => x.CreatedAtUtc).HasColumnName("created_at_utc");
+    }
+}
+
+public sealed class PerformanceReviewRecordConfiguration : IEntityTypeConfiguration<PerformanceReviewRecord>
+{
+    public void Configure(EntityTypeBuilder<PerformanceReviewRecord> b)
+    {
+        b.ToTable("performance_reviews", "hr");
+        b.HasKey(x => x.Id);
+        b.Property(x => x.Id).HasColumnName("id");
+        b.Property(x => x.TenantId).HasColumnName("tenant_id");
+        b.Property(x => x.CycleId).HasColumnName("cycle_id");
+        b.Property(x => x.EmployeeId).HasColumnName("employee_id");
+        b.Property(x => x.ReviewerUsername).HasColumnName("reviewer_username").HasMaxLength(128).IsRequired();
+        b.Property(x => x.GoalsJson).HasColumnName("goals_json").HasColumnType("jsonb").IsRequired();
+        b.Property(x => x.TotalWeightPercent).HasColumnName("total_weight_percent").HasColumnType("numeric(18,4)");
+        b.Property(x => x.SelfScore).HasColumnName("self_score").HasColumnType("numeric(18,4)");
+        b.Property(x => x.ManagerScore).HasColumnName("manager_score").HasColumnType("numeric(18,4)");
+        b.Property(x => x.CalibratedScore).HasColumnName("calibrated_score").HasColumnType("numeric(18,4)");
+        b.Property(x => x.FinalRating).HasColumnName("final_rating");
+        b.Property(x => x.Status).HasColumnName("status").HasConversion<string>().HasMaxLength(32);
+        b.Property(x => x.Comments).HasColumnName("comments");
+        b.Property(x => x.UpdatedAtUtc).HasColumnName("updated_at_utc");
+    }
+}
+
+public sealed class TrainingCourseRecordConfiguration : IEntityTypeConfiguration<TrainingCourseRecord>
+{
+    public void Configure(EntityTypeBuilder<TrainingCourseRecord> b)
+    {
+        b.ToTable("training_courses", "hr");
+        b.HasKey(x => x.Id);
+        b.Property(x => x.Id).HasColumnName("id");
+        b.Property(x => x.TenantId).HasColumnName("tenant_id");
+        b.Property(x => x.Code).HasColumnName("code").HasMaxLength(32).IsRequired();
+        b.Property(x => x.Title).HasColumnName("title").HasMaxLength(200).IsRequired();
+        b.Property(x => x.Category).HasColumnName("category").HasMaxLength(64).IsRequired();
+        b.Property(x => x.IsMandatory).HasColumnName("is_mandatory");
+        b.Property(x => x.DurationHours).HasColumnName("duration_hours").HasColumnType("numeric(18,4)");
+        b.Property(x => x.PassingScore).HasColumnName("passing_score").HasColumnType("numeric(18,4)");
+        b.Property(x => x.CertificateValidityMonths).HasColumnName("certificate_validity_months");
+        b.Property(x => x.IsActive).HasColumnName("is_active");
+        b.Property(x => x.CreatedAtUtc).HasColumnName("created_at_utc");
+    }
+}
+
+public sealed class TrainingEnrollmentRecordConfiguration : IEntityTypeConfiguration<TrainingEnrollmentRecord>
+{
+    public void Configure(EntityTypeBuilder<TrainingEnrollmentRecord> b)
+    {
+        b.ToTable("training_enrollments", "hr");
+        b.HasKey(x => x.Id);
+        b.Property(x => x.Id).HasColumnName("id");
+        b.Property(x => x.TenantId).HasColumnName("tenant_id");
+        b.Property(x => x.CourseId).HasColumnName("course_id");
+        b.Property(x => x.EmployeeId).HasColumnName("employee_id");
+        b.Property(x => x.Status).HasColumnName("status").HasConversion<string>().HasMaxLength(32);
+        b.Property(x => x.AssessmentScore).HasColumnName("assessment_score").HasColumnType("numeric(18,4)");
+        b.Property(x => x.EnrolledAtUtc).HasColumnName("enrolled_at_utc");
+        b.Property(x => x.CompletedAtUtc).HasColumnName("completed_at_utc");
+        b.Property(x => x.CertificateExpiresAtUtc).HasColumnName("certificate_expires_at_utc");
+    }
+}

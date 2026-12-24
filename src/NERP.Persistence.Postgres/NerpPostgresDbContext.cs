@@ -211,6 +211,16 @@ public sealed class NerpPostgresDbContext : DbContext
     public DbSet<NERP.Modules.Hr.Domain.Pph21TerBracketRecord> HrPph21TerBrackets => Set<NERP.Modules.Hr.Domain.Pph21TerBracketRecord>();
     public DbSet<NERP.Modules.Hr.Domain.PayrollRunRecord> HrPayrollRuns => Set<NERP.Modules.Hr.Domain.PayrollRunRecord>();
     public DbSet<NERP.Modules.Hr.Domain.PayrollItemRecord> HrPayrollItems => Set<NERP.Modules.Hr.Domain.PayrollItemRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.JobRequisitionRecord> HrJobRequisitions => Set<NERP.Modules.Hr.Domain.JobRequisitionRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.CandidateRecord> HrCandidates => Set<NERP.Modules.Hr.Domain.CandidateRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.JobApplicationRecord> HrJobApplications => Set<NERP.Modules.Hr.Domain.JobApplicationRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.LifecycleTemplateRecord> HrLifecycleTemplates => Set<NERP.Modules.Hr.Domain.LifecycleTemplateRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.LifecycleCaseRecord> HrLifecycleCases => Set<NERP.Modules.Hr.Domain.LifecycleCaseRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.LifecycleTaskRecord> HrLifecycleTasks => Set<NERP.Modules.Hr.Domain.LifecycleTaskRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.PerformanceCycleRecord> HrPerformanceCycles => Set<NERP.Modules.Hr.Domain.PerformanceCycleRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.PerformanceReviewRecord> HrPerformanceReviews => Set<NERP.Modules.Hr.Domain.PerformanceReviewRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.TrainingCourseRecord> HrTrainingCourses => Set<NERP.Modules.Hr.Domain.TrainingCourseRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.TrainingEnrollmentRecord> HrTrainingEnrollments => Set<NERP.Modules.Hr.Domain.TrainingEnrollmentRecord>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

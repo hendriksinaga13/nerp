@@ -155,6 +155,8 @@ public static class Program
         await RunAsyncCheck("HR-002: Wave HR-1 Pillars 4-5 (Attendance Check-In/Out Late/OT, Overtime SoD 403, Leave Overlap 409, Balance Guard 409 & Leave SoD 403)", CheckWaveHr1AttendanceOvertimeLeaveSodAsync);
         await RunAsyncCheck("HR-003: Wave HR-2 Pillars 6-7 (Benefits, Multi-Territory Payroll BPJS + PPh 21 TER A/B/C + 1/173 Overtime, SoD 403, Auto-GL Trial Balance & Slip Gaji A4)", CheckWaveHr2BenefitsPayrollGlAndPayslipAsync);
         await RunAsyncCheck("DESK-017: Wave HR-2 Desktop WPF HRMS & Payroll (Alt+H, HrmsTabViewModel Live API, 4 Sub-Tabs, Zero-GUID & 100% DynamicResource XAML)", CheckWaveHr2DesktopHrmsPhase1Async);
+        await RunAsyncCheck("HR-004: Wave HR-3 Pillars 8-11 (ATS Headcount Budget Guard 409, 1-Click Hire -> Onboarding, PP 35/2021 Severance + Auto-IAM Revoke 401, KPI 100% Weight 400 & LMS Cert Expiry)", CheckWaveHr3RecruitmentLifecyclePerfLmsAsync);
+        await RunAsyncCheck("DESK-018: Wave HR-3 Desktop WPF HRMS Phase 2 (Sub-Tabs 5-7 ATS/Lifecycle/LMS, Zero-GUID & 100% DynamicResource)", CheckWaveHr3DesktopHrmsPhase2Async);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -3809,6 +3811,18 @@ public static class Program
             }));
             AssertTrue(pgCalcResp.StatusCode == HttpStatusCode.Created,
                 $"Live PG16 hr.payroll_runs/items calculation failed: {(int)pgCalcResp.StatusCode} {await pgCalcResp.Content.ReadAsStringAsync()}");
+
+            // Wave HR-3 Live PG16 Coverage (hr.job_requisitions, hr.training_courses):
+            await host1.PostAndGetIdAsync("/api/v1/hr/recruitment/requisitions", refreshedAccessToken, new
+            {
+                departmentId = pgHrDeptId, territoryId = pgHrTerrId, positionId = pgHrPosId,
+                fiscalYear = 2026, code = "REQ-PG-1", title = "PG16 Ops Specialist", openingsCount = 1
+            });
+            await host1.PostAndGetIdAsync("/api/v1/hr/lms/courses", refreshedAccessToken, new
+            {
+                code = "K3-PG", title = "K3 PG16 Compliance", category = "COMPLIANCE",
+                isMandatory = true, durationHours = 4m, passingScore = 75m, certificateValidityMonths = 12
+            });
         }
 
         // Instance #2 (Simulated Server Restart!): FirstRunSetupGate MUST remain permanently locked via DB (BUG-P0-06)
@@ -5620,9 +5634,11 @@ public static class Program
             "SQL-010 missing FORCE RLS, NUMERIC(18,4), or composite tenant FK invariants.");
         AssertTrue(portable.Contains("CREATE TABLE IF NOT EXISTS hr.employees", StringComparison.Ordinal)
                    && portable.Contains("CREATE TABLE IF NOT EXISTS hr.payroll_items", StringComparison.Ordinal)
+                   && portable.Contains("CREATE TABLE IF NOT EXISTS hr.job_requisitions", StringComparison.Ordinal)
+                   && portable.Contains("CREATE TABLE IF NOT EXISTS hr.training_enrollments", StringComparison.Ordinal)
                    && portable.Contains("REVOKE UPDATE, DELETE ON hr.payroll_items FROM nerp_app", StringComparison.Ordinal)
-                   && portable.Contains("18 Migrations", StringComparison.Ordinal),
-            "deploy/nerp-v3-portable-bootstrap.sql must include HR migrations 001 & 002 (18 Migrations) and immutable hr.payroll_items REVOKE.");
+                   && portable.Contains("19 Migrations", StringComparison.Ordinal),
+            "deploy/nerp-v3-portable-bootstrap.sql must include HR migrations 001..003 (19 Migrations) and immutable hr.payroll_items REVOKE.");
     }
 
     private static async Task CheckWaveHr1CoreWfmAndPrivacyAsync()
@@ -6019,6 +6035,178 @@ public static class Program
         await tab.CreateEmployeeAsync();
         AssertTrue(tab.Territories.Count >= 1 && tab.Employees.Count >= 1,
             $"HrmsTabViewModel live CRUD failed: Territories={tab.Territories.Count}, Employees={tab.Employees.Count}, Status={tab.StatusMessage}");
+    }
+
+    private static async Task CheckWaveHr3RecruitmentLifecyclePerfLmsAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("HR-W3", "PT HR Wave3", "hr_w3_admin", "w3@hr.id", "HrW3StrongPass!2026");
+        var admin = await host.LoginAsync("HR-W3", "hr_w3_admin", "HrW3StrongPass!2026", "dev-w3-adm", "HR W3 Admin");
+
+        var terrId = await host.PostAndGetIdAsync("/api/v1/hr/territories", admin.AccessToken, new
+        {
+            code = "ID-SBY", name = "Surabaya", countryCode = "ID", regionName = "Jawa Timur",
+            currencyCode = "IDR", timeZoneId = "Asia/Jakarta", minimumWageMonthly = 4_961_753m
+        });
+        var deptId = await host.PostAndGetIdAsync("/api/v1/hr/departments", admin.AccessToken, new { code = "WH", name = "Warehouse" });
+        var posId = await host.PostAndGetIdAsync("/api/v1/hr/positions", admin.AccessToken, new
+        {
+            departmentId = deptId, code = "WH-SPV", title = "Warehouse Supervisor", gradeLevel = "S1",
+            minSalaryMonthly = 5_500_000m, maxSalaryMonthly = 10_000_000m
+        });
+
+        // 1. WFM Headcount Budget = 1 -> Requisition for 2 openings MUST fail with 409 HR_HEADCOUNT_BUDGET_EXCEEDED
+        await host.PostAndGetIdAsync("/api/v1/hr/headcount-budgets", admin.AccessToken, new
+        {
+            departmentId = deptId, territoryId = terrId, fiscalYear = 2026,
+            approvedHeadcount = 1, annualBudgetAmount = 120_000_000m, currencyCode = "IDR"
+        });
+        using var overBudgetReq = await host.Client.SendAsync(host.AuthPost("/api/v1/hr/recruitment/requisitions", admin.AccessToken, new
+        {
+            departmentId = deptId, territoryId = terrId, positionId = posId, fiscalYear = 2026,
+            code = "REQ-OVER", title = "Over Budget", openingsCount = 2
+        }));
+        AssertTrue(overBudgetReq.StatusCode == HttpStatusCode.Conflict,
+            $"ATS headcount budget guard must reject openings > budget with 409, got {(int)overBudgetReq.StatusCode}.");
+
+        // 2. Valid Requisition (1 opening) -> Candidate -> Application -> 1-Click Hire -> Auto-Onboarding Case!
+        var reqId = await host.PostAndGetIdAsync("/api/v1/hr/recruitment/requisitions", admin.AccessToken, new
+        {
+            departmentId = deptId, territoryId = terrId, positionId = posId, fiscalYear = 2026,
+            code = "REQ-2026-01", title = "WH Supervisor", openingsCount = 1
+        });
+        var candId = await host.PostAndGetIdAsync("/api/v1/hr/recruitment/candidates", admin.AccessToken, new
+        {
+            fullName = "Dimas Saputra", email = "dimas@cand.id", phoneNumber = "08123456789", sourceChannel = "LINKEDIN"
+        });
+        var appId = await host.PostAndGetIdAsync("/api/v1/hr/recruitment/applications", admin.AccessToken, new
+        {
+            requisitionId = reqId, candidateId = candId, offeredSalaryMonthly = 7_000_000m
+        });
+        using var hireResp = await host.Client.SendAsync(host.AuthPost($"/api/v1/hr/recruitment/applications/{appId}/hire", admin.AccessToken, new
+        {
+            employeeCode = "EMP-HIRE-1", dateOfBirth = "1994-02-10", hireDate = "2026-01-15",
+            employmentType = 1, ptkpStatus = 1, baseSalaryMonthly = 7_000_000m
+        }));
+        AssertTrue(hireResp.StatusCode == HttpStatusCode.OK, $"1-Click Hire failed: {(int)hireResp.StatusCode} {await hireResp.Content.ReadAsStringAsync()}");
+        var hireJson = await hireResp.Content.ReadFromJsonAsync<JsonElement>();
+        var hiredEmpId = hireJson.GetProperty("employee").GetProperty("id").GetGuid();
+        var onboardingCaseId = hireJson.GetProperty("onboardingCase").GetProperty("id").GetGuid();
+        AssertTrue(hiredEmpId != Guid.Empty && onboardingCaseId != Guid.Empty, "1-Click Hire must create Employee and OnboardingCase.");
+
+        // 3. Offboarding PP 35/2021 Severance/UPMK + Auto-IAM Revocation immediately blocks offboarded user's JWT (401)!
+        using var empUserCreate = await host.Client.SendAsync(host.AuthPost("/api/v1/iam/users", admin.AccessToken, new
+        {
+            username = "offboard_user", email = "off@hr.id", password = "HrW3StrongPass!2026", roleCode = "HR_EMP",
+            permissions = new[] { PermissionCodes.HrRead }
+        }));
+        AssertTrue(empUserCreate.StatusCode == HttpStatusCode.Created, "Create offboard user failed.");
+        var empUserId = (await empUserCreate.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        var empLogin = await host.LoginAsync("HR-W3", "offboard_user", "HrW3StrongPass!2026", "dev-off-1", "Offboard PC");
+
+        var offEmpId = await host.PostAndGetIdAsync("/api/v1/hr/employees", admin.AccessToken, new
+        {
+            territoryId = terrId, departmentId = deptId, positionId = posId, linkedUserId = empUserId,
+            employeeCode = "EMP-OFF-1", fullName = "Bambang Senior", workEmail = "off@hr.id",
+            dateOfBirth = "1988-01-01", hireDate = "2020-01-01", employmentType = 1, ptkpStatus = 5,
+            baseSalaryMonthly = 10_000_000m
+        });
+
+        using var offCaseResp = await host.Client.SendAsync(host.AuthPost("/api/v1/hr/lifecycle/cases", admin.AccessToken, new
+        {
+            employeeId = offEmpId, caseType = 2, targetDate = "2026-06-01", reason = "Restructuring"
+        }));
+        AssertTrue(offCaseResp.StatusCode == HttpStatusCode.Created, "Offboarding case creation failed.");
+        var offCaseJson = await offCaseResp.Content.ReadFromJsonAsync<JsonElement>();
+        var offCaseId = offCaseJson.GetProperty("id").GetGuid();
+        // ~6.4 years -> Pesangon 7 months (70M) + UPMK 3 months (30M) = 100M
+        AssertTrue(offCaseJson.GetProperty("totalSeveranceAmount").GetDecimal() == 100_000_000m,
+            $"PP 35/2021 severance for 6.4y on 10M must be 100,000,000 (7m + 3m), got {offCaseJson.GetProperty("totalSeveranceAmount").GetDecimal()}.");
+
+        using var completeOffResp = await host.Client.SendAsync(host.AuthPost($"/api/v1/hr/lifecycle/cases/{offCaseId}/complete", admin.AccessToken, new { }));
+        AssertTrue(completeOffResp.StatusCode == HttpStatusCode.OK
+                   && (await completeOffResp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("iamAccessRevoked").GetBoolean(),
+            "Completing offboarding case must revoke IAM access.");
+
+        // Old JWT of offboarded user MUST now be rejected immediately with 401!
+        using var revokedCheck = await host.Client.SendAsync(host.AuthGet("/api/v1/hr/employees", empLogin.AccessToken));
+        AssertTrue(revokedCheck.StatusCode == HttpStatusCode.Unauthorized,
+            $"Offboarded user's JWT must be immediately rejected with 401, got {(int)revokedCheck.StatusCode}.");
+
+        // 4. Performance Management: KPI total weight != 100% -> 400 HR_KPI_WEIGHT_INVALID; 100% -> 201 Created
+        var cycleId = await host.PostAndGetIdAsync("/api/v1/hr/performance/cycles", admin.AccessToken, new
+        {
+            code = "FY2026-H1", name = "Performance Review H1 2026", startDate = "2026-01-01", endDate = "2026-06-30"
+        });
+        using var badKpiResp = await host.Client.SendAsync(host.AuthPost("/api/v1/hr/performance/reviews", admin.AccessToken, new
+        {
+            cycleId, employeeId = hiredEmpId,
+            goals = new[] { new { title = "SLA", weightPercent = 60m, targetValue = 99m, achievedValue = 98m } },
+            selfScore = 85m, managerScore = 88m, finalRating = 4
+        }));
+        AssertTrue(badKpiResp.StatusCode == HttpStatusCode.BadRequest,
+            $"KPI weight != 100% must return 400, got {(int)badKpiResp.StatusCode}.");
+
+        await host.PostAndGetIdAsync("/api/v1/hr/performance/reviews", admin.AccessToken, new
+        {
+            cycleId, employeeId = hiredEmpId,
+            goals = new[]
+            {
+                new { title = "Warehouse SLA", weightPercent = 60m, targetValue = 99m, achievedValue = 99.5m },
+                new { title = "Zero Stock Loss", weightPercent = 40m, targetValue = 100m, achievedValue = 100m }
+            },
+            selfScore = 90m, managerScore = 92m, calibratedScore = 91m, finalRating = 5
+        });
+
+        // 5. LMS: Course + Enrollment + Completion -> Passing score grants CertificateExpiresAtUtc
+        var courseId = await host.PostAndGetIdAsync("/api/v1/hr/lms/courses", admin.AccessToken, new
+        {
+            code = "K3-WH", title = "Keselamatan Kerja Gudang", category = "COMPLIANCE",
+            isMandatory = true, durationHours = 6m, passingScore = 80m, certificateValidityMonths = 12
+        });
+        var enrId = await host.PostAndGetIdAsync("/api/v1/hr/lms/enrollments", admin.AccessToken, new
+        {
+            courseId, employeeId = hiredEmpId
+        });
+        using var compResp = await host.Client.SendAsync(host.AuthPost($"/api/v1/hr/lms/enrollments/{enrId}/complete", admin.AccessToken, new
+        {
+            assessmentScore = 92m
+        }));
+        AssertTrue(compResp.StatusCode == HttpStatusCode.OK, "LMS completion failed.");
+        var compJson = await compResp.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(compJson.TryGetProperty("certificateExpiresAtUtc", out var exp) && exp.ValueKind == JsonValueKind.String,
+            "Passing LMS course with validity months must set certificateExpiresAtUtc.");
+    }
+
+    private static async Task CheckWaveHr3DesktopHrmsPhase2Async()
+    {
+        var repoRoot = FindRepoRoot();
+        var hrmsXaml = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Desktop.Wpf", "Views", "HrmsView.xaml"));
+        AssertTrue(!hrmsXaml.Contains("=\"#", StringComparison.Ordinal)
+                   && hrmsXaml.Contains("5. Rekrutmen (ATS)", StringComparison.Ordinal)
+                   && hrmsXaml.Contains("6. Onboarding &amp; Offboarding", StringComparison.Ordinal)
+                   && hrmsXaml.Contains("7. Performance &amp; LMS", StringComparison.Ordinal),
+            "HrmsView.xaml Phase 2 must contain Sub-Tabs 5-7 and zero hardcoded hex colors.");
+
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DESK-HR3", "PT Desk HR3", "hr_d3", "d3@hr.id", "DeskStrongPass!2026");
+        var tokenStore = new InMemoryTokenStore();
+        var api = new NerpDesktopApiClient(host.Client, tokenStore);
+        var shell = new ShellViewModel(api, tokenStore);
+        shell.Login.ServerUrl = host.Client.BaseAddress!.ToString();
+        shell.Login.TenantCode = "DESK-HR3";
+        shell.Login.Username = "hr_d3";
+        shell.Login.Password = "DeskStrongPass!2026";
+        AssertTrue(await shell.Login.LoginAsync(), "Desktop login failed for DESK-018.");
+
+        var tab = (HrmsTabViewModel)shell.OpenOrFocusTab("hrms")!;
+        await tab.CreateTerritoryAsync();
+        await tab.CreateDepartmentAsync();
+        await tab.CreatePositionAsync();
+        await tab.CreateRequisitionAsync();
+        await tab.CreateCourseAsync();
+        AssertTrue(tab.JobRequisitions.Count >= 1 && tab.TrainingCourses.Count >= 1,
+            $"HrmsTabViewModel Phase 2 failed: Reqs={tab.JobRequisitions.Count}, Courses={tab.TrainingCourses.Count}, Status={tab.StatusMessage}");
     }
 
     private static void RunCheck(string name, Action action)

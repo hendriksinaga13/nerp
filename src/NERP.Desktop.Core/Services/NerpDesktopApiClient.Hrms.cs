@@ -418,4 +418,67 @@ public sealed partial class NerpDesktopApiClient
         e.GetProperty("pph21Tax").GetDecimal(),
         e.GetProperty("totalDeductions").GetDecimal(),
         e.GetProperty("netTakeHomePay").GetDecimal());
+
+    // Wave HR-3 (Pillars 8-11) Desktop API Client Methods
+    public async Task<ApiCallResult<IReadOnlyList<HrJobRequisitionDto>>> ListHrRequisitionsAsync(CancellationToken ct = default)
+    {
+        var res = await HrSendAsync(HttpMethod.Get, "/api/v1/hr/recruitment/requisitions", null, ct);
+        if (!res.IsSuccess) return new(false, null, res.Problem);
+        var list = res.Value.EnumerateArray().Select(e => new HrJobRequisitionDto(
+            e.GetProperty("id").GetGuid(), e.GetProperty("code").GetString() ?? "",
+            e.GetProperty("title").GetString() ?? "", e.GetProperty("fiscalYear").GetInt32(),
+            e.GetProperty("openingsCount").GetInt32(), e.GetProperty("hiredCount").GetInt32(),
+            e.GetProperty("status").ToString())).ToList();
+        return ApiCallResult<IReadOnlyList<HrJobRequisitionDto>>.Ok(list);
+    }
+
+    public Task<ApiCallResult<JsonElement>> CreateHrRequisitionAsync(Guid deptId, Guid terrId, Guid posId, int fy, string code, string title, int openings, CancellationToken ct = default)
+        => HrSendAsync(HttpMethod.Post, "/api/v1/hr/recruitment/requisitions", new
+        {
+            departmentId = deptId, territoryId = terrId, positionId = posId,
+            fiscalYear = fy, code, title, openingsCount = openings
+        }, ct);
+
+    public async Task<ApiCallResult<IReadOnlyList<HrLifecycleCaseDto>>> ListHrLifecycleCasesAsync(CancellationToken ct = default)
+    {
+        var res = await HrSendAsync(HttpMethod.Get, "/api/v1/hr/lifecycle/cases", null, ct);
+        if (!res.IsSuccess) return new(false, null, res.Problem);
+        var list = res.Value.EnumerateArray().Select(e => new HrLifecycleCaseDto(
+            e.GetProperty("id").GetGuid(), e.GetProperty("employeeId").GetGuid(),
+            e.GetProperty("caseType").ToString(), e.GetProperty("status").ToString(),
+            e.GetProperty("targetDate").GetString() ?? "", e.GetProperty("totalSeveranceAmount").GetDecimal(),
+            e.GetProperty("iamAccessRevoked").GetBoolean())).ToList();
+        return ApiCallResult<IReadOnlyList<HrLifecycleCaseDto>>.Ok(list);
+    }
+
+    public Task<ApiCallResult<JsonElement>> CreateHrLifecycleCaseAsync(Guid employeeId, int caseType, DateOnly targetDate, string reason, CancellationToken ct = default)
+        => HrSendAsync(HttpMethod.Post, "/api/v1/hr/lifecycle/cases", new
+        {
+            employeeId, caseType, targetDate = targetDate.ToString("yyyy-MM-dd"), reason
+        }, ct);
+
+    public Task<ApiCallResult<JsonElement>> CompleteHrLifecycleCaseAsync(Guid caseId, CancellationToken ct = default)
+        => HrSendAsync(HttpMethod.Post, $"/api/v1/hr/lifecycle/cases/{caseId}/complete", new { }, ct);
+
+    public async Task<ApiCallResult<IReadOnlyList<HrTrainingCourseDto>>> ListHrCoursesAsync(CancellationToken ct = default)
+    {
+        var res = await HrSendAsync(HttpMethod.Get, "/api/v1/hr/lms/courses", null, ct);
+        if (!res.IsSuccess) return new(false, null, res.Problem);
+        var list = res.Value.EnumerateArray().Select(e => new HrTrainingCourseDto(
+            e.GetProperty("id").GetGuid(), e.GetProperty("code").GetString() ?? "",
+            e.GetProperty("title").GetString() ?? "", e.GetProperty("category").GetString() ?? "",
+            e.GetProperty("isMandatory").GetBoolean(), e.GetProperty("durationHours").GetDecimal(),
+            e.GetProperty("passingScore").GetDecimal())).ToList();
+        return ApiCallResult<IReadOnlyList<HrTrainingCourseDto>>.Ok(list);
+    }
+
+    public Task<ApiCallResult<JsonElement>> CreateHrCourseAsync(string code, string title, string category, bool isMandatory, decimal durationHours, CancellationToken ct = default)
+        => HrSendAsync(HttpMethod.Post, "/api/v1/hr/lms/courses", new
+        {
+            code, title, category, isMandatory, durationHours, passingScore = 75m, certificateValidityMonths = 12
+        }, ct);
 }
+
+public sealed record HrJobRequisitionDto(Guid Id, string Code, string Title, int FiscalYear, int OpeningsCount, int HiredCount, string Status);
+public sealed record HrLifecycleCaseDto(Guid Id, Guid EmployeeId, string CaseType, string Status, string TargetDate, decimal TotalSeveranceAmount, bool IamAccessRevoked);
+public sealed record HrTrainingCourseDto(Guid Id, string Code, string Title, string Category, bool IsMandatory, decimal DurationHours, decimal PassingScore);

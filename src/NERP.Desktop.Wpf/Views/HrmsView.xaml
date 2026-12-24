@@ -182,6 +182,71 @@
                              Background="{DynamicResource CardBackgroundBrush}" Foreground="{DynamicResource PrimaryTextBrush}" />
                 </Grid>
             </TabItem>
+
+            <!-- Sub-Tab 5: Recruitment (ATS) -->
+            <TabItem Header="5. Rekrutmen (ATS)">
+                <DockPanel Margin="10">
+                    <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                        <ComboBox Width="180" ItemsSource="{Binding Territories}" SelectedItem="{Binding SelectedTerritory}" DisplayMemberPath="DisplayLabel" Margin="0,0,6,6" ToolTip="Wilayah" />
+                        <ComboBox Width="180" ItemsSource="{Binding Departments}" SelectedItem="{Binding SelectedDepartment}" DisplayMemberPath="DisplayLabel" Margin="0,0,6,6" ToolTip="Departemen" />
+                        <ComboBox Width="180" ItemsSource="{Binding Positions}" SelectedItem="{Binding SelectedPosition}" DisplayMemberPath="DisplayLabel" Margin="0,0,6,6" ToolTip="Jabatan" />
+                        <TextBox Width="110" Text="{Binding NewReqCode, UpdateSourceTrigger=PropertyChanged}" Padding="5" Margin="0,0,6,6" ToolTip="Kode Requisition" />
+                        <TextBox Width="180" Text="{Binding NewReqTitle, UpdateSourceTrigger=PropertyChanged}" Padding="5" Margin="0,0,6,6" ToolTip="Judul Lowongan" />
+                        <Button Content="Buka Lowongan (Budget Guard)" Command="{Binding CreateRequisitionCommand}" Padding="10,5" Margin="0,0,0,6" />
+                    </WrapPanel>
+                    <DataGrid ItemsSource="{Binding JobRequisitions}" AutoGenerateColumns="False" IsReadOnly="True">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Kode" Binding="{Binding Code}" Width="110" />
+                            <DataGridTextColumn Header="Lowongan" Binding="{Binding Title}" Width="240" />
+                            <DataGridTextColumn Header="FY" Binding="{Binding FiscalYear}" Width="60" />
+                            <DataGridTextColumn Header="Kuota" Binding="{Binding OpeningsCount}" Width="70" />
+                            <DataGridTextColumn Header="Direkrut" Binding="{Binding HiredCount}" Width="80" />
+                            <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="100" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+
+            <!-- Sub-Tab 6: Onboarding & Offboarding (PP 35/2021 + Auto-IAM) -->
+            <TabItem Header="6. Onboarding &amp; Offboarding">
+                <DockPanel Margin="10">
+                    <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                        <ComboBox Width="240" ItemsSource="{Binding Employees}" SelectedItem="{Binding SelectedEmployee}" DisplayMemberPath="DisplayLabel" Margin="0,0,6,6" ToolTip="Pilih Karyawan" />
+                        <Button Content="Buat Case Offboarding (PP 35/2021)" Command="{Binding StartOffboardingCommand}" Padding="10,5" Margin="0,0,6,6" />
+                        <Button Content="Selesaikan Case &amp; Revoke IAM" Command="{Binding CompleteLifecycleCaseCommand}" Padding="10,5" Margin="0,0,0,6" />
+                    </WrapPanel>
+                    <DataGrid ItemsSource="{Binding LifecycleCases}" SelectedItem="{Binding SelectedLifecycleCase}" AutoGenerateColumns="False" IsReadOnly="True">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Tipe" Binding="{Binding CaseType}" Width="110" />
+                            <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="110" />
+                            <DataGridTextColumn Header="Target" Binding="{Binding TargetDate}" Width="100" />
+                            <DataGridTextColumn Header="Pesangon + UPMK (PP 35/2021)" Binding="{Binding TotalSeveranceAmount, StringFormat=N0}" Width="180" />
+                            <DataGridTextColumn Header="IAM Revoked" Binding="{Binding IamAccessRevoked}" Width="100" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+
+            <!-- Sub-Tab 7: Performance & LMS -->
+            <TabItem Header="7. Performance &amp; LMS">
+                <DockPanel Margin="10">
+                    <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                        <TextBox Width="110" Text="{Binding NewCourseCode, UpdateSourceTrigger=PropertyChanged}" Padding="5" Margin="0,0,6,6" ToolTip="Kode Kursus" />
+                        <TextBox Width="220" Text="{Binding NewCourseTitle, UpdateSourceTrigger=PropertyChanged}" Padding="5" Margin="0,0,6,6" ToolTip="Judul Pelatihan / Sertifikasi" />
+                        <Button Content="Tambah Kursus LMS" Command="{Binding CreateCourseCommand}" Padding="10,5" Margin="0,0,0,6" />
+                    </WrapPanel>
+                    <DataGrid ItemsSource="{Binding TrainingCourses}" AutoGenerateColumns="False" IsReadOnly="True">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Kode" Binding="{Binding Code}" Width="110" />
+                            <DataGridTextColumn Header="Judul Kursus" Binding="{Binding Title}" Width="260" />
+                            <DataGridTextColumn Header="Kategori" Binding="{Binding Category}" Width="110" />
+                            <DataGridTextColumn Header="Wajib" Binding="{Binding IsMandatory}" Width="70" />
+                            <DataGridTextColumn Header="Durasi (Jam)" Binding="{Binding DurationHours}" Width="90" />
+                            <DataGridTextColumn Header="Passing" Binding="{Binding PassingScore}" Width="80" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
         </TabControl>
     </DockPanel>
 </UserControl>

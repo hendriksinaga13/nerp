@@ -651,6 +651,272 @@ public sealed class PostgresHrRepository(IDbContextFactory<NerpPostgresDbContext
         await db.SaveChangesAsync(ct);
     }
 
+    // Pillar 8: Recruitment (ATS)
+    public async Task<JobRequisitionRecord?> GetJobRequisitionByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return null;
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.HrJobRequisitions.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Id == id, ct);
+    }
+
+    public async Task<JobRequisitionRecord?> GetJobRequisitionByCodeAsync(Guid tenantId, string code, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty || string.IsNullOrWhiteSpace(code)) return null;
+        var norm = code.Trim().ToUpperInvariant();
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.HrJobRequisitions.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Code.ToUpper() == norm, ct);
+    }
+
+    public async Task<IReadOnlyList<JobRequisitionRecord>> ListJobRequisitionsAsync(Guid tenantId, Guid? departmentId, RequisitionStatus? status, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var q = db.HrJobRequisitions.AsNoTracking().Where(x => x.TenantId == tenantId);
+        if (departmentId.HasValue) q = q.Where(x => x.DepartmentId == departmentId.Value);
+        if (status.HasValue) q = q.Where(x => x.Status == status.Value);
+        return await q.OrderByDescending(x => x.CreatedAtUtc).ToListAsync(ct);
+    }
+
+    public async Task SaveJobRequisitionAsync(JobRequisitionRecord req, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var exists = await db.HrJobRequisitions.AsNoTracking().AnyAsync(x => x.TenantId == req.TenantId && x.Id == req.Id, ct);
+        if (!exists) db.HrJobRequisitions.Add(req);
+        else db.HrJobRequisitions.Update(req);
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task<CandidateRecord?> GetCandidateByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return null;
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.HrCandidates.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Id == id, ct);
+    }
+
+    public async Task<IReadOnlyList<CandidateRecord>> ListCandidatesAsync(Guid tenantId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.HrCandidates.AsNoTracking().Where(x => x.TenantId == tenantId).OrderByDescending(x => x.CreatedAtUtc).ToListAsync(ct);
+    }
+
+    public async Task SaveCandidateAsync(CandidateRecord candidate, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var exists = await db.HrCandidates.AsNoTracking().AnyAsync(x => x.TenantId == candidate.TenantId && x.Id == candidate.Id, ct);
+        if (!exists) db.HrCandidates.Add(candidate);
+        else db.HrCandidates.Update(candidate);
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task<JobApplicationRecord?> GetJobApplicationByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return null;
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.HrJobApplications.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Id == id, ct);
+    }
+
+    public async Task<IReadOnlyList<JobApplicationRecord>> ListJobApplicationsAsync(Guid tenantId, Guid? requisitionId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var q = db.HrJobApplications.AsNoTracking().Where(x => x.TenantId == tenantId);
+        if (requisitionId.HasValue) q = q.Where(x => x.RequisitionId == requisitionId.Value);
+        return await q.OrderByDescending(x => x.UpdatedAtUtc).ToListAsync(ct);
+    }
+
+    public async Task SaveJobApplicationAsync(JobApplicationRecord app, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var exists = await db.HrJobApplications.AsNoTracking().AnyAsync(x => x.TenantId == app.TenantId && x.Id == app.Id, ct);
+        if (!exists) db.HrJobApplications.Add(app);
+        else db.HrJobApplications.Update(app);
+        await db.SaveChangesAsync(ct);
+    }
+
+    // Pillar 9: Onboarding & Offboarding
+    public async Task<LifecycleTemplateRecord?> GetLifecycleTemplateByCodeAsync(Guid tenantId, string code, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty || string.IsNullOrWhiteSpace(code)) return null;
+        var norm = code.Trim().ToUpperInvariant();
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.HrLifecycleTemplates.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Code.ToUpper() == norm, ct);
+    }
+
+    public async Task<IReadOnlyList<LifecycleTemplateRecord>> ListLifecycleTemplatesAsync(Guid tenantId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.HrLifecycleTemplates.AsNoTracking().Where(x => x.TenantId == tenantId).OrderBy(x => x.Code).ToListAsync(ct);
+    }
+
+    public async Task SaveLifecycleTemplateAsync(LifecycleTemplateRecord template, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var exists = await db.HrLifecycleTemplates.AsNoTracking().AnyAsync(x => x.TenantId == template.TenantId && x.Id == template.Id, ct);
+        if (!exists) db.HrLifecycleTemplates.Add(template);
+        else db.HrLifecycleTemplates.Update(template);
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task<LifecycleCaseRecord?> GetLifecycleCaseByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return null;
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.HrLifecycleCases.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Id == id, ct);
+    }
+
+    public async Task<IReadOnlyList<LifecycleCaseRecord>> ListLifecycleCasesAsync(Guid tenantId, Guid? employeeId, LifecycleCaseType? caseType, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var q = db.HrLifecycleCases.AsNoTracking().Where(x => x.TenantId == tenantId);
+        if (employeeId.HasValue) q = q.Where(x => x.EmployeeId == employeeId.Value);
+        if (caseType.HasValue) q = q.Where(x => x.CaseType == caseType.Value);
+        return await q.OrderByDescending(x => x.CreatedAtUtc).ToListAsync(ct);
+    }
+
+    public async Task SaveLifecycleCaseAsync(LifecycleCaseRecord lifecycleCase, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var exists = await db.HrLifecycleCases.AsNoTracking().AnyAsync(x => x.TenantId == lifecycleCase.TenantId && x.Id == lifecycleCase.Id, ct);
+        if (!exists) db.HrLifecycleCases.Add(lifecycleCase);
+        else db.HrLifecycleCases.Update(lifecycleCase);
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<LifecycleTaskRecord>> ListLifecycleTasksAsync(Guid tenantId, Guid caseId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.HrLifecycleTasks.AsNoTracking().Where(x => x.TenantId == tenantId && x.CaseId == caseId).ToListAsync(ct);
+    }
+
+    public async Task SaveLifecycleTaskAsync(LifecycleTaskRecord task, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var exists = await db.HrLifecycleTasks.AsNoTracking().AnyAsync(x => x.TenantId == task.TenantId && x.Id == task.Id, ct);
+        if (!exists) db.HrLifecycleTasks.Add(task);
+        else db.HrLifecycleTasks.Update(task);
+        await db.SaveChangesAsync(ct);
+    }
+
+    // Pillar 10: Performance Management
+    public async Task<PerformanceCycleRecord?> GetPerformanceCycleByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return null;
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.HrPerformanceCycles.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Id == id, ct);
+    }
+
+    public async Task<PerformanceCycleRecord?> GetPerformanceCycleByCodeAsync(Guid tenantId, string code, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty || string.IsNullOrWhiteSpace(code)) return null;
+        var norm = code.Trim().ToUpperInvariant();
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.HrPerformanceCycles.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Code.ToUpper() == norm, ct);
+    }
+
+    public async Task<IReadOnlyList<PerformanceCycleRecord>> ListPerformanceCyclesAsync(Guid tenantId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.HrPerformanceCycles.AsNoTracking().Where(x => x.TenantId == tenantId).OrderByDescending(x => x.StartDate).ToListAsync(ct);
+    }
+
+    public async Task SavePerformanceCycleAsync(PerformanceCycleRecord cycle, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var exists = await db.HrPerformanceCycles.AsNoTracking().AnyAsync(x => x.TenantId == cycle.TenantId && x.Id == cycle.Id, ct);
+        if (!exists) db.HrPerformanceCycles.Add(cycle);
+        else db.HrPerformanceCycles.Update(cycle);
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task<PerformanceReviewRecord?> GetPerformanceReviewByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return null;
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.HrPerformanceReviews.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Id == id, ct);
+    }
+
+    public async Task<IReadOnlyList<PerformanceReviewRecord>> ListPerformanceReviewsAsync(Guid tenantId, Guid? cycleId, Guid? employeeId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var q = db.HrPerformanceReviews.AsNoTracking().Where(x => x.TenantId == tenantId);
+        if (cycleId.HasValue) q = q.Where(x => x.CycleId == cycleId.Value);
+        if (employeeId.HasValue) q = q.Where(x => x.EmployeeId == employeeId.Value);
+        return await q.OrderByDescending(x => x.UpdatedAtUtc).ToListAsync(ct);
+    }
+
+    public async Task SavePerformanceReviewAsync(PerformanceReviewRecord review, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var exists = await db.HrPerformanceReviews.AsNoTracking().AnyAsync(x => x.TenantId == review.TenantId && x.Id == review.Id, ct);
+        if (!exists) db.HrPerformanceReviews.Add(review);
+        else db.HrPerformanceReviews.Update(review);
+        await db.SaveChangesAsync(ct);
+    }
+
+    // Pillar 11: Learning & Development (LMS)
+    public async Task<TrainingCourseRecord?> GetTrainingCourseByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return null;
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.HrTrainingCourses.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Id == id, ct);
+    }
+
+    public async Task<TrainingCourseRecord?> GetTrainingCourseByCodeAsync(Guid tenantId, string code, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty || string.IsNullOrWhiteSpace(code)) return null;
+        var norm = code.Trim().ToUpperInvariant();
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.HrTrainingCourses.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Code.ToUpper() == norm, ct);
+    }
+
+    public async Task<IReadOnlyList<TrainingCourseRecord>> ListTrainingCoursesAsync(Guid tenantId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.HrTrainingCourses.AsNoTracking().Where(x => x.TenantId == tenantId).OrderBy(x => x.Code).ToListAsync(ct);
+    }
+
+    public async Task SaveTrainingCourseAsync(TrainingCourseRecord course, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var exists = await db.HrTrainingCourses.AsNoTracking().AnyAsync(x => x.TenantId == course.TenantId && x.Id == course.Id, ct);
+        if (!exists) db.HrTrainingCourses.Add(course);
+        else db.HrTrainingCourses.Update(course);
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task<TrainingEnrollmentRecord?> GetTrainingEnrollmentByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return null;
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.HrTrainingEnrollments.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Id == id, ct);
+    }
+
+    public async Task<IReadOnlyList<TrainingEnrollmentRecord>> ListTrainingEnrollmentsAsync(Guid tenantId, Guid? courseId, Guid? employeeId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var q = db.HrTrainingEnrollments.AsNoTracking().Where(x => x.TenantId == tenantId);
+        if (courseId.HasValue) q = q.Where(x => x.CourseId == courseId.Value);
+        if (employeeId.HasValue) q = q.Where(x => x.EmployeeId == employeeId.Value);
+        return await q.OrderByDescending(x => x.EnrolledAtUtc).ToListAsync(ct);
+    }
+
+    public async Task SaveTrainingEnrollmentAsync(TrainingEnrollmentRecord enrollment, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var exists = await db.HrTrainingEnrollments.AsNoTracking().AnyAsync(x => x.TenantId == enrollment.TenantId && x.Id == enrollment.Id, ct);
+        if (!exists) db.HrTrainingEnrollments.Add(enrollment);
+        else db.HrTrainingEnrollments.Update(enrollment);
+        await db.SaveChangesAsync(ct);
+    }
+
     public async Task AddOutboxAsync(OutboxMessage message, CancellationToken ct = default)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
