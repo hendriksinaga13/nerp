@@ -6,18 +6,18 @@
 
 ---
 
-## Summary Counts (Post-Wave 1)
+## Summary Counts (Post-Wave 2)
 
 | Severity | Open | Fixed | Target Remediation Waves |
 | :--- | :-: | :-: | :--- |
-| **P0 — Kritis (Blocker)** | 29 | 13 | Wave 1 (`13 FIXED`), Wave 2 (`18`), Wave 3 (`5`), Wave 4 (`6`) |
-| **P1 — Tinggi (High)** | 27 | 18 | Wave 0 (`6 FIXED`), Wave 1 (`12 FIXED`), Wave 2 (`15`), Wave 3 (`7`), Wave 4 (`5`) |
+| **P0 — Kritis (Blocker)** | 11 | 31 | Wave 1 (`13 FIXED`), Wave 2 (`18 FIXED`), Wave 3 (`5`), Wave 4 (`6`) |
+| **P1 — Tinggi (High)** | 12 | 33 | Wave 0 (`6 FIXED`), Wave 1 (`12 FIXED`), Wave 2 (`15 FIXED`), Wave 3 (`7`), Wave 4 (`5`) |
 | **P2 — Menengah (Medium)** | 28 | 0 | Wave 5 (`v3.1.1`) |
 | **P3 — Rendah (Low)** | 20 | 0 | Wave 5 (`v3.1.1`) |
 
 ---
 
-## P0 — KRITIS (42 Groups — 13 VERIFIED_FIXED in Wave 1)
+## P0 — KRITIS (42 Groups — 31 VERIFIED_FIXED across Waves 1–2)
 
 | ID | Domain | Evidence (`file:line`) | Defect Summary | Target Wave | Status |
 | :--- | :--- | :--- | :--- | :-: | :-: |
@@ -33,24 +33,24 @@
 | `BUG-P0-10` | PG16/DB | `PostgresMasterDataRepository.cs`, `PostgresInventoryRepository.cs` | Detached pre-incremented `Version` concurrency updates set `OriginalValue = existingVersion` (`PG-001`). | Wave 1 | `VERIFIED_FIXED` |
 | `BUG-P0-11` | PG16/DB | `PlatformConfigurations.cs` | Added `.HasColumnType("jsonb")` on `audit_logs.{before,after}_json` & `outbox_messages.payload_json` (`PG-001`). | Wave 1 | `VERIFIED_FIXED` |
 | `BUG-P0-12` | PG16/DB | `004_platform_outbox_and_hardening.sql`, all 12 `001_*.sql`, `deploy/nerp-v3-portable-bootstrap.sql` | Added GL `module_documents` append-only trigger, unique `natural_key` index, and idempotent `DROP POLICY IF EXISTS` (`verify-postgres-and-dr-drill.sh`). | Wave 1 | `VERIFIED_FIXED` |
-| `BUG-P0-13` | Sales/Fin | `SalesPortsAdapter.cs:33` | `CurrentArExposure` hardcoded to `0m` — unpaid AR invoices ignored during Credit Hold check. | Wave 2 | `OPEN` |
-| `BUG-P0-14` | Sales/Inv | `SalesService.cs:532` vs `:348-350` | Reservation uses `lotNo: null` while delivery releases `line.LotNo` — lotted deliveries always fail. | Wave 2 | `OPEN` |
-| `BUG-P0-15` | Sales/Inv | `SalesService.cs:467,475-477`, `SalesPortsAdapter.cs:60-75` | Sales return restocks inventory at customer selling price instead of COGS. | Wave 2 | `OPEN` |
-| `BUG-P0-16` | Proc/Sales | `ProcurementService.cs:144,287,366,473`, `SalesService.cs:198,328,396,457,528` | Duplicate `ProductId` lines break GRN/Delivery/Invoicing/Returns (`FindIndex` hits only line 0). | Wave 2 | `OPEN` |
-| `BUG-P0-17` | Atomicity | `InventoryService.cs:163-597`, `ProcurementService.cs:309-513`, `SalesService.cs:144-547` | Non-atomic multi-write & multi-line loops corrupt balances/ledger/reservations without rollback. | Wave 2 | `OPEN` |
-| `BUG-P0-18` | Proc/Sales | `ProcurementService.cs:374,477,506-513`, `SalesService.cs:400,461,486-492` | 3-Way Match & Sales Invoicing ignore returned qty; returns emit phantom debit/credit notes on un-invoiced qty. | Wave 2 | `OPEN` |
-| `BUG-P0-19` | Idempotency | `InventoryService.cs:117,142,208,278-338`, `ProcurementService.cs:337-515`, `SalesService.cs:373-494` | Missing/in-memory/untrimmed idempotency causes duplicate stock moves, invoices, and credit/debit notes. | Wave 2 | `OPEN` |
-| `BUG-P0-20` | Concurrency | `InventoryService.cs:116,352-579`, `ProcurementService.cs`, `SalesService.cs` | Missing transactional DB locks/OCC causes double-receive, over-delivery, double-invoice, credit-limit race. | Wave 2 | `OPEN` |
-| `BUG-P0-21` | Inventory | `InventoryService.cs:505-605` | `PostAdjustmentAsync` & `ReverseEntryAsync` bypass negative stock/reserved qty, allow infinite double-reversal, corrupt buckets/FIFO. | Wave 2 | `OPEN` |
-| `BUG-P0-22` | Adapters | `InventoryProcurementPortAdapter.cs:31,56`, `SalesPortsAdapter.cs:55,72` | Adapters hardcode `MovingWeightedAverage` and `ItemTrackingRequirement.None`. | Wave 2 | `OPEN` |
-| `BUG-P0-23` | Sales | `SalesService.cs:107,188-191` | Negative `taxRateOverride` creates 0/negative totals and bypasses credit limit. | Wave 2 | `OPEN` |
-| `BUG-P0-24` | Procurement | `ProcurementService.cs:301-314,483,501-502` | Foreign currency PO multiplies by `ExchangeRate` then tags base IDR amount with foreign `CurrencyCode` (16,000x corruption). | Wave 2 | `OPEN` |
-| `BUG-P0-25` | Finance | `FinanceService.cs:139-330` | GL idempotency/period-close race, double-reversal, duplicate AR/AP subledger on retry, non-atomic 4-step settlement. | Wave 2 | `OPEN` |
-| `BUG-P0-26` | WMS | `WarehouseService.cs:60-140` | Double-putaway race, FEFO allocates expired/quarantine/inactive bins first, non-atomic multi-bin pick deduction. | Wave 2 | `OPEN` |
-| `BUG-P0-27` | Distribution | `DistributionService.cs:73-137` | Negative stop weight bypasses vehicle overload guard; duplicate POD/outbox on completed manifest. | Wave 2 | `OPEN` |
-| `BUG-P0-28` | SFA Sync | `SfaSyncService.cs:31,70-177` | Client-controlled `HasVersionConflict` bypasses Non-LWW; future timestamp bypasses grace period; split orders bypass exposure cap; resolved conflict overwrite. | Wave 2 | `OPEN` |
-| `BUG-P0-29` | Tax/Promo | `CompliancePromotionsService.cs:129-155,277-430` | PPh 22 sign inverted (`-` vs `+`), DPP Nilai Lain precision/rounding drift, case-sensitive duplicate crash `23505`, `BuyXGetY` double benefit & infinite free-goods budget bypass. | Wave 2 | `OPEN` |
-| `BUG-P0-30` | Domain NRE | `FinanceService.cs:145,163,191`, `WarehouseService.cs:64,110,122`, `DistributionService.cs:36,62,73`, `SfaSyncService.cs:74,89`, `CompliancePromotionsService.cs:93,188,290`, `IntegrationsBiService.cs:108-305` | NullReferenceException crashes + inbound dedup/delivery attempt concurrency races. | Wave 2 | `OPEN` |
+| `BUG-P0-13` | Sales/Fin | `SalesPortsAdapter.cs`, `FinanceService.cs`, `PostgresFinanceRepository.cs` | Wired live `FinanceService.GetCustomerOpenArExposureAsync` into Sales Credit Hold check (`DOM-005`, `PG-001`). | Wave 2 | `VERIFIED_FIXED` |
+| `BUG-P0-14` | Sales/Inv | `SalesEntities.cs`, `SalesService.cs` | Added `SalesLine.LotNo` so SO reservations and deliveries release matching lot cleanly (`DOM-005`). | Wave 2 | `VERIFIED_FIXED` |
+| `BUG-P0-15` | Sales/Inv | `SalesPortsAdapter.cs`, `InventoryService.cs` | Sales return restocks at real inventory COGS (`GetCurrentUnitCostAsync`) instead of selling price (`DOM-005`). | Wave 2 | `VERIFIED_FIXED` |
+| `BUG-P0-16` | Proc/Sales | `ProcurementService.cs`, `SalesService.cs` | Duplicate `ProductId` lines rejected on PO/GRN/Invoice/SQ/SO while preserving split-condition sales returns (`DOM-004`, `DOM-005`). | Wave 2 | `VERIFIED_FIXED` |
+| `BUG-P0-17` | Atomicity | `InventoryService.cs`, `ProcurementService.cs`, `SalesService.cs`, adapters | Multi-line compensating rollback (`ReverseStockEntryAsync` & reservation restoration) prevents partial stock corruption (`DOM-004`, `DOM-005`). | Wave 2 | `VERIFIED_FIXED` |
+| `BUG-P0-18` | Proc/Sales | `ProcurementService.cs`, `SalesService.cs` | 3-Way Match & Sales Invoicing cap at `Received/Delivered - Returned`; debit/credit notes emitted strictly on invoiced portion (`DOM-004`, `DOM-005`). | Wave 2 | `VERIFIED_FIXED` |
+| `BUG-P0-19` | Idempotency | `InventoryService.cs`, `ProcurementService.cs`, `SalesService.cs`, Postgres repos | Trimmed idempotency keys before lookup and added repository idempotency on PurchaseReturn, SupplierInvoice, SalesInvoice, SalesReturn, ReleaseReservation (`DOM-004`, `DOM-005`). | Wave 2 | `VERIFIED_FIXED` |
+| `BUG-P0-20` | Concurrency | `InventoryService.cs`, `ProcurementService.cs`, `SalesService.cs` | Deterministic dual-warehouse transfer locks & per-PO/SO/Customer `SemaphoreSlim` locks eliminate double-receive, over-delivery, and credit-limit races (`DOM-004`, `DOM-005`). | Wave 2 | `VERIFIED_FIXED` |
+| `BUG-P0-21` | Inventory | `InventoryService.cs`, `InventoryEndpoints.cs` | `PostAdjustmentAsync` & `ReverseEntryAsync` reject negative cost/Reserved bucket/negative stock, block double-reversal & reverse-of-reversal (`409`), sync FIFO (`DOM-004`). | Wave 2 | `VERIFIED_FIXED` |
+| `BUG-P0-22` | Adapters | `InventoryProcurementPortAdapter.cs`, `SalesPortsAdapter.cs`, `MasterDataService.cs` | Adapters inject `MasterDataService` and resolve real `ProductRecord.TrackingMode` (`DOM-005`). | Wave 2 | `VERIFIED_FIXED` |
+| `BUG-P0-23` | Sales | `SalesService.cs` | Negative or >100% `taxRateOverride` rejected (`400 SALES_INVALID_TAX_RATE`, `DOM-005`). | Wave 2 | `VERIFIED_FIXED` |
+| `BUG-P0-24` | Procurement | `ProcurementService.cs` | Foreign currency GRN & Purchase Return post base amount in `policy.CurrencyCode` (base currency) instead of foreign currency (`DOM-004`). | Wave 2 | `VERIFIED_FIXED` |
+| `BUG-P0-25` | Finance | `FinanceService.cs`, `InMemoryFinanceRepository.cs`, `PostgresFinanceRepository.cs` | Per-LE/per-doc locks serialize journal/period/settlement ops; double-reversal blocked (`409`); AR/AP subledger idempotent by `JournalEntryId`; settlement rollback (`DOM-005`). | Wave 2 | `VERIFIED_FIXED` |
+| `BUG-P0-26` | WMS | `WarehouseService.cs`, `PostgresWarehouseRepository.cs` | Per-task/warehouse locks prevent double-putaway/pick; FEFO skips expired & Quarantine/Receiving/Packing/inactive bins; 2-phase atomic multi-bin pick (`DOM-006`). | Wave 2 | `VERIFIED_FIXED` |
+| `BUG-P0-27` | Distribution | `DistributionService.cs`, `PostgresDistributionRepository.cs` | Negative stop weight/volume rejected (`400`), duplicate stops/PODs & POD on completed manifest blocked (`409`) (`DOM-006`). | Wave 2 | `VERIFIED_FIXED` |
+| `BUG-P0-28` | SFA Sync | `SfaSyncService.cs`, `PostgresSfaSyncRepository.cs`, `SfaSyncEndpoints.cs` | Server-side Non-LWW `aggregateId`/`expectedVersion` check, future clock-skew rejection, cumulative offline exposure cap, resolved ticket lock (`409`) (`DOM-006`). | Wave 2 | `VERIFIED_FIXED` |
+| `BUG-P0-29` | Tax/Promo | `CompliancePromotionsService.cs`, `PostgresCompliancePromotionsRepository.cs` | PPh 22 collection `+` vs PPh 23 `-`, exact multiply-before-divide DPP Nilai Lain, case-insensitive PG lookups, `BuyXGetY` free-unit & zero-price budget guard (`DOM-007`, `PG-001`). | Wave 2 | `VERIFIED_FIXED` |
+| `BUG-P0-30` | Domain NRE | All 12 domain services & `IntegrationsBiService.cs` | Comprehensive null/empty/negative input guards and `SemaphoreSlim` concurrency locks across all 12 modules (`DOM-004..007`). | Wave 2 | `VERIFIED_FIXED` |
 | `BUG-P0-31` | Desktop DTO | `NerpDesktopApiClient.cs` vs `MasterDataEndpoints`/`InventoryEndpoints`/`SfaSyncEntities` | 7 silent DTO mismatches: `primaryBarcode`/`barcode`/`standardPrice`/`Version=0`, `creditLimit` vs `creditLimitAmount`, PriceList `uomId` & dates, `avgUnitCost` & `sourceDoc*`, SFA `commandType`/`isResolved`, integer enums `"0"`/`"1"`. | Wave 3 | `OPEN` |
 | `BUG-P0-32` | Desktop WPF | `CoreErpTabViewModels.cs:440,562,734,911`, `ShellViewModel.cs:205-222` | `LoadLookupsAsync()` never called in production WPF; operational dropdowns permanently empty. | Wave 3 | `OPEN` |
 | `BUG-P0-33` | Desktop WPF | `InventoryView`, `ProcurementView`, `SalesO2cView`, `FinanceGlView` | Raw `Guid` inputs/columns required across 4 operational tabs; `ListWarehousesAsync()` missing. | Wave 3 | `OPEN` |
@@ -66,10 +66,10 @@
 
 ---
 
-## P1 — TINGGI (Summary Tracker — 45 Groups — 18 VERIFIED_FIXED across Waves 0–1)
+## P1 — TINGGI (Summary Tracker — 45 Groups — 33 VERIFIED_FIXED across Waves 0–2)
 - **`BUG-P1-01..06` (Wave 0 — `VERIFIED_FIXED`)**: Refreshed `docs/audit/*`, filtered Audit Trail Viewer, `/api/v1/system/diagnostics` & DB mode badge in WPF (`PR #23`).
 - **`BUG-P1-07..18` (Wave 1 — `VERIFIED_FIXED`)**: `AuditRedactor` `TaxId`/NPWP + `"nik"` boundary + JSON fallback; `ChangePasswordAsync` session revocation & reuse guard; inactive tenant & `device.UserId` binding; duplicate username `409`; `/ready` real PG `CanConnectAsync`; `UseForwardedHeaders()` + CORS + security headers + expanded rate limits; `POST /finance/settlements` AP vs AR authorization (`SEC-007`, `SEC-008`, `PG-001`).
-- **`BUG-P1-19..33` (Wave 2)**: All 18 remaining NRE/`ArgumentException` guards across 12 modules; SoD on all 4 approval/override flows + base-currency FX bypass; MWA negative-stock recovery inflation; multi-currency mixing; `ResolveEffectivePriceAsync(uomId)`; Procurement/Sales state machine fixes & `OpenSalesOrderExposure`; Transfer `ExpiryDate` & costing; Finance active accounts / non-overlapping periods / `KeyNotFoundException`; WMS `ExpiryDate` overwrite / lot scan / duplicate packing slip; Distribution duplicate plate/route & double-booked vehicle; SFA grace `OverflowException` & `LocalSequence`; Tax PPh newest rule / Coretax CSV formula injection & XML schema / exclusive non-stackable promos; BI aging hash & async repo.
+- **`BUG-P1-19..33` (Wave 2 — `VERIFIED_FIXED`)**: All null/empty/`ArgumentException`/ISO-3 currency guards across 12 modules; mandatory SoD on `ApproveInvoiceVarianceAsync`, `ApproveDiscountAsync`, `ReleaseCreditHoldAsync` + base-currency FX bypass guard; MWA negative-stock recovery fix; multi-currency balance/settlement mismatch guard (`409`); `ResolveEffectivePriceAsync(uomId)`; Procurement/Sales state machine hardening & remaining uninvoiced `OpenSalesOrderExposure`; Transfer `ExpiryDate` & `CostingMethod` preservation; Finance active accounts / non-overlapping periods / safe `TryGetValue` reports; WMS `ExpiryDate` conflict guard / `BIN|LOT` scan / duplicate packing slip block; Distribution duplicate plate/route & active vehicle busy lock; SFA bounded grace hours & `LocalSequence` validation; Indonesia Tax newest PPh rule / Coretax CSV formula injection guard & `<PPhCode>` XML + `Issued`-only export / promo validation & tie-breakers; BI granular aging bucket `ContentSha256` & true async `PostgresIntegrationsBiRepository` + `PostgresCompliancePromotionsRepository` (`PROC-003`, `SALES-001`, `DOM-004..007`, `PG-001`).
 - **`BUG-P1-34..40` (Wave 3)**: Missing WPF Admin screens (Org Hierarchy, IAM Users/Devices/Change-Password, Approval Inbox); top-bar `LegalEntity`/`Branch` ID sync & non-admin 403; keyboard bindings (`F5`/`Ctrl+S`/`Enter`/`IsDefault`) & DPAPI session restore; `LocalServerBootstrapper` `127.0.0.1` binding & lifecycle cleanup; Windows Installer PostgreSQL setup UX + `PrepareToInstall`/`[UninstallRun]` stop `NERP.Api.exe`; `JALANKAN-NERP.bat` secure password & no plaintext secret leak; `windows-installer.yml` tag versioning.
 - **`BUG-P1-41..45` (Wave 4)**: Relational migration Wave DB-2 for remaining 8 JSONB modules + composite `(tenant_id, id)` FKs + missing indexes + append-only `GRANT SELECT, INSERT`; Android SFA Wave 1 completion (product picker, multi-line cart, JWT refresh, WorkManager cancel on 401, Gradle wrapper + CI); Caddy limits/headers/route restriction; Docker `./src` mount & DR drill script fixes.
 

@@ -9,20 +9,20 @@ namespace NERP.Modules.IntegrationsAndBi.Application;
 
 public interface IIntegrationsBiRepository
 {
-    void SaveSubscription(WebhookSubscription subscription);
-    WebhookSubscription? FindSubscription(Guid tenantId, Guid subscriptionId);
-    IReadOnlyList<WebhookSubscription> ListSubscriptions(Guid tenantId);
+    Task SaveSubscriptionAsync(WebhookSubscription subscription, CancellationToken ct = default);
+    Task<WebhookSubscription?> FindSubscriptionAsync(Guid tenantId, Guid subscriptionId, CancellationToken ct = default);
+    Task<IReadOnlyList<WebhookSubscription>> ListSubscriptionsAsync(Guid tenantId, CancellationToken ct = default);
 
-    void SaveDelivery(WebhookDelivery delivery);
-    WebhookDelivery? FindDelivery(Guid tenantId, Guid deliveryId);
-    IReadOnlyList<WebhookDelivery> ListDeliveries(Guid tenantId);
+    Task SaveDeliveryAsync(WebhookDelivery delivery, CancellationToken ct = default);
+    Task<WebhookDelivery?> FindDeliveryAsync(Guid tenantId, Guid deliveryId, CancellationToken ct = default);
+    Task<IReadOnlyList<WebhookDelivery>> ListDeliveriesAsync(Guid tenantId, CancellationToken ct = default);
 
-    InboundConnectorEvent? FindInboundEvent(Guid tenantId, string sourceSystem, string externalEventId);
-    void SaveInboundEvent(InboundConnectorEvent evt);
-    IReadOnlyList<InboundConnectorEvent> ListInboundEvents(Guid tenantId);
+    Task<InboundConnectorEvent?> FindInboundEventAsync(Guid tenantId, string sourceSystem, string externalEventId, CancellationToken ct = default);
+    Task SaveInboundEventAsync(InboundConnectorEvent evt, CancellationToken ct = default);
+    Task<IReadOnlyList<InboundConnectorEvent>> ListInboundEventsAsync(Guid tenantId, CancellationToken ct = default);
 
-    void SaveReportLineage(ReportLineage lineage);
-    IReadOnlyList<ReportLineage> ListReportLineages(Guid tenantId);
+    Task SaveReportLineageAsync(ReportLineage lineage, CancellationToken ct = default);
+    Task<IReadOnlyList<ReportLineage>> ListReportLineagesAsync(Guid tenantId, CancellationToken ct = default);
 }
 
 public sealed class InMemoryIntegrationsBiRepository : IIntegrationsBiRepository
@@ -32,46 +32,68 @@ public sealed class InMemoryIntegrationsBiRepository : IIntegrationsBiRepository
     private readonly ConcurrentDictionary<(Guid TenantId, string Source, string ExternalId), InboundConnectorEvent> _inbound = new();
     private readonly ConcurrentDictionary<(Guid TenantId, Guid ExecutionId), ReportLineage> _lineages = new();
 
-    public void SaveSubscription(WebhookSubscription subscription) => _subs[(subscription.TenantId, subscription.Id)] = subscription;
+    public Task SaveSubscriptionAsync(WebhookSubscription subscription, CancellationToken ct = default)
+    {
+        _subs[(subscription.TenantId, subscription.Id)] = subscription;
+        return Task.CompletedTask;
+    }
 
-    public WebhookSubscription? FindSubscription(Guid tenantId, Guid subscriptionId) =>
-        _subs.TryGetValue((tenantId, subscriptionId), out var sub) ? sub : null;
+    public Task<WebhookSubscription?> FindSubscriptionAsync(Guid tenantId, Guid subscriptionId, CancellationToken ct = default) =>
+        Task.FromResult(tenantId != Guid.Empty && _subs.TryGetValue((tenantId, subscriptionId), out var sub) ? sub : null);
 
-    public IReadOnlyList<WebhookSubscription> ListSubscriptions(Guid tenantId) =>
-        _subs.Values.Where(x => x.TenantId == tenantId).OrderBy(x => x.CreatedAtUtc).ToList();
+    public Task<IReadOnlyList<WebhookSubscription>> ListSubscriptionsAsync(Guid tenantId, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<WebhookSubscription>>(tenantId == Guid.Empty ? [] : _subs.Values.Where(x => x.TenantId == tenantId).OrderBy(x => x.CreatedAtUtc).ToList());
 
-    public void SaveDelivery(WebhookDelivery delivery) => _deliveries[(delivery.TenantId, delivery.Id)] = delivery;
+    public Task SaveDeliveryAsync(WebhookDelivery delivery, CancellationToken ct = default)
+    {
+        _deliveries[(delivery.TenantId, delivery.Id)] = delivery;
+        return Task.CompletedTask;
+    }
 
-    public WebhookDelivery? FindDelivery(Guid tenantId, Guid deliveryId) =>
-        _deliveries.TryGetValue((tenantId, deliveryId), out var d) ? d : null;
+    public Task<WebhookDelivery?> FindDeliveryAsync(Guid tenantId, Guid deliveryId, CancellationToken ct = default) =>
+        Task.FromResult(tenantId != Guid.Empty && _deliveries.TryGetValue((tenantId, deliveryId), out var d) ? d : null);
 
-    public IReadOnlyList<WebhookDelivery> ListDeliveries(Guid tenantId) =>
-        _deliveries.Values.Where(x => x.TenantId == tenantId).OrderBy(x => x.CreatedAtUtc).ToList();
+    public Task<IReadOnlyList<WebhookDelivery>> ListDeliveriesAsync(Guid tenantId, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<WebhookDelivery>>(tenantId == Guid.Empty ? [] : _deliveries.Values.Where(x => x.TenantId == tenantId).OrderBy(x => x.CreatedAtUtc).ToList());
 
-    public InboundConnectorEvent? FindInboundEvent(Guid tenantId, string sourceSystem, string externalEventId) =>
-        _inbound.TryGetValue((tenantId, sourceSystem.Trim().ToUpperInvariant(), externalEventId.Trim()), out var evt) ? evt : null;
+    public Task<InboundConnectorEvent?> FindInboundEventAsync(Guid tenantId, string sourceSystem, string externalEventId, CancellationToken ct = default) =>
+        Task.FromResult(tenantId != Guid.Empty && _inbound.TryGetValue((tenantId, sourceSystem.Trim().ToUpperInvariant(), externalEventId.Trim()), out var evt) ? evt : null);
 
-    public void SaveInboundEvent(InboundConnectorEvent evt) =>
+    public Task SaveInboundEventAsync(InboundConnectorEvent evt, CancellationToken ct = default)
+    {
         _inbound[(evt.TenantId, evt.SourceSystem.Trim().ToUpperInvariant(), evt.ExternalEventId.Trim())] = evt;
+        return Task.CompletedTask;
+    }
 
-    public IReadOnlyList<InboundConnectorEvent> ListInboundEvents(Guid tenantId) =>
-        _inbound.Values.Where(x => x.TenantId == tenantId).OrderBy(x => x.ReceivedAtUtc).ToList();
+    public Task<IReadOnlyList<InboundConnectorEvent>> ListInboundEventsAsync(Guid tenantId, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<InboundConnectorEvent>>(tenantId == Guid.Empty ? [] : _inbound.Values.Where(x => x.TenantId == tenantId).OrderBy(x => x.ReceivedAtUtc).ToList());
 
-    public void SaveReportLineage(ReportLineage lineage) => _lineages[(lineage.TenantId, lineage.ExecutionId)] = lineage;
+    public Task SaveReportLineageAsync(ReportLineage lineage, CancellationToken ct = default)
+    {
+        _lineages[(lineage.TenantId, lineage.ExecutionId)] = lineage;
+        return Task.CompletedTask;
+    }
 
-    public IReadOnlyList<ReportLineage> ListReportLineages(Guid tenantId) =>
-        _lineages.Values.Where(x => x.TenantId == tenantId).OrderByDescending(x => x.GeneratedAtUtc).ToList();
+    public Task<IReadOnlyList<ReportLineage>> ListReportLineagesAsync(Guid tenantId, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<ReportLineage>>(tenantId == Guid.Empty ? [] : _lineages.Values.Where(x => x.TenantId == tenantId).OrderByDescending(x => x.GeneratedAtUtc).ToList());
 }
 
 public sealed class IntegrationsBiService
 {
     private readonly IIntegrationsBiRepository _repo;
-    private readonly object _inboundLock = new();
+    private readonly ConcurrentDictionary<(Guid TenantId, string Key), SemaphoreSlim> _inboundLocks = new();
+    private readonly ConcurrentDictionary<(Guid TenantId, Guid DeliveryId), SemaphoreSlim> _deliveryLocks = new();
 
     public IntegrationsBiService(IIntegrationsBiRepository repo)
     {
         _repo = repo;
     }
+
+    private SemaphoreSlim GetInboundLock(Guid tenantId, string sourceSystem, string externalEventId) =>
+        _inboundLocks.GetOrAdd((tenantId, $"{sourceSystem}:{externalEventId}"), _ => new SemaphoreSlim(1, 1));
+
+    private SemaphoreSlim GetDeliveryLock(Guid tenantId, Guid deliveryId) =>
+        _deliveryLocks.GetOrAdd((tenantId, deliveryId), _ => new SemaphoreSlim(1, 1));
 
     public static string ComputeHmacSha256Signature(string secret, long unixTimestamp, string payloadJson)
     {
@@ -112,14 +134,15 @@ public sealed class IntegrationsBiService
             Encoding.UTF8.GetBytes(signatureHeader));
     }
 
-    public Result<WebhookSubscription> RegisterWebhookSubscription(
+    public async Task<Result<WebhookSubscription>> RegisterWebhookSubscriptionAsync(
         Guid tenantId,
         string name,
         string targetUrl,
         string signingSecret,
         IReadOnlyList<string> eventTypes,
         int maxRetries = 3,
-        int baseBackoffSeconds = 30)
+        int baseBackoffSeconds = 30,
+        CancellationToken ct = default)
     {
         if (tenantId == Guid.Empty)
             return Result<WebhookSubscription>.Failure("integration.tenant_required", "Tenant ID is required.");
@@ -158,7 +181,7 @@ public sealed class IntegrationsBiService
             true,
             DateTimeOffset.UtcNow);
 
-        _repo.SaveSubscription(sub);
+        await _repo.SaveSubscriptionAsync(sub, ct);
         return Result<WebhookSubscription>.Success(sub);
     }
 
@@ -227,28 +250,34 @@ public sealed class IntegrationsBiService
         return false;
     }
 
-    public Result<IReadOnlyList<WebhookDelivery>> EnqueueOutboundEvent(
+    public async Task<Result<IReadOnlyList<WebhookDelivery>>> EnqueueOutboundEventAsync(
         Guid tenantId,
         string eventType,
         string payloadJson,
-        DateTimeOffset? nowUtc = null)
+        DateTimeOffset? nowUtc = null,
+        CancellationToken ct = default)
     {
+        if (string.IsNullOrWhiteSpace(eventType))
+            return Result<IReadOnlyList<WebhookDelivery>>.Failure("integration.event_type_required", "EventType is required.");
+
+        var normalizedEventType = eventType.Trim();
+        var safePayload = string.IsNullOrWhiteSpace(payloadJson) ? "{}" : payloadJson;
         var now = nowUtc ?? DateTimeOffset.UtcNow;
-        var matching = _repo.ListSubscriptions(tenantId)
-            .Where(s => s.IsActive && s.EventTypes.Contains(eventType, StringComparer.OrdinalIgnoreCase))
+        var matching = (await _repo.ListSubscriptionsAsync(tenantId, ct))
+            .Where(s => s.IsActive && s.EventTypes.Contains(normalizedEventType, StringComparer.OrdinalIgnoreCase))
             .ToList();
 
         var created = new List<WebhookDelivery>();
         var ts = now.ToUnixTimeSeconds();
         foreach (var sub in matching)
         {
-            var sig = ComputeHmacSha256Signature(sub.SigningSecret, ts, payloadJson);
+            var sig = ComputeHmacSha256Signature(sub.SigningSecret, ts, safePayload);
             var delivery = new WebhookDelivery(
                 Guid.NewGuid(),
                 tenantId,
                 sub.Id,
-                eventType,
-                payloadJson,
+                normalizedEventType,
+                safePayload,
                 sig,
                 ts,
                 0,
@@ -258,139 +287,182 @@ public sealed class IntegrationsBiService
                 null,
                 now,
                 null);
-            _repo.SaveDelivery(delivery);
+            await _repo.SaveDeliveryAsync(delivery, ct);
             created.Add(delivery);
         }
 
         return Result<IReadOnlyList<WebhookDelivery>>.Success(created);
     }
 
-    public Result<WebhookDelivery> RecordDeliveryAttempt(
+    public async Task<Result<WebhookDelivery>> RecordDeliveryAttemptAsync(
         Guid tenantId,
         Guid deliveryId,
         bool succeeded,
         string? errorMessage = null,
-        DateTimeOffset? nowUtc = null)
+        DateTimeOffset? nowUtc = null,
+        bool enforceBackoff = false,
+        CancellationToken ct = default)
     {
-        var now = nowUtc ?? DateTimeOffset.UtcNow;
-        var delivery = _repo.FindDelivery(tenantId, deliveryId);
-        if (delivery is null)
-            return Result<WebhookDelivery>.Failure("integration.delivery_not_found", "Webhook delivery not found.");
-        if (delivery.Status == WebhookDeliveryStatus.Delivered)
-            return Result<WebhookDelivery>.Success(delivery);
-        if (delivery.Status == WebhookDeliveryStatus.DeadLettered)
-            return Result<WebhookDelivery>.Failure("integration.already_dead_lettered", "Delivery is in Dead-Letter Queue; replay it explicitly first.");
+        var deliveryLock = GetDeliveryLock(tenantId, deliveryId);
+        await deliveryLock.WaitAsync(ct);
+        try
+        {
+            var now = nowUtc ?? DateTimeOffset.UtcNow;
+            var delivery = await _repo.FindDeliveryAsync(tenantId, deliveryId, ct);
+            if (delivery is null)
+                return Result<WebhookDelivery>.Failure("integration.delivery_not_found", "Webhook delivery not found.");
+            if (delivery.Status == WebhookDeliveryStatus.Delivered)
+                return Result<WebhookDelivery>.Success(delivery);
+            if (delivery.Status == WebhookDeliveryStatus.DeadLettered)
+                return Result<WebhookDelivery>.Failure("integration.already_dead_lettered", "Delivery is in Dead-Letter Queue; replay it explicitly first.");
+            if (enforceBackoff && delivery.NextRetryAtUtc.HasValue && now < delivery.NextRetryAtUtc.Value)
+                return Result<WebhookDelivery>.Failure("integration.backoff_not_elapsed", $"Next retry scheduled for {delivery.NextRetryAtUtc:O}.");
 
-        var nextAttempt = delivery.AttemptCount + 1;
-        WebhookDelivery updated;
+            var nextAttempt = delivery.AttemptCount + 1;
+            WebhookDelivery updated;
 
-        if (succeeded)
-        {
-            updated = delivery with
+            if (succeeded)
             {
-                AttemptCount = nextAttempt,
-                Status = WebhookDeliveryStatus.Delivered,
-                NextRetryAtUtc = null,
-                LastError = null,
-                DeliveredAtUtc = now
-            };
+                updated = delivery with
+                {
+                    AttemptCount = nextAttempt,
+                    Status = WebhookDeliveryStatus.Delivered,
+                    NextRetryAtUtc = null,
+                    LastError = null,
+                    DeliveredAtUtc = now
+                };
+            }
+            else if (nextAttempt >= delivery.MaxRetries)
+            {
+                updated = delivery with
+                {
+                    AttemptCount = nextAttempt,
+                    Status = WebhookDeliveryStatus.DeadLettered,
+                    NextRetryAtUtc = null,
+                    LastError = errorMessage ?? "Max retries exhausted."
+                };
+            }
+            else
+            {
+                var sub = await _repo.FindSubscriptionAsync(tenantId, delivery.SubscriptionId, ct);
+                var baseBackoff = sub?.BaseBackoffSeconds ?? 30;
+                var delaySeconds = baseBackoff * Math.Pow(2, nextAttempt - 1);
+                updated = delivery with
+                {
+                    AttemptCount = nextAttempt,
+                    Status = WebhookDeliveryStatus.Pending,
+                    NextRetryAtUtc = now.AddSeconds(delaySeconds),
+                    LastError = errorMessage ?? "Transient delivery failure."
+                };
+            }
+
+            await _repo.SaveDeliveryAsync(updated, ct);
+            return Result<WebhookDelivery>.Success(updated);
         }
-        else if (nextAttempt >= delivery.MaxRetries)
+        finally
         {
-            updated = delivery with
-            {
-                AttemptCount = nextAttempt,
-                Status = WebhookDeliveryStatus.DeadLettered,
-                NextRetryAtUtc = null,
-                LastError = errorMessage ?? "Max retries exhausted."
-            };
+            deliveryLock.Release();
         }
-        else
+    }
+
+    public async Task<Result<WebhookDelivery>> ReplayDeadLetterDeliveryAsync(Guid tenantId, Guid deliveryId, DateTimeOffset? nowUtc = null, CancellationToken ct = default)
+    {
+        var deliveryLock = GetDeliveryLock(tenantId, deliveryId);
+        await deliveryLock.WaitAsync(ct);
+        try
         {
-            var sub = _repo.FindSubscription(tenantId, delivery.SubscriptionId);
-            var baseBackoff = sub?.BaseBackoffSeconds ?? 30;
-            var delaySeconds = baseBackoff * Math.Pow(2, nextAttempt - 1);
-            updated = delivery with
+            var now = nowUtc ?? DateTimeOffset.UtcNow;
+            var delivery = await _repo.FindDeliveryAsync(tenantId, deliveryId, ct);
+            if (delivery is null)
+                return Result<WebhookDelivery>.Failure("integration.delivery_not_found", "Webhook delivery not found.");
+            if (delivery.Status != WebhookDeliveryStatus.DeadLettered)
+                return Result<WebhookDelivery>.Failure("integration.not_dead_lettered", "Only DeadLettered deliveries can be replayed.");
+
+            var sub = await _repo.FindSubscriptionAsync(tenantId, delivery.SubscriptionId, ct);
+            if (sub is null)
+                return Result<WebhookDelivery>.Failure("integration.subscription_not_found", "Parent webhook subscription not found.");
+
+            var ts = now.ToUnixTimeSeconds();
+            var reSigned = ComputeHmacSha256Signature(sub.SigningSecret, ts, delivery.PayloadJson);
+
+            var replayed = delivery with
             {
-                AttemptCount = nextAttempt,
+                AttemptCount = 0,
                 Status = WebhookDeliveryStatus.Pending,
-                NextRetryAtUtc = now.AddSeconds(delaySeconds),
-                LastError = errorMessage ?? "Transient delivery failure."
+                SignatureHeader = reSigned,
+                SignatureTimestamp = ts,
+                NextRetryAtUtc = now,
+                LastError = null
             };
+
+            await _repo.SaveDeliveryAsync(replayed, ct);
+            return Result<WebhookDelivery>.Success(replayed);
         }
-
-        _repo.SaveDelivery(updated);
-        return Result<WebhookDelivery>.Success(updated);
-    }
-
-    public Result<WebhookDelivery> ReplayDeadLetterDelivery(Guid tenantId, Guid deliveryId, DateTimeOffset? nowUtc = null)
-    {
-        var now = nowUtc ?? DateTimeOffset.UtcNow;
-        var delivery = _repo.FindDelivery(tenantId, deliveryId);
-        if (delivery is null)
-            return Result<WebhookDelivery>.Failure("integration.delivery_not_found", "Webhook delivery not found.");
-        if (delivery.Status != WebhookDeliveryStatus.DeadLettered)
-            return Result<WebhookDelivery>.Failure("integration.not_dead_lettered", "Only DeadLettered deliveries can be replayed.");
-
-        var sub = _repo.FindSubscription(tenantId, delivery.SubscriptionId);
-        if (sub is null)
-            return Result<WebhookDelivery>.Failure("integration.subscription_not_found", "Parent webhook subscription not found.");
-
-        var ts = now.ToUnixTimeSeconds();
-        var reSigned = ComputeHmacSha256Signature(sub.SigningSecret, ts, delivery.PayloadJson);
-
-        var replayed = delivery with
+        finally
         {
-            AttemptCount = 0,
-            Status = WebhookDeliveryStatus.Pending,
-            SignatureHeader = reSigned,
-            SignatureTimestamp = ts,
-            NextRetryAtUtc = now,
-            LastError = null
-        };
-
-        _repo.SaveDelivery(replayed);
-        return Result<WebhookDelivery>.Success(replayed);
+            deliveryLock.Release();
+        }
     }
 
-    public Result<InboundConnectorEvent> IngestInboundEvent(
+    public async Task<Result<InboundConnectorEvent>> IngestInboundEventAsync(
         Guid tenantId,
         string sourceSystem,
         string externalEventId,
         string eventType,
-        string payloadJson)
+        string payloadJson,
+        CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(sourceSystem) || string.IsNullOrWhiteSpace(externalEventId))
             return Result<InboundConnectorEvent>.Failure("integration.inbound_key_required", "SourceSystem and ExternalEventId are required.");
+        if (string.IsNullOrWhiteSpace(eventType))
+            return Result<InboundConnectorEvent>.Failure("integration.event_type_required", "EventType is required.");
 
-        lock (_inboundLock)
+        var normalizedSource = sourceSystem.Trim().ToUpperInvariant();
+        var normalizedExternalId = externalEventId.Trim();
+        var inboundLock = GetInboundLock(tenantId, normalizedSource, normalizedExternalId);
+        await inboundLock.WaitAsync(ct);
+        try
         {
-            var existing = _repo.FindInboundEvent(tenantId, sourceSystem, externalEventId);
+            var existing = await _repo.FindInboundEventAsync(tenantId, normalizedSource, normalizedExternalId, ct);
             if (existing is not null)
                 return Result<InboundConnectorEvent>.Success(existing with { WasDeduplicated = true });
 
             var evt = new InboundConnectorEvent(
                 Guid.NewGuid(),
                 tenantId,
-                sourceSystem.Trim().ToUpperInvariant(),
-                externalEventId.Trim(),
+                normalizedSource,
+                normalizedExternalId,
                 eventType.Trim(),
-                payloadJson,
+                string.IsNullOrWhiteSpace(payloadJson) ? "{}" : payloadJson,
                 false,
                 DateTimeOffset.UtcNow);
 
-            _repo.SaveInboundEvent(evt);
+            await _repo.SaveInboundEventAsync(evt, ct);
             return Result<InboundConnectorEvent>.Success(evt);
+        }
+        finally
+        {
+            inboundLock.Release();
         }
     }
 
-    public Result<ExecutiveKpiReport> GenerateExecutiveSnapshot(
+    public async Task<Result<ExecutiveKpiReport>> GenerateExecutiveSnapshotAsync(
         Guid tenantId,
         Guid generatedByUserId,
-        ExecutiveKpiInput input)
+        ExecutiveKpiInput input,
+        CancellationToken ct = default)
     {
-        if (input.SalesRevenue < 0m || input.CostOfGoodsSold < 0m)
-            return Result<ExecutiveKpiReport>.Failure("bi.invalid_metrics", "SalesRevenue and CostOfGoodsSold cannot be negative.");
+        if (input is null || input.StockAging is null || input.ArAging is null || input.ApAging is null)
+            return Result<ExecutiveKpiReport>.Failure("bi.invalid_metrics", "KPI input and aging buckets are required.");
+        if (input.SalesRevenue < 0m
+            || input.CostOfGoodsSold < 0m
+            || input.SourceRowCount < 0
+            || HasNegativeBucket(input.StockAging)
+            || HasNegativeBucket(input.ArAging)
+            || HasNegativeBucket(input.ApAging))
+        {
+            return Result<ExecutiveKpiReport>.Failure("bi.invalid_metrics", "SalesRevenue, CostOfGoodsSold, SourceRowCount, and all aging buckets must be non-negative.");
+        }
 
         var grossProfit = Math.Round(input.SalesRevenue - input.CostOfGoodsSold, 2, MidpointRounding.AwayFromZero);
         var grossMarginPercent = input.SalesRevenue == 0m
@@ -403,9 +475,10 @@ public sealed class IntegrationsBiService
             input.SalesRevenue.ToString("0.00", CultureInfo.InvariantCulture),
             input.CostOfGoodsSold.ToString("0.00", CultureInfo.InvariantCulture),
             grossProfit.ToString("0.00", CultureInfo.InvariantCulture),
-            input.StockAging.Total.ToString("0.00", CultureInfo.InvariantCulture),
-            input.ArAging.Total.ToString("0.00", CultureInfo.InvariantCulture),
-            input.ApAging.Total.ToString("0.00", CultureInfo.InvariantCulture));
+            FormatAgingCanonical(input.StockAging),
+            FormatAgingCanonical(input.ArAging),
+            FormatAgingCanonical(input.ApAging),
+            input.SourceRowCount.ToString(CultureInfo.InvariantCulture));
 
         var sha256 = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
 
@@ -421,7 +494,7 @@ public sealed class IntegrationsBiService
             "1.0",
             sha256);
 
-        _repo.SaveReportLineage(lineage);
+        await _repo.SaveReportLineageAsync(lineage, ct);
 
         return Result<ExecutiveKpiReport>.Success(new ExecutiveKpiReport(
             input.SalesRevenue,
@@ -434,7 +507,18 @@ public sealed class IntegrationsBiService
             lineage));
     }
 
-    public IReadOnlyList<WebhookDelivery> ListDeliveries(Guid tenantId) => _repo.ListDeliveries(tenantId);
-    public IReadOnlyList<InboundConnectorEvent> ListInboundEvents(Guid tenantId) => _repo.ListInboundEvents(tenantId);
-    public IReadOnlyList<ReportLineage> ListReportLineages(Guid tenantId) => _repo.ListReportLineages(tenantId);
+    private static bool HasNegativeBucket(AgingBuckets b) =>
+        b.Bucket0To30 < 0m || b.Bucket31To60 < 0m || b.Bucket61To90 < 0m || b.BucketOver90 < 0m;
+
+    private static string FormatAgingCanonical(AgingBuckets b) =>
+        string.Join(',',
+            b.Bucket0To30.ToString("0.00", CultureInfo.InvariantCulture),
+            b.Bucket31To60.ToString("0.00", CultureInfo.InvariantCulture),
+            b.Bucket61To90.ToString("0.00", CultureInfo.InvariantCulture),
+            b.BucketOver90.ToString("0.00", CultureInfo.InvariantCulture),
+            b.Total.ToString("0.00", CultureInfo.InvariantCulture));
+
+    public Task<IReadOnlyList<WebhookDelivery>> ListDeliveriesAsync(Guid tenantId, CancellationToken ct = default) => _repo.ListDeliveriesAsync(tenantId, ct);
+    public Task<IReadOnlyList<InboundConnectorEvent>> ListInboundEventsAsync(Guid tenantId, CancellationToken ct = default) => _repo.ListInboundEventsAsync(tenantId, ct);
+    public Task<IReadOnlyList<ReportLineage>> ListReportLineagesAsync(Guid tenantId, CancellationToken ct = default) => _repo.ListReportLineagesAsync(tenantId, ct);
 }

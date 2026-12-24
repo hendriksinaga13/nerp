@@ -193,6 +193,7 @@ public static class InventoryEndpoints
     private static IResult MapError(HttpContext http, string code, string detail)
     {
         var status = code.Contains("INSUFFICIENT", StringComparison.Ordinal)
+            || code is "INV_ALREADY_REVERSED" or "INV_CANNOT_REVERSE_REVERSAL" or "INV_CURRENCY_MISMATCH"
             ? StatusCodes.Status409Conflict
             : code.Contains("NOT_FOUND", StringComparison.Ordinal)
                 ? StatusCodes.Status404NotFound

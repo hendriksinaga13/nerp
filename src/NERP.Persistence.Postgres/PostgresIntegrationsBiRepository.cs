@@ -7,65 +7,56 @@ public sealed class PostgresIntegrationsBiRepository(PostgresDocumentStore store
 {
     private const string Mod = "integrations_bi";
 
-    public void SaveSubscription(WebhookSubscription subscription) =>
-        store.UpsertAsync(subscription.TenantId, Mod, "webhook_sub", subscription.Id.ToString("D"), subscription)
-            .GetAwaiter().GetResult();
+    public Task SaveSubscriptionAsync(WebhookSubscription subscription, CancellationToken ct = default) =>
+        store.UpsertAsync(subscription.TenantId, Mod, "webhook_sub", subscription.Id.ToString("D"), subscription, ct: ct);
 
-    public WebhookSubscription? FindSubscription(Guid tenantId, Guid subscriptionId) =>
-        store.GetByIdAsync<WebhookSubscription>(tenantId, Mod, "webhook_sub", subscriptionId.ToString("D"))
-            .GetAwaiter().GetResult();
+    public Task<WebhookSubscription?> FindSubscriptionAsync(Guid tenantId, Guid subscriptionId, CancellationToken ct = default) =>
+        store.GetByIdAsync<WebhookSubscription>(tenantId, Mod, "webhook_sub", subscriptionId.ToString("D"), ct);
 
-    public IReadOnlyList<WebhookSubscription> ListSubscriptions(Guid tenantId) =>
-        store.ListAsync<WebhookSubscription>(tenantId, Mod, "webhook_sub")
-            .GetAwaiter().GetResult()
+    public async Task<IReadOnlyList<WebhookSubscription>> ListSubscriptionsAsync(Guid tenantId, CancellationToken ct = default) =>
+        (await store.ListAsync<WebhookSubscription>(tenantId, Mod, "webhook_sub", ct))
             .OrderBy(x => x.CreatedAtUtc)
             .ToList();
 
-    public void SaveDelivery(WebhookDelivery delivery) =>
-        store.UpsertAsync(delivery.TenantId, Mod, "webhook_delivery", delivery.Id.ToString("D"), delivery)
-            .GetAwaiter().GetResult();
+    public Task SaveDeliveryAsync(WebhookDelivery delivery, CancellationToken ct = default) =>
+        store.UpsertAsync(delivery.TenantId, Mod, "webhook_delivery", delivery.Id.ToString("D"), delivery, ct: ct);
 
-    public WebhookDelivery? FindDelivery(Guid tenantId, Guid deliveryId) =>
-        store.GetByIdAsync<WebhookDelivery>(tenantId, Mod, "webhook_delivery", deliveryId.ToString("D"))
-            .GetAwaiter().GetResult();
+    public Task<WebhookDelivery?> FindDeliveryAsync(Guid tenantId, Guid deliveryId, CancellationToken ct = default) =>
+        store.GetByIdAsync<WebhookDelivery>(tenantId, Mod, "webhook_delivery", deliveryId.ToString("D"), ct);
 
-    public IReadOnlyList<WebhookDelivery> ListDeliveries(Guid tenantId) =>
-        store.ListAsync<WebhookDelivery>(tenantId, Mod, "webhook_delivery")
-            .GetAwaiter().GetResult()
+    public async Task<IReadOnlyList<WebhookDelivery>> ListDeliveriesAsync(Guid tenantId, CancellationToken ct = default) =>
+        (await store.ListAsync<WebhookDelivery>(tenantId, Mod, "webhook_delivery", ct))
             .OrderBy(x => x.CreatedAtUtc)
             .ToList();
 
-    public InboundConnectorEvent? FindInboundEvent(Guid tenantId, string sourceSystem, string externalEventId) =>
+    public Task<InboundConnectorEvent?> FindInboundEventAsync(Guid tenantId, string sourceSystem, string externalEventId, CancellationToken ct = default) =>
         store.GetByNaturalKeyAsync<InboundConnectorEvent>(
             tenantId,
             Mod,
             "inbound_event",
-            $"{sourceSystem.Trim().ToUpperInvariant()}:{externalEventId.Trim()}")
-            .GetAwaiter().GetResult();
+            $"{sourceSystem.Trim().ToUpperInvariant()}:{externalEventId.Trim()}",
+            ct);
 
-    public void SaveInboundEvent(InboundConnectorEvent evt) =>
+    public Task SaveInboundEventAsync(InboundConnectorEvent evt, CancellationToken ct = default) =>
         store.UpsertAsync(
             evt.TenantId,
             Mod,
             "inbound_event",
             $"{evt.SourceSystem.Trim().ToUpperInvariant()}:{evt.ExternalEventId.Trim()}",
             evt,
-            naturalKey: $"{evt.SourceSystem.Trim().ToUpperInvariant()}:{evt.ExternalEventId.Trim()}")
-            .GetAwaiter().GetResult();
+            naturalKey: $"{evt.SourceSystem.Trim().ToUpperInvariant()}:{evt.ExternalEventId.Trim()}",
+            ct: ct);
 
-    public IReadOnlyList<InboundConnectorEvent> ListInboundEvents(Guid tenantId) =>
-        store.ListAsync<InboundConnectorEvent>(tenantId, Mod, "inbound_event")
-            .GetAwaiter().GetResult()
+    public async Task<IReadOnlyList<InboundConnectorEvent>> ListInboundEventsAsync(Guid tenantId, CancellationToken ct = default) =>
+        (await store.ListAsync<InboundConnectorEvent>(tenantId, Mod, "inbound_event", ct))
             .OrderBy(x => x.ReceivedAtUtc)
             .ToList();
 
-    public void SaveReportLineage(ReportLineage lineage) =>
-        store.UpsertAsync(lineage.TenantId, Mod, "report_lineage", lineage.ExecutionId.ToString("D"), lineage)
-            .GetAwaiter().GetResult();
+    public Task SaveReportLineageAsync(ReportLineage lineage, CancellationToken ct = default) =>
+        store.UpsertAsync(lineage.TenantId, Mod, "report_lineage", lineage.ExecutionId.ToString("D"), lineage, ct: ct);
 
-    public IReadOnlyList<ReportLineage> ListReportLineages(Guid tenantId) =>
-        store.ListAsync<ReportLineage>(tenantId, Mod, "report_lineage")
-            .GetAwaiter().GetResult()
+    public async Task<IReadOnlyList<ReportLineage>> ListReportLineagesAsync(Guid tenantId, CancellationToken ct = default) =>
+        (await store.ListAsync<ReportLineage>(tenantId, Mod, "report_lineage", ct))
             .OrderByDescending(x => x.GeneratedAtUtc)
             .ToList();
 }

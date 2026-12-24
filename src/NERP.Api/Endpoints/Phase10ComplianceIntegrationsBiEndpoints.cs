@@ -66,21 +66,21 @@ public static class Phase10ComplianceIntegrationsBiEndpoints
     {
         var tax = v1.MapGroup("/tax");
 
-        tax.MapPost("/rules", (HttpContext http, CreateTaxRuleRequest req, CompliancePromotionsService svc) =>
-            WithAuth(http, PermissionCodes.TaxManage, p =>
+        tax.MapPost("/rules", async (HttpContext http, CreateTaxRuleRequest req, CompliancePromotionsService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.TaxManage, async p =>
             {
-                var res = svc.CreateTaxRule(
+                var res = await svc.CreateTaxRuleAsync(
                     p.TenantId, req.Code, req.Name, req.TaxType, req.RatePercent,
-                    req.DppFactorNumerator, req.DppFactorDenominator, req.EffectiveFromUtc, req.EffectiveToUtc);
+                    req.DppFactorNumerator, req.DppFactorDenominator, req.EffectiveFromUtc, req.EffectiveToUtc, ct);
                 return res.IsSuccess ? Results.Ok(res.Value) : Problem(http, StatusCodes.Status400BadRequest, res.Error!.Code, res.Error.Message);
             }));
 
-        tax.MapPost("/faktur-pajak", (HttpContext http, IssueFakturPajakRequest req, CompliancePromotionsService svc) =>
-            WithAuth(http, PermissionCodes.TaxManage, p =>
+        tax.MapPost("/faktur-pajak", async (HttpContext http, IssueFakturPajakRequest req, CompliancePromotionsService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.TaxManage, async p =>
             {
-                var res = svc.IssueFakturPajak(
+                var res = await svc.IssueFakturPajakAsync(
                     p.TenantId, req.NsfpNumber, req.SourceInvoiceNumber, req.SellerNpwp,
-                    req.BuyerNpwp, req.BuyerName, req.TaxBaseAmount, req.TransactionDateUtc, req.PphRuleCode);
+                    req.BuyerNpwp, req.BuyerName, req.TaxBaseAmount, req.TransactionDateUtc, req.PphRuleCode, ct);
                 if (!res.IsSuccess)
                 {
                     var code = res.Error!.Code.Contains("duplicate", StringComparison.OrdinalIgnoreCase)
@@ -91,29 +91,29 @@ public static class Phase10ComplianceIntegrationsBiEndpoints
                 return Results.Ok(res.Value);
             }));
 
-        tax.MapGet("/faktur-pajak/export/coretax.csv", (HttpContext http, CompliancePromotionsService svc) =>
-            WithAuth(http, PermissionCodes.TaxExport, p =>
+        tax.MapGet("/faktur-pajak/export/coretax.csv", async (HttpContext http, CompliancePromotionsService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.TaxExport, async p =>
             {
-                var res = svc.ExportCoretaxCsv(p.TenantId);
+                var res = await svc.ExportCoretaxCsvAsync(p.TenantId, ct);
                 return Results.Text(res.Value!, "text/csv");
             }));
 
-        tax.MapGet("/faktur-pajak/export/coretax.xml", (HttpContext http, CompliancePromotionsService svc) =>
-            WithAuth(http, PermissionCodes.TaxExport, p =>
+        tax.MapGet("/faktur-pajak/export/coretax.xml", async (HttpContext http, CompliancePromotionsService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.TaxExport, async p =>
             {
-                var res = svc.ExportCoretaxXml(p.TenantId);
+                var res = await svc.ExportCoretaxXmlAsync(p.TenantId, ct);
                 return Results.Text(res.Value!, "application/xml");
             }));
 
         var promo = v1.MapGroup("/promotions");
 
-        promo.MapPost("", (HttpContext http, CreatePromotionRequest req, CompliancePromotionsService svc) =>
-            WithAuth(http, PermissionCodes.PromoManage, p =>
+        promo.MapPost("", async (HttpContext http, CreatePromotionRequest req, CompliancePromotionsService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.PromoManage, async p =>
             {
-                var res = svc.CreatePromotion(
+                var res = await svc.CreatePromotionAsync(
                     p.TenantId, req.Code, req.Name, req.PromoType, req.Priority, req.IsStackable,
                     req.DiscountValue, req.BuyQuantity, req.FreeQuantity, req.MinOrderAmount,
-                    req.BudgetCap, req.EffectiveFromUtc, req.EffectiveToUtc);
+                    req.BudgetCap, req.EffectiveFromUtc, req.EffectiveToUtc, ct);
                 if (!res.IsSuccess)
                 {
                     var code = res.Error!.Code.Contains("duplicate", StringComparison.OrdinalIgnoreCase)
@@ -124,19 +124,19 @@ public static class Phase10ComplianceIntegrationsBiEndpoints
                 return Results.Ok(res.Value);
             }));
 
-        promo.MapPost("/evaluate", (HttpContext http, EvaluatePromotionsRequest req, CompliancePromotionsService svc) =>
-            WithAuth(http, PermissionCodes.PromoEvaluate, p =>
+        promo.MapPost("/evaluate", async (HttpContext http, EvaluatePromotionsRequest req, CompliancePromotionsService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.PromoEvaluate, async p =>
             {
-                var res = svc.EvaluateAndApplyPromotions(p.TenantId, req.UnitPrice, req.Quantity, req.OrderDateUtc, req.CommitBudgetUsage);
+                var res = await svc.EvaluateAndApplyPromotionsAsync(p.TenantId, req.UnitPrice, req.Quantity, req.OrderDateUtc, req.CommitBudgetUsage, ct);
                 return res.IsSuccess ? Results.Ok(res.Value) : Problem(http, StatusCodes.Status400BadRequest, res.Error!.Code, res.Error.Message);
             }));
 
         var integrations = v1.MapGroup("/integrations");
 
-        integrations.MapPost("/webhooks/subscriptions", (HttpContext http, RegisterWebhookRequest req, IntegrationsBiService svc) =>
-            WithAuth(http, PermissionCodes.IntegrationsManage, p =>
+        integrations.MapPost("/webhooks/subscriptions", async (HttpContext http, RegisterWebhookRequest req, IntegrationsBiService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.IntegrationsManage, async p =>
             {
-                var res = svc.RegisterWebhookSubscription(p.TenantId, req.Name, req.TargetUrl, req.SigningSecret, req.EventTypes, req.MaxRetries, req.BaseBackoffSeconds);
+                var res = await svc.RegisterWebhookSubscriptionAsync(p.TenantId, req.Name, req.TargetUrl, req.SigningSecret, req.EventTypes, req.MaxRetries, req.BaseBackoffSeconds, ct);
                 if (!res.IsSuccess || res.Value is null)
                     return Problem(http, StatusCodes.Status400BadRequest, res.Error!.Code, res.Error.Message);
 
@@ -157,17 +157,17 @@ public static class Phase10ComplianceIntegrationsBiEndpoints
                 });
             }));
 
-        integrations.MapPost("/webhooks/events", (HttpContext http, EnqueueWebhookEventRequest req, IntegrationsBiService svc) =>
-            WithAuth(http, PermissionCodes.IntegrationsManage, p =>
+        integrations.MapPost("/webhooks/events", async (HttpContext http, EnqueueWebhookEventRequest req, IntegrationsBiService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.IntegrationsManage, async p =>
             {
-                var res = svc.EnqueueOutboundEvent(p.TenantId, req.EventType, req.PayloadJson);
-                return Results.Ok(res.Value);
+                var res = await svc.EnqueueOutboundEventAsync(p.TenantId, req.EventType, req.PayloadJson, ct: ct);
+                return res.IsSuccess ? Results.Ok(res.Value) : Problem(http, StatusCodes.Status400BadRequest, res.Error!.Code, res.Error.Message);
             }));
 
-        integrations.MapPost("/webhooks/deliveries/{deliveryId:guid}/attempt", (HttpContext http, Guid deliveryId, RecordWebhookAttemptRequest req, IntegrationsBiService svc) =>
-            WithAuth(http, PermissionCodes.IntegrationsManage, p =>
+        integrations.MapPost("/webhooks/deliveries/{deliveryId:guid}/attempt", async (HttpContext http, Guid deliveryId, RecordWebhookAttemptRequest req, IntegrationsBiService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.IntegrationsManage, async p =>
             {
-                var res = svc.RecordDeliveryAttempt(p.TenantId, deliveryId, req.Succeeded, req.ErrorMessage);
+                var res = await svc.RecordDeliveryAttemptAsync(p.TenantId, deliveryId, req.Succeeded, req.ErrorMessage, ct: ct);
                 if (!res.IsSuccess)
                 {
                     var status = res.Error!.Code.Contains("not_found", StringComparison.OrdinalIgnoreCase)
@@ -178,39 +178,44 @@ public static class Phase10ComplianceIntegrationsBiEndpoints
                 return Results.Ok(res.Value);
             }));
 
-        integrations.MapPost("/webhooks/deliveries/{deliveryId:guid}/replay", (HttpContext http, Guid deliveryId, IntegrationsBiService svc) =>
-            WithAuth(http, PermissionCodes.IntegrationsManage, p =>
+        integrations.MapPost("/webhooks/deliveries/{deliveryId:guid}/replay", async (HttpContext http, Guid deliveryId, IntegrationsBiService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.IntegrationsManage, async p =>
             {
-                var res = svc.ReplayDeadLetterDelivery(p.TenantId, deliveryId);
+                var res = await svc.ReplayDeadLetterDeliveryAsync(p.TenantId, deliveryId, ct: ct);
                 return res.IsSuccess ? Results.Ok(res.Value) : Problem(http, StatusCodes.Status409Conflict, res.Error!.Code, res.Error.Message);
             }));
 
-        integrations.MapPost("/inbound", (HttpContext http, InboundConnectorRequest req, IntegrationsBiService svc) =>
-            WithAuth(http, PermissionCodes.IntegrationsManage, p =>
+        integrations.MapPost("/inbound", async (HttpContext http, InboundConnectorRequest req, IntegrationsBiService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.IntegrationsManage, async p =>
             {
-                var res = svc.IngestInboundEvent(p.TenantId, req.SourceSystem, req.ExternalEventId, req.EventType, req.PayloadJson);
+                var res = await svc.IngestInboundEventAsync(p.TenantId, req.SourceSystem, req.ExternalEventId, req.EventType, req.PayloadJson, ct);
                 return res.IsSuccess ? Results.Ok(res.Value) : Problem(http, StatusCodes.Status400BadRequest, res.Error!.Code, res.Error.Message);
             }));
 
         var bi = v1.MapGroup("/bi");
 
-        bi.MapPost("/reports/executive-snapshot", (HttpContext http, ExecutiveKpiInput req, IntegrationsBiService svc) =>
-            WithAuth(http, PermissionCodes.BiReportRead, p =>
+        bi.MapPost("/reports/executive-snapshot", async (HttpContext http, ExecutiveKpiInput req, IntegrationsBiService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.BiReportRead, async p =>
             {
+                if (req is null)
+                {
+                    return Problem(http, StatusCodes.Status400BadRequest, "bi.invalid_metrics", "Executive KPI payload is required.");
+                }
+
                 if (req.BranchId.HasValue && !ScopedAuthorizationEvaluator.IsAuthorized(p, PermissionCodes.BiReportRead, p.TenantId, targetBranchId: req.BranchId))
                 {
                     return Problem(http, StatusCodes.Status403Forbidden, "FORBIDDEN_BRANCH_SCOPE", "User is not authorized for the requested branch scope.");
                 }
 
-                var res = svc.GenerateExecutiveSnapshot(p.TenantId, p.UserId, req);
+                var res = await svc.GenerateExecutiveSnapshotAsync(p.TenantId, p.UserId, req, ct);
                 return res.IsSuccess ? Results.Ok(res.Value) : Problem(http, StatusCodes.Status400BadRequest, res.Error!.Code, res.Error.Message);
             }));
 
-        bi.MapGet("/reports/lineage", (HttpContext http, IntegrationsBiService svc) =>
-            WithAuth(http, PermissionCodes.BiReportRead, p => Results.Ok(svc.ListReportLineages(p.TenantId))));
+        bi.MapGet("/reports/lineage", async (HttpContext http, IntegrationsBiService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.BiReportRead, async p => Results.Ok(await svc.ListReportLineagesAsync(p.TenantId, ct))));
     }
 
-    private static IResult WithAuth(HttpContext http, string permission, Func<AuthenticatedPrincipal, IResult> action)
+    private static async Task<IResult> WithAuthAsync(HttpContext http, string permission, Func<AuthenticatedPrincipal, Task<IResult>> action)
     {
         var principal = http.GetNerpPrincipal();
         if (principal is null)
@@ -219,7 +224,7 @@ public static class Phase10ComplianceIntegrationsBiEndpoints
         if (!ScopedAuthorizationEvaluator.IsAuthorized(principal, permission, principal.TenantId))
             return Problem(http, StatusCodes.Status403Forbidden, "FORBIDDEN", $"Missing '{permission}' permission.");
 
-        return action(principal);
+        return await action(principal);
     }
 
     private static IResult Problem(HttpContext http, int statusCode, string code, string detail) =>

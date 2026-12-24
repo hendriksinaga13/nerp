@@ -146,7 +146,22 @@ public static class WmsDistributionEndpoints
 
     private static IResult MapError(HttpContext http, string code, string detail)
     {
-        var status = code is "WMS_BIN_SCAN_MISMATCH" or "WMS_INSUFFICIENT_BIN_STOCK" or "WMS_DUPLICATE_BIN" or "WMS_PICK_NOT_COMPLETED" or "DIST_VEHICLE_OVERLOAD"
+        var status = code is "WMS_BIN_SCAN_MISMATCH"
+            or "WMS_INSUFFICIENT_BIN_STOCK"
+            or "WMS_DUPLICATE_BIN"
+            or "WMS_PICK_NOT_COMPLETED"
+            or "WMS_EXPIRY_CONFLICT"
+            or "WMS_DUPLICATE_PACKING_SLIP"
+            or "WMS_BIN_INACTIVE"
+            or "DIST_VEHICLE_OVERLOAD"
+            or "DIST_DUPLICATE_VEHICLE"
+            or "DIST_DUPLICATE_ROUTE"
+            or "DIST_VEHICLE_BUSY"
+            or "DIST_VEHICLE_INACTIVE"
+            or "DIST_ROUTE_INACTIVE"
+            or "DIST_MANIFEST_COMPLETED"
+            or "DIST_DUPLICATE_POD"
+            or "DIST_DUPLICATE_STOP"
             ? StatusCodes.Status409Conflict
             : code.Contains("NOT_FOUND", StringComparison.Ordinal)
                 ? StatusCodes.Status404NotFound

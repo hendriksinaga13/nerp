@@ -176,10 +176,10 @@ public static class MasterDataEndpoints
                 return res.IsSuccess ? Results.Created($"/api/v1/masterdata/price-lists/{priceListId}/items/{res.Value!.Id}", res.Value) : MapError(http, res.Error!.Code, res.Error.Message);
             }));
 
-        md.MapGet("/price-lists/{priceListId:guid}/resolve", async (HttpContext http, Guid priceListId, Guid productId, DateTimeOffset? asOfUtc, MasterDataService service, CancellationToken ct) =>
+        md.MapGet("/price-lists/{priceListId:guid}/resolve", async (HttpContext http, Guid priceListId, Guid productId, DateTimeOffset? asOfUtc, Guid? uomId, MasterDataService service, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.MasterDataRead, async p =>
             {
-                var res = await service.ResolveEffectivePriceAsync(p.TenantId, priceListId, productId, asOfUtc ?? DateTimeOffset.UtcNow, ct);
+                var res = await service.ResolveEffectivePriceAsync(p.TenantId, priceListId, productId, asOfUtc ?? DateTimeOffset.UtcNow, uomId, ct);
                 return res.IsSuccess ? Results.Ok(res.Value) : MapError(http, res.Error!.Code, res.Error.Message);
             }));
     }

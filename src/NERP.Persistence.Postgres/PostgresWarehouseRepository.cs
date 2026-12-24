@@ -37,8 +37,11 @@ public sealed class PostgresWarehouseRepository(PostgresDocumentStore store) : I
     public Task SavePickTaskAsync(PickTaskRecord task, CancellationToken ct = default) =>
         store.UpsertAsync(task.TenantId, Mod, "pick_task", task.Id.ToString("D"), task, ct: ct);
 
+    public Task<PackingSlipRecord?> GetPackingSlipByPickTaskAsync(Guid tenantId, Guid pickTaskId, CancellationToken ct = default) =>
+        store.GetByNaturalKeyAsync<PackingSlipRecord>(tenantId, Mod, "packing_slip", $"pick:{pickTaskId:D}", ct);
+
     public Task SavePackingSlipAsync(PackingSlipRecord slip, CancellationToken ct = default) =>
-        store.UpsertAsync(slip.TenantId, Mod, "packing_slip", slip.Id.ToString("D"), slip, ct: ct);
+        store.UpsertAsync(slip.TenantId, Mod, "packing_slip", slip.Id.ToString("D"), slip, naturalKey: $"pick:{slip.PickTaskId:D}", ct: ct);
 
     public Task SaveCycleCountAsync(CycleCountRecord count, CancellationToken ct = default) =>
         store.UpsertAsync(count.TenantId, Mod, "cycle_count", count.Id.ToString("D"), count, ct: ct);

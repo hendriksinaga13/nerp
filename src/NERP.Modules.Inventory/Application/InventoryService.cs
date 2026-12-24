@@ -128,37 +128,45 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
             return Result<StockLedgerEntry>.Failure("INV_INVALID_QUANTITY", "Receipt quantity must be > 0 and unit cost >= 0.");
         }
 
+        if (!TryNormalizeCurrencyCode(cmd.CurrencyCode, out var currency))
+        {
+            return Result<StockLedgerEntry>.Failure("INV_INVALID_CURRENCY", "Currency code must be a 3-letter ISO-4217 code.");
+        }
+
         var trackingErr = ValidateTracking(cmd.TrackingRequirement, cmd.Qty, cmd.LotNo, cmd.ExpiryDate, cmd.SerialNo);
         if (trackingErr is not null)
         {
             return Result<StockLedgerEntry>.Failure("INV_TRACKING_VIOLATION", trackingErr);
         }
 
+        var idemKey = cmd.IdempotencyKey.Trim();
         var lot = NormalizeLot(cmd.LotNo);
         var sem = GetLock(cmd.TenantId, cmd.WarehouseId, cmd.ProductId, lot);
         await sem.WaitAsync(ct);
         try
         {
-            var existing = await repository.GetLedgerEntryByIdempotencyAsync(cmd.TenantId, cmd.IdempotencyKey, StockMovementType.Receipt, ct);
+            var existing = await repository.GetLedgerEntryByIdempotencyAsync(cmd.TenantId, idemKey, StockMovementType.Receipt, ct);
             if (existing is not null)
             {
                 return Result<StockLedgerEntry>.Success(existing);
             }
 
-            var currency = string.IsNullOrWhiteSpace(cmd.CurrencyCode) ? "IDR" : cmd.CurrencyCode.Trim().ToUpperInvariant();
             var bal = await GetOrCreateBalanceAsync(cmd.TenantId, cmd.WarehouseId, cmd.ProductId, lot, cmd.ExpiryDate, currency, ct);
+            if (IsCurrencyMismatch(bal, currency))
+            {
+                return Result<StockLedgerEntry>.Failure("INV_CURRENCY_MISMATCH",
+                    $"Currency mismatch: balance uses {bal.CurrencyCode}, incoming receipt uses {currency}.");
+            }
 
             var totalCost = Math.Round(cmd.Qty * cmd.UnitCost, 4, MidpointRounding.AwayFromZero);
-            var existingValue = Math.Max(0m, bal.OnHandQty) * bal.AvgUnitCost;
             var newOnHand = bal.OnHandQty + cmd.Qty;
-            var newAvgCost = newOnHand > 0m
-                ? Math.Round((existingValue + totalCost) / newOnHand, 4, MidpointRounding.AwayFromZero)
-                : cmd.UnitCost;
+            // BUG-P1-21: Recovering from negative stock must value net positive units at incoming unit cost, not inflated totalCost / newOnHand.
+            var newAvgCost = ComputeMovingWeightedAverage(bal.OnHandQty, bal.AvgUnitCost, cmd.Qty, cmd.UnitCost);
 
             var entry = new StockLedgerEntry(
                 Guid.NewGuid(), cmd.TenantId, cmd.WarehouseId, cmd.ProductId, lot, cmd.ExpiryDate, cmd.SerialNo?.Trim(),
                 StockMovementType.Receipt, StockBucket.OnHand, cmd.Qty, cmd.UnitCost, totalCost, currency, cmd.CostingMethod,
-                cmd.SourceDocType, cmd.SourceDocId, null, null, cmd.IdempotencyKey.Trim(), cmd.CorrelationId, cmd.Actor, clock.UtcNow);
+                cmd.SourceDocType ?? "GOODS_RECEIPT", cmd.SourceDocId ?? "MANUAL", null, null, idemKey, cmd.CorrelationId, cmd.Actor, clock.UtcNow);
 
             await repository.AppendLedgerEntryAsync(entry, ct);
             await repository.AddFifoLayerAsync(new FifoCostLayer(
@@ -168,6 +176,7 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
             {
                 OnHandQty = newOnHand,
                 AvgUnitCost = newAvgCost,
+                CurrencyCode = currency,
                 ExpiryDate = cmd.ExpiryDate ?? bal.ExpiryDate,
                 Version = bal.Version + 1,
                 UpdatedAtUtc = clock.UtcNow
@@ -194,25 +203,35 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
             return Result<StockLedgerEntry>.Failure("INV_INVALID_QUANTITY", "Issue quantity must be > 0.");
         }
 
+        if (!TryNormalizeCurrencyCode(cmd.CurrencyCode, out var currency))
+        {
+            return Result<StockLedgerEntry>.Failure("INV_INVALID_CURRENCY", "Currency code must be a 3-letter ISO-4217 code.");
+        }
+
         var trackingErr = ValidateTracking(cmd.TrackingRequirement, cmd.Qty, cmd.LotNo, cmd.ExpiryDate, cmd.SerialNo);
         if (trackingErr is not null)
         {
             return Result<StockLedgerEntry>.Failure("INV_TRACKING_VIOLATION", trackingErr);
         }
 
+        var idemKey = cmd.IdempotencyKey.Trim();
         var lot = NormalizeLot(cmd.LotNo);
         var sem = GetLock(cmd.TenantId, cmd.WarehouseId, cmd.ProductId, lot);
         await sem.WaitAsync(ct);
         try
         {
-            var existing = await repository.GetLedgerEntryByIdempotencyAsync(cmd.TenantId, cmd.IdempotencyKey, StockMovementType.Issue, ct);
+            var existing = await repository.GetLedgerEntryByIdempotencyAsync(cmd.TenantId, idemKey, StockMovementType.Issue, ct);
             if (existing is not null)
             {
                 return Result<StockLedgerEntry>.Success(existing);
             }
 
-            var currency = string.IsNullOrWhiteSpace(cmd.CurrencyCode) ? "IDR" : cmd.CurrencyCode.Trim().ToUpperInvariant();
             var bal = await GetOrCreateBalanceAsync(cmd.TenantId, cmd.WarehouseId, cmd.ProductId, lot, cmd.ExpiryDate, currency, ct);
+            if (IsCurrencyMismatch(bal, currency))
+            {
+                return Result<StockLedgerEntry>.Failure("INV_CURRENCY_MISMATCH",
+                    $"Currency mismatch: balance uses {bal.CurrencyCode}, issue requested in {currency}.");
+            }
 
             // ADR-011: Block negative stock by default; allow only with explicit override permission + reasonCode
             if (bal.AvailableQty < cmd.Qty)
@@ -237,9 +256,9 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
             }
 
             var entry = new StockLedgerEntry(
-                Guid.NewGuid(), cmd.TenantId, cmd.WarehouseId, cmd.ProductId, lot, cmd.ExpiryDate, cmd.SerialNo?.Trim(),
-                StockMovementType.Issue, StockBucket.OnHand, -cmd.Qty, effectiveUnitCost, -totalCost, currency, cmd.CostingMethod,
-                cmd.SourceDocType, cmd.SourceDocId, null, cmd.ReasonCode?.Trim(), cmd.IdempotencyKey.Trim(), cmd.CorrelationId, cmd.Actor, clock.UtcNow);
+                Guid.NewGuid(), cmd.TenantId, cmd.WarehouseId, cmd.ProductId, lot, cmd.ExpiryDate ?? bal.ExpiryDate, cmd.SerialNo?.Trim(),
+                StockMovementType.Issue, StockBucket.OnHand, -cmd.Qty, effectiveUnitCost, -totalCost, bal.CurrencyCode, cmd.CostingMethod,
+                cmd.SourceDocType ?? "DELIVERY_ISSUE", cmd.SourceDocId ?? "MANUAL", null, cmd.ReasonCode?.Trim(), idemKey, cmd.CorrelationId, cmd.Actor, clock.UtcNow);
 
             await repository.AppendLedgerEntryAsync(entry, ct);
             await repository.SaveBalanceAsync(bal with
@@ -270,12 +289,12 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
             return Result<StockBalance>.Failure("INV_INVALID_QUANTITY", "Reservation quantity must be > 0.");
         }
 
+        var idemKey = $"{cmd.TenantId}:RESERVE:{cmd.IdempotencyKey.Trim()}";
         var lot = NormalizeLot(cmd.LotNo);
         var sem = GetLock(cmd.TenantId, cmd.WarehouseId, cmd.ProductId, lot);
         await sem.WaitAsync(ct);
         try
         {
-            var idemKey = $"{cmd.TenantId}:RESERVE:{cmd.IdempotencyKey.Trim()}";
             if (_reservationIdempotency.TryGetValue(idemKey, out var cached))
             {
                 return Result<StockBalance>.Success(cached);
@@ -311,11 +330,18 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
             return Result<StockBalance>.Failure("INV_INVALID_QUANTITY", "Release quantity must be > 0.");
         }
 
+        var hasIdem = !string.IsNullOrWhiteSpace(cmd.IdempotencyKey);
+        var idemKey = hasIdem ? $"{cmd.TenantId}:RELEASE:{cmd.IdempotencyKey.Trim()}" : null;
         var lot = NormalizeLot(cmd.LotNo);
         var sem = GetLock(cmd.TenantId, cmd.WarehouseId, cmd.ProductId, lot);
         await sem.WaitAsync(ct);
         try
         {
+            if (idemKey is not null && _reservationIdempotency.TryGetValue(idemKey, out var cached))
+            {
+                return Result<StockBalance>.Success(cached);
+            }
+
             var bal = await repository.GetBalanceAsync(cmd.TenantId, cmd.WarehouseId, cmd.ProductId, lot, ct);
             if (bal is null || bal.ReservedQty < cmd.Qty)
             {
@@ -329,6 +355,10 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
                 UpdatedAtUtc = clock.UtcNow
             };
             await repository.SaveBalanceAsync(updated, ct);
+            if (idemKey is not null)
+            {
+                _reservationIdempotency[idemKey] = updated;
+            }
             return Result<StockBalance>.Success(updated);
         }
         finally
@@ -349,17 +379,18 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
             return Result<StockTransferRecord>.Failure("INV_INVALID_TRANSFER", "Source and destination warehouses must differ and qty must be > 0.");
         }
 
-        var existingTransfer = await repository.GetTransferByIdempotencyAsync(cmd.TenantId, cmd.IdempotencyKey.Trim(), ct);
-        if (existingTransfer is not null)
-        {
-            return Result<StockTransferRecord>.Success(existingTransfer);
-        }
-
+        var idemKey = cmd.IdempotencyKey.Trim();
         var lot = NormalizeLot(cmd.LotNo);
         var sem = GetLock(cmd.TenantId, cmd.SourceWarehouseId, cmd.ProductId, lot);
         await sem.WaitAsync(ct);
         try
         {
+            var existingTransfer = await repository.GetTransferByIdempotencyAsync(cmd.TenantId, idemKey, ct);
+            if (existingTransfer is not null)
+            {
+                return Result<StockTransferRecord>.Success(existingTransfer);
+            }
+
             var srcBal = await repository.GetBalanceAsync(cmd.TenantId, cmd.SourceWarehouseId, cmd.ProductId, lot, ct);
             if (srcBal is null || srcBal.AvailableQty < cmd.Qty)
             {
@@ -367,6 +398,17 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
             }
 
             var currency = string.IsNullOrWhiteSpace(cmd.CurrencyCode) ? srcBal.CurrencyCode : cmd.CurrencyCode.Trim().ToUpperInvariant();
+            if (!TryNormalizeCurrencyCode(currency, out currency))
+            {
+                return Result<StockTransferRecord>.Failure("INV_INVALID_CURRENCY", "Currency code must be a 3-letter ISO-4217 code.");
+            }
+
+            if (IsCurrencyMismatch(srcBal, currency))
+            {
+                return Result<StockTransferRecord>.Failure("INV_CURRENCY_MISMATCH",
+                    $"Transfer currency {currency} does not match source warehouse currency {srcBal.CurrencyCode}.");
+            }
+
             decimal totalCost;
             decimal unitCost;
             if (cmd.CostingMethod == CostingMethod.Fifo)
@@ -386,7 +428,7 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
             var outEntry = new StockLedgerEntry(
                 Guid.NewGuid(), cmd.TenantId, cmd.SourceWarehouseId, cmd.ProductId, lot, srcBal.ExpiryDate, null,
                 StockMovementType.TransferOut, StockBucket.OnHand, -cmd.Qty, unitCost, -totalCost, currency, cmd.CostingMethod,
-                "STOCK_TRANSFER", transfer.Id.ToString(), null, null, cmd.IdempotencyKey.Trim(), cmd.CorrelationId, cmd.Actor, clock.UtcNow);
+                "STOCK_TRANSFER", transfer.Id.ToString(), null, null, idemKey, cmd.CorrelationId, cmd.Actor, clock.UtcNow);
 
             await repository.AppendLedgerEntryAsync(outEntry, ct);
             await repository.SaveBalanceAsync(srcBal with
@@ -396,7 +438,7 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
                 Version = srcBal.Version + 1,
                 UpdatedAtUtc = clock.UtcNow
             }, ct);
-            await repository.SaveTransferAsync(transfer, cmd.IdempotencyKey.Trim(), ct);
+            await repository.SaveTransferAsync(transfer, idemKey, ct);
             await EmitStockOutboxAsync(outEntry, ct);
 
             return Result<StockTransferRecord>.Success(transfer);
@@ -414,92 +456,131 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
             return Result<StockTransferRecord>.Failure("INV_IDEMPOTENCY_REQUIRED", "Idempotency-Key is required.");
         }
 
-        var transfer = await repository.GetTransferByIdAsync(cmd.TenantId, cmd.TransferId, ct);
-        if (transfer is null)
+        var initial = await repository.GetTransferByIdAsync(cmd.TenantId, cmd.TransferId, ct);
+        if (initial is null)
         {
             return Result<StockTransferRecord>.Failure("INV_TRANSFER_NOT_FOUND", "Transfer not found in tenant scope.");
         }
 
-        if (transfer.Status != TransferStatus.InTransit)
-        {
-            return Result<StockTransferRecord>.Success(transfer);
-        }
+        // Acquire both source and destination locks in deterministic order to eliminate double-receive races & deadlocks (BUG-P0-20)
+        var srcKey = LockKey(cmd.TenantId, initial.SourceWarehouseId, initial.ProductId, initial.LotNo);
+        var dstKey = LockKey(cmd.TenantId, initial.DestinationWarehouseId, initial.ProductId, initial.LotNo);
+        var firstKey = string.CompareOrdinal(srcKey, dstKey) <= 0 ? srcKey : dstKey;
+        var secondKey = string.CompareOrdinal(srcKey, dstKey) <= 0 ? dstKey : srcKey;
+        var firstSem = _balanceLocks.GetOrAdd(firstKey, _ => new SemaphoreSlim(1, 1));
+        var secondSem = firstKey == secondKey ? null : _balanceLocks.GetOrAdd(secondKey, _ => new SemaphoreSlim(1, 1));
 
-        if (cmd.ReceivedQty < 0m || cmd.ReceivedQty > transfer.IssuedQty)
+        await firstSem.WaitAsync(ct);
+        if (secondSem is not null) await secondSem.WaitAsync(ct);
+        try
         {
-            return Result<StockTransferRecord>.Failure("INV_INVALID_RECEIPT_QTY", "Received quantity must be between 0 and issued quantity.");
-        }
-
-        var shortageQty = transfer.IssuedQty - cmd.ReceivedQty;
-        if (shortageQty > 0m && string.IsNullOrWhiteSpace(cmd.ShortageReason))
-        {
-            return Result<StockTransferRecord>.Failure("INV_SHORTAGE_REASON_REQUIRED", "Shortage reason is mandatory when received quantity is less than issued quantity.");
-        }
-
-        // Clear InTransit on source warehouse
-        var srcBal = await repository.GetBalanceAsync(cmd.TenantId, transfer.SourceWarehouseId, transfer.ProductId, transfer.LotNo, ct);
-        if (srcBal is not null)
-        {
-            await repository.SaveBalanceAsync(srcBal with
+            var transfer = await repository.GetTransferByIdAsync(cmd.TenantId, cmd.TransferId, ct);
+            if (transfer is null)
             {
-                InTransitQty = Math.Max(0m, srcBal.InTransitQty - transfer.IssuedQty),
-                Version = srcBal.Version + 1,
-                UpdatedAtUtc = clock.UtcNow
-            }, ct);
-        }
+                return Result<StockTransferRecord>.Failure("INV_TRANSFER_NOT_FOUND", "Transfer not found in tenant scope.");
+            }
 
-        // Credit destination warehouse OnHand with received quantity
-        if (cmd.ReceivedQty > 0m)
-        {
-            var destBal = await GetOrCreateBalanceAsync(cmd.TenantId, transfer.DestinationWarehouseId, transfer.ProductId, transfer.LotNo, null, transfer.CurrencyCode, ct);
-            var recvCost = Math.Round(cmd.ReceivedQty * transfer.UnitCost, 4, MidpointRounding.AwayFromZero);
-            var newOnHand = destBal.OnHandQty + cmd.ReceivedQty;
-            var newAvg = newOnHand > 0m
-                ? Math.Round(((Math.Max(0m, destBal.OnHandQty) * destBal.AvgUnitCost) + recvCost) / newOnHand, 4, MidpointRounding.AwayFromZero)
-                : transfer.UnitCost;
-
-            var inEntry = new StockLedgerEntry(
-                Guid.NewGuid(), cmd.TenantId, transfer.DestinationWarehouseId, transfer.ProductId, transfer.LotNo, null, null,
-                StockMovementType.TransferIn, StockBucket.OnHand, cmd.ReceivedQty, transfer.UnitCost, recvCost, transfer.CurrencyCode, CostingMethod.MovingWeightedAverage,
-                "STOCK_TRANSFER", transfer.Id.ToString(), null, null, cmd.IdempotencyKey.Trim(), cmd.CorrelationId, cmd.Actor, clock.UtcNow);
-
-            await repository.AppendLedgerEntryAsync(inEntry, ct);
-            await repository.AddFifoLayerAsync(new FifoCostLayer(
-                Guid.NewGuid(), cmd.TenantId, transfer.DestinationWarehouseId, transfer.ProductId, transfer.LotNo, inEntry.Id, cmd.ReceivedQty, cmd.ReceivedQty, transfer.UnitCost, transfer.CurrencyCode, clock.UtcNow), ct);
-            await repository.SaveBalanceAsync(destBal with
+            if (transfer.Status != TransferStatus.InTransit)
             {
-                OnHandQty = newOnHand,
-                AvgUnitCost = newAvg,
-                Version = destBal.Version + 1,
-                UpdatedAtUtc = clock.UtcNow
-            }, ct);
-            await EmitStockOutboxAsync(inEntry, ct);
+                return Result<StockTransferRecord>.Success(transfer);
+            }
+
+            if (cmd.ReceivedQty < 0m || cmd.ReceivedQty > transfer.IssuedQty)
+            {
+                return Result<StockTransferRecord>.Failure("INV_INVALID_RECEIPT_QTY", "Received quantity must be between 0 and issued quantity.");
+            }
+
+            var shortageQty = transfer.IssuedQty - cmd.ReceivedQty;
+            if (shortageQty > 0m && string.IsNullOrWhiteSpace(cmd.ShortageReason))
+            {
+                return Result<StockTransferRecord>.Failure("INV_SHORTAGE_REASON_REQUIRED", "Shortage reason is mandatory when received quantity is less than issued quantity.");
+            }
+
+            var idemKey = cmd.IdempotencyKey.Trim();
+            var srcBal = await repository.GetBalanceAsync(cmd.TenantId, transfer.SourceWarehouseId, transfer.ProductId, transfer.LotNo, ct);
+            var destBal = cmd.ReceivedQty > 0m
+                ? await GetOrCreateBalanceAsync(cmd.TenantId, transfer.DestinationWarehouseId, transfer.ProductId, transfer.LotNo, srcBal?.ExpiryDate, transfer.CurrencyCode, ct)
+                : null;
+
+            if (destBal is not null && IsCurrencyMismatch(destBal, transfer.CurrencyCode))
+            {
+                return Result<StockTransferRecord>.Failure("INV_CURRENCY_MISMATCH",
+                    $"Destination warehouse currency {destBal.CurrencyCode} does not match transfer currency {transfer.CurrencyCode}.");
+            }
+
+            // Preserve original costing method & expiry date from source TransferOut entry (BUG-P1-26)
+            var srcEntries = await repository.ListLedgerEntriesAsync(cmd.TenantId, transfer.SourceWarehouseId, transfer.ProductId, ct);
+            var outLedger = srcEntries.FirstOrDefault(e => e.MovementType == StockMovementType.TransferOut && e.SourceDocId == transfer.Id.ToString());
+            var costingMethod = outLedger?.CostingMethod ?? CostingMethod.MovingWeightedAverage;
+            var expiryDate = outLedger?.ExpiryDate ?? srcBal?.ExpiryDate;
+
+            // Clear InTransit on source warehouse
+            if (srcBal is not null)
+            {
+                await repository.SaveBalanceAsync(srcBal with
+                {
+                    InTransitQty = Math.Max(0m, srcBal.InTransitQty - transfer.IssuedQty),
+                    Version = srcBal.Version + 1,
+                    UpdatedAtUtc = clock.UtcNow
+                }, ct);
+            }
+
+            // Credit destination warehouse OnHand with received quantity
+            if (cmd.ReceivedQty > 0m && destBal is not null)
+            {
+                var recvCost = Math.Round(cmd.ReceivedQty * transfer.UnitCost, 4, MidpointRounding.AwayFromZero);
+                var newOnHand = destBal.OnHandQty + cmd.ReceivedQty;
+                var newAvg = ComputeMovingWeightedAverage(destBal.OnHandQty, destBal.AvgUnitCost, cmd.ReceivedQty, transfer.UnitCost);
+
+                var inEntry = new StockLedgerEntry(
+                    Guid.NewGuid(), cmd.TenantId, transfer.DestinationWarehouseId, transfer.ProductId, transfer.LotNo, expiryDate, null,
+                    StockMovementType.TransferIn, StockBucket.OnHand, cmd.ReceivedQty, transfer.UnitCost, recvCost, transfer.CurrencyCode, costingMethod,
+                    "STOCK_TRANSFER", transfer.Id.ToString(), null, null, idemKey, cmd.CorrelationId, cmd.Actor, clock.UtcNow);
+
+                await repository.AppendLedgerEntryAsync(inEntry, ct);
+                await repository.AddFifoLayerAsync(new FifoCostLayer(
+                    Guid.NewGuid(), cmd.TenantId, transfer.DestinationWarehouseId, transfer.ProductId, transfer.LotNo, inEntry.Id, cmd.ReceivedQty, cmd.ReceivedQty, transfer.UnitCost, transfer.CurrencyCode, clock.UtcNow), ct);
+                await repository.SaveBalanceAsync(destBal with
+                {
+                    OnHandQty = newOnHand,
+                    AvgUnitCost = newAvg,
+                    ExpiryDate = expiryDate ?? destBal.ExpiryDate,
+                    Version = destBal.Version + 1,
+                    UpdatedAtUtc = clock.UtcNow
+                }, ct);
+                await EmitStockOutboxAsync(inEntry, ct);
+            }
+
+            if (shortageQty > 0m)
+            {
+                var shortageCost = Math.Round(shortageQty * transfer.UnitCost, 4, MidpointRounding.AwayFromZero);
+                var shortageEntry = new StockLedgerEntry(
+                    Guid.NewGuid(), cmd.TenantId, transfer.DestinationWarehouseId, transfer.ProductId, transfer.LotNo, expiryDate, null,
+                    StockMovementType.TransferShortage, StockBucket.InTransit, -shortageQty, transfer.UnitCost, -shortageCost, transfer.CurrencyCode, costingMethod,
+                    "STOCK_TRANSFER_SHORTAGE", transfer.Id.ToString(), null, cmd.ShortageReason?.Trim(), $"{idemKey}:shortage", cmd.CorrelationId, cmd.Actor, clock.UtcNow);
+
+                await repository.AppendLedgerEntryAsync(shortageEntry, ct);
+                await EmitStockOutboxAsync(shortageEntry, ct);
+            }
+
+            var completed = transfer with
+            {
+                ReceivedQty = cmd.ReceivedQty,
+                ShortageQty = shortageQty,
+                Status = shortageQty > 0m ? TransferStatus.ReceivedWithShortage : TransferStatus.Received,
+                ShortageReason = cmd.ShortageReason?.Trim(),
+                ReceivedAtUtc = clock.UtcNow,
+                Version = transfer.Version + 1
+            };
+
+            await repository.SaveTransferAsync(completed, ct: ct);
+            return Result<StockTransferRecord>.Success(completed);
         }
-
-        if (shortageQty > 0m)
+        finally
         {
-            var shortageCost = Math.Round(shortageQty * transfer.UnitCost, 4, MidpointRounding.AwayFromZero);
-            var shortageEntry = new StockLedgerEntry(
-                Guid.NewGuid(), cmd.TenantId, transfer.DestinationWarehouseId, transfer.ProductId, transfer.LotNo, null, null,
-                StockMovementType.TransferShortage, StockBucket.InTransit, -shortageQty, transfer.UnitCost, -shortageCost, transfer.CurrencyCode, CostingMethod.MovingWeightedAverage,
-                "STOCK_TRANSFER_SHORTAGE", transfer.Id.ToString(), null, cmd.ShortageReason?.Trim(), $"{cmd.IdempotencyKey.Trim()}:shortage", cmd.CorrelationId, cmd.Actor, clock.UtcNow);
-
-            await repository.AppendLedgerEntryAsync(shortageEntry, ct);
-            await EmitStockOutboxAsync(shortageEntry, ct);
+            secondSem?.Release();
+            firstSem.Release();
         }
-
-        var completed = transfer with
-        {
-            ReceivedQty = cmd.ReceivedQty,
-            ShortageQty = shortageQty,
-            Status = shortageQty > 0m ? TransferStatus.ReceivedWithShortage : TransferStatus.Received,
-            ShortageReason = cmd.ShortageReason?.Trim(),
-            ReceivedAtUtc = clock.UtcNow,
-            Version = transfer.Version + 1
-        };
-
-        await repository.SaveTransferAsync(completed, ct: ct);
-        return Result<StockTransferRecord>.Success(completed);
     }
 
     public async Task<Result<StockLedgerEntry>> PostAdjustmentAsync(StockAdjustmentCommand cmd, CancellationToken ct = default)
@@ -509,6 +590,22 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
             return Result<StockLedgerEntry>.Failure("INV_INVALID_ADJUSTMENT", "Idempotency-Key, reasonCode, and non-zero qtyDelta are required.");
         }
 
+        if (cmd.UnitCost < 0m)
+        {
+            return Result<StockLedgerEntry>.Failure("INV_INVALID_UNIT_COST", "Unit cost cannot be negative.");
+        }
+
+        if (cmd.Bucket is not (StockBucket.OnHand or StockBucket.Damaged))
+        {
+            return Result<StockLedgerEntry>.Failure("INV_INVALID_BUCKET", "Direct stock adjustments are only permitted on OnHand or Damaged buckets.");
+        }
+
+        if (!TryNormalizeCurrencyCode(cmd.CurrencyCode, out var currency))
+        {
+            return Result<StockLedgerEntry>.Failure("INV_INVALID_CURRENCY", "Currency code must be a 3-letter ISO-4217 code.");
+        }
+
+        var idemKey = cmd.IdempotencyKey.Trim();
         var lot = NormalizeLot(cmd.LotNo);
         var sem = GetLock(cmd.TenantId, cmd.WarehouseId, cmd.ProductId, lot);
         await sem.WaitAsync(ct);
@@ -518,26 +615,76 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
                 ? StockMovementType.Damage
                 : (cmd.QtyDelta > 0m ? StockMovementType.AdjustmentIn : StockMovementType.AdjustmentOut);
 
-            var existing = await repository.GetLedgerEntryByIdempotencyAsync(cmd.TenantId, cmd.IdempotencyKey.Trim(), movType, ct);
+            var existing = await repository.GetLedgerEntryByIdempotencyAsync(cmd.TenantId, idemKey, movType, ct);
             if (existing is not null)
             {
                 return Result<StockLedgerEntry>.Success(existing);
             }
 
-            var currency = string.IsNullOrWhiteSpace(cmd.CurrencyCode) ? "IDR" : cmd.CurrencyCode.Trim().ToUpperInvariant();
             var bal = await GetOrCreateBalanceAsync(cmd.TenantId, cmd.WarehouseId, cmd.ProductId, lot, null, currency, ct);
+            if (IsCurrencyMismatch(bal, currency))
+            {
+                return Result<StockLedgerEntry>.Failure("INV_CURRENCY_MISMATCH",
+                    $"Currency mismatch: balance uses {bal.CurrencyCode}, adjustment uses {currency}.");
+            }
+
+            // BUG-P0-21: Prevent negative stock or dropping OnHand below ReservedQty via adjustments
+            if (cmd.Bucket == StockBucket.OnHand && cmd.QtyDelta < 0m && bal.AvailableQty + cmd.QtyDelta < 0m)
+            {
+                return Result<StockLedgerEntry>.Failure("INV_INSUFFICIENT_STOCK",
+                    $"Adjustment out ({cmd.QtyDelta}) exceeds available unreserved stock ({bal.AvailableQty}).");
+            }
+
+            if (cmd.Bucket == StockBucket.Damaged && cmd.QtyDelta < 0m && bal.DamagedQty + cmd.QtyDelta < 0m)
+            {
+                return Result<StockLedgerEntry>.Failure("INV_INSUFFICIENT_DAMAGED_STOCK",
+                    $"Damaged stock adjustment ({cmd.QtyDelta}) exceeds current damaged qty ({bal.DamagedQty}).");
+            }
+
             var unitCost = cmd.UnitCost > 0m ? cmd.UnitCost : bal.AvgUnitCost;
             var totalCost = Math.Round(cmd.QtyDelta * unitCost, 4, MidpointRounding.AwayFromZero);
 
             var entry = new StockLedgerEntry(
                 Guid.NewGuid(), cmd.TenantId, cmd.WarehouseId, cmd.ProductId, lot, bal.ExpiryDate, null,
-                movType, cmd.Bucket, cmd.QtyDelta, unitCost, totalCost, currency, CostingMethod.MovingWeightedAverage,
-                "STOCK_ADJUSTMENT", cmd.IdempotencyKey.Trim(), null, cmd.ReasonCode.Trim(), cmd.IdempotencyKey.Trim(), cmd.CorrelationId, cmd.Actor, clock.UtcNow);
+                movType, cmd.Bucket, cmd.QtyDelta, unitCost, totalCost, bal.CurrencyCode, CostingMethod.MovingWeightedAverage,
+                "STOCK_ADJUSTMENT", idemKey, null, cmd.ReasonCode.Trim(), idemKey, cmd.CorrelationId, cmd.Actor, clock.UtcNow);
 
             await repository.AppendLedgerEntryAsync(entry, ct);
-            var updated = cmd.Bucket == StockBucket.Damaged
-                ? bal with { DamagedQty = bal.DamagedQty + cmd.QtyDelta, Version = bal.Version + 1, UpdatedAtUtc = clock.UtcNow }
-                : bal with { OnHandQty = bal.OnHandQty + cmd.QtyDelta, Version = bal.Version + 1, UpdatedAtUtc = clock.UtcNow };
+
+            StockBalance updated;
+            if (cmd.Bucket == StockBucket.Damaged)
+            {
+                updated = bal with
+                {
+                    DamagedQty = bal.DamagedQty + cmd.QtyDelta,
+                    Version = bal.Version + 1,
+                    UpdatedAtUtc = clock.UtcNow
+                };
+            }
+            else
+            {
+                var newAvg = cmd.QtyDelta > 0m
+                    ? ComputeMovingWeightedAverage(bal.OnHandQty, bal.AvgUnitCost, cmd.QtyDelta, unitCost)
+                    : bal.AvgUnitCost;
+                if (cmd.QtyDelta > 0m)
+                {
+                    await repository.AddFifoLayerAsync(new FifoCostLayer(
+                        Guid.NewGuid(), cmd.TenantId, cmd.WarehouseId, cmd.ProductId, lot, entry.Id, cmd.QtyDelta, cmd.QtyDelta, unitCost, bal.CurrencyCode, clock.UtcNow), ct);
+                }
+                else
+                {
+                    await ConsumeFifoLayersAsync(cmd.TenantId, cmd.WarehouseId, cmd.ProductId, lot, -cmd.QtyDelta, unitCost, ct);
+                }
+
+                updated = bal with
+                {
+                    OnHandQty = bal.OnHandQty + cmd.QtyDelta,
+                    AvgUnitCost = newAvg,
+                    Version = bal.Version + 1,
+                    UpdatedAtUtc = clock.UtcNow
+                };
+            }
+
             await repository.SaveBalanceAsync(updated, ct);
             await EmitStockOutboxAsync(entry, ct);
 
@@ -563,34 +710,80 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
             return Result<StockLedgerEntry>.Failure("INV_INVALID_REVERSAL", "Idempotency-Key and reasonCode are required.");
         }
 
-        var existing = await repository.GetLedgerEntryByIdempotencyAsync(tenantId, idempotencyKey.Trim(), StockMovementType.Reversal, ct);
-        if (existing is not null)
-        {
-            return Result<StockLedgerEntry>.Success(existing);
-        }
-
+        var idemKey = idempotencyKey.Trim();
         var original = await repository.GetLedgerEntryByIdAsync(tenantId, entryId, ct);
         if (original is null)
         {
             return Result<StockLedgerEntry>.Failure("INV_ENTRY_NOT_FOUND", "Ledger entry not found in tenant scope.");
         }
 
+        // BUG-P0-21: Cannot reverse a reversal or unsupported bucket
+        if (original.MovementType == StockMovementType.Reversal)
+        {
+            return Result<StockLedgerEntry>.Failure("INV_CANNOT_REVERSE_REVERSAL", "A reversal entry cannot be reversed again.");
+        }
+
+        if (original.Bucket is not (StockBucket.OnHand or StockBucket.Damaged))
+        {
+            return Result<StockLedgerEntry>.Failure("INV_UNSUPPORTED_REVERSAL_BUCKET", $"Bucket '{original.Bucket}' cannot be reversed directly.");
+        }
+
         var sem = GetLock(tenantId, original.WarehouseId, original.ProductId, original.LotNo);
         await sem.WaitAsync(ct);
         try
         {
+            var existing = await repository.GetLedgerEntryByIdempotencyAsync(tenantId, idemKey, StockMovementType.Reversal, ct);
+            if (existing is not null)
+            {
+                return Result<StockLedgerEntry>.Success(existing);
+            }
+
+            // BUG-P0-21: Prevent double-reversal of the same original ledger entry under different idempotency keys
+            var entries = await repository.ListLedgerEntriesAsync(tenantId, original.WarehouseId, original.ProductId, ct);
+            if (entries.Any(e => e.ReversesEntryId == original.Id))
+            {
+                return Result<StockLedgerEntry>.Failure("INV_ALREADY_REVERSED", $"Ledger entry {original.Id} has already been reversed.");
+            }
+
             var bal = await GetOrCreateBalanceAsync(tenantId, original.WarehouseId, original.ProductId, original.LotNo, original.ExpiryDate, original.CurrencyCode, ct);
+            var reverseDelta = -original.QtyDelta;
+
+            if (original.Bucket == StockBucket.OnHand && reverseDelta < 0m && bal.AvailableQty + reverseDelta < 0m)
+            {
+                return Result<StockLedgerEntry>.Failure("INV_INSUFFICIENT_STOCK",
+                    $"Cannot reverse receipt: reversing {reverseDelta} would breach available unreserved stock ({bal.AvailableQty}).");
+            }
+
+            if (original.Bucket == StockBucket.Damaged && reverseDelta < 0m && bal.DamagedQty + reverseDelta < 0m)
+            {
+                return Result<StockLedgerEntry>.Failure("INV_INSUFFICIENT_DAMAGED_STOCK",
+                    $"Cannot reverse damaged entry: reversing {reverseDelta} exceeds current damaged stock ({bal.DamagedQty}).");
+            }
+
             var reversal = new StockLedgerEntry(
                 Guid.NewGuid(), tenantId, original.WarehouseId, original.ProductId, original.LotNo, original.ExpiryDate, original.SerialNo,
-                StockMovementType.Reversal, original.Bucket, -original.QtyDelta, original.UnitCost, -original.TotalCost, original.CurrencyCode,
-                original.CostingMethod, "REVERSAL", original.Id.ToString(), original.Id, reasonCode.Trim(), idempotencyKey.Trim(), correlationId, actor, clock.UtcNow);
+                StockMovementType.Reversal, original.Bucket, reverseDelta, original.UnitCost, -original.TotalCost, original.CurrencyCode,
+                original.CostingMethod, "REVERSAL", original.Id.ToString(), original.Id, reasonCode.Trim(), idemKey, correlationId, actor, clock.UtcNow);
 
             await repository.AppendLedgerEntryAsync(reversal, ct);
 
+            if (original.Bucket == StockBucket.OnHand)
+            {
+                if (reverseDelta > 0m)
+                {
+                    await repository.AddFifoLayerAsync(new FifoCostLayer(
+                        Guid.NewGuid(), tenantId, original.WarehouseId, original.ProductId, original.LotNo, reversal.Id, reverseDelta, reverseDelta, original.UnitCost, original.CurrencyCode, clock.UtcNow), ct);
+                }
+                else if (reverseDelta < 0m)
+                {
+                    await ConsumeFifoLayersAsync(tenantId, original.WarehouseId, original.ProductId, original.LotNo, -reverseDelta, original.UnitCost, ct);
+                }
+            }
+
             var updated = original.Bucket switch
             {
-                StockBucket.Damaged => bal with { DamagedQty = bal.DamagedQty + reversal.QtyDelta, Version = bal.Version + 1, UpdatedAtUtc = clock.UtcNow },
-                StockBucket.OnHand => bal with { OnHandQty = bal.OnHandQty + reversal.QtyDelta, Version = bal.Version + 1, UpdatedAtUtc = clock.UtcNow },
+                StockBucket.Damaged => bal with { DamagedQty = bal.DamagedQty + reverseDelta, Version = bal.Version + 1, UpdatedAtUtc = clock.UtcNow },
+                StockBucket.OnHand => bal with { OnHandQty = bal.OnHandQty + reverseDelta, Version = bal.Version + 1, UpdatedAtUtc = clock.UtcNow },
                 _ => bal
             };
             await repository.SaveBalanceAsync(updated, ct);
@@ -602,6 +795,33 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
         {
             sem.Release();
         }
+    }
+
+    /// <summary>
+    /// Resolves current inventory unit cost (COGS) for a warehouse/product/lot so sales returns restock at cost, never selling price (BUG-P0-15).
+    /// </summary>
+    public async Task<(decimal UnitCost, string CurrencyCode)?> GetCurrentUnitCostAsync(
+        Guid tenantId, Guid warehouseId, Guid productId, string? lotNo, CancellationToken ct = default)
+    {
+        var lot = NormalizeLot(lotNo);
+        var bal = await repository.GetBalanceAsync(tenantId, warehouseId, productId, lot, ct);
+        if (bal is not null && bal.AvgUnitCost > 0m)
+        {
+            return (bal.AvgUnitCost, bal.CurrencyCode);
+        }
+
+        var entries = await repository.ListLedgerEntriesAsync(tenantId, warehouseId, productId, ct);
+        var lastCosted = entries
+            .Where(e => (string.IsNullOrEmpty(lot) || e.LotNo == lot) && e.UnitCost > 0m)
+            .OrderByDescending(e => e.OccurredAtUtc)
+            .FirstOrDefault();
+        if (lastCosted is not null)
+        {
+            return (lastCosted.UnitCost, lastCosted.CurrencyCode);
+        }
+
+        var anyBal = (await repository.ListBalancesAsync(tenantId, warehouseId, productId, ct)).FirstOrDefault(b => b.AvgUnitCost > 0m);
+        return anyBal is not null ? (anyBal.AvgUnitCost, anyBal.CurrencyCode) : null;
     }
 
     public async Task<StockReconciliationReport> ReconcileAsync(Guid tenantId, Guid warehouseId, Guid productId, CancellationToken ct = default)
@@ -637,7 +857,7 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
         var remaining = qtyToConsume;
         var totalCost = 0m;
 
-        foreach (var layer in layers.OrderBy(l => l.ReceivedAtUtc))
+        foreach (var layer in layers.OrderBy(l => l.ReceivedAtUtc).ThenBy(l => l.Id))
         {
             if (remaining <= 0m) break;
             var take = Math.Min(layer.RemainingQty, remaining);
@@ -695,8 +915,60 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
         return repository.EnqueueOutboxAsync(msg, ct);
     }
 
+    private static decimal ComputeMovingWeightedAverage(decimal existingOnHandQty, decimal existingAvgUnitCost, decimal incomingQty, decimal incomingUnitCost)
+    {
+        if (incomingQty <= 0m)
+        {
+            return existingAvgUnitCost;
+        }
+
+        if (existingOnHandQty <= 0m)
+        {
+            return incomingUnitCost;
+        }
+
+        var newOnHand = existingOnHandQty + incomingQty;
+        var existingValue = existingOnHandQty * existingAvgUnitCost;
+        var incomingValue = incomingQty * incomingUnitCost;
+        return newOnHand > 0m
+            ? Math.Round((existingValue + incomingValue) / newOnHand, 4, MidpointRounding.AwayFromZero)
+            : incomingUnitCost;
+    }
+
+    private static bool IsCurrencyMismatch(StockBalance bal, string incomingCurrency)
+    {
+        var hasHistory = bal.Version > 0
+                         || bal.OnHandQty != 0m
+                         || bal.ReservedQty != 0m
+                         || bal.InTransitQty != 0m
+                         || bal.DamagedQty != 0m;
+        return hasHistory && !string.Equals(bal.CurrencyCode, incomingCurrency, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool TryNormalizeCurrencyCode(string? currencyCode, out string normalized)
+    {
+        if (string.IsNullOrWhiteSpace(currencyCode))
+        {
+            normalized = "IDR";
+            return true;
+        }
+
+        var trimmed = currencyCode.Trim().ToUpperInvariant();
+        if (trimmed.Length == 3 && trimmed.All(char.IsAsciiLetter))
+        {
+            normalized = trimmed;
+            return true;
+        }
+
+        normalized = string.Empty;
+        return false;
+    }
+
+    private static string LockKey(Guid tenantId, Guid warehouseId, Guid productId, string lotNo) =>
+        $"{tenantId}:{warehouseId}:{productId}:{lotNo}";
+
     private SemaphoreSlim GetLock(Guid tenantId, Guid warehouseId, Guid productId, string lotNo) =>
-        _balanceLocks.GetOrAdd($"{tenantId}:{warehouseId}:{productId}:{lotNo}", _ => new SemaphoreSlim(1, 1));
+        _balanceLocks.GetOrAdd(LockKey(tenantId, warehouseId, productId, lotNo), _ => new SemaphoreSlim(1, 1));
 
     private static string NormalizeLot(string? lotNo) => string.IsNullOrWhiteSpace(lotNo) ? string.Empty : lotNo.Trim().ToUpperInvariant();
 

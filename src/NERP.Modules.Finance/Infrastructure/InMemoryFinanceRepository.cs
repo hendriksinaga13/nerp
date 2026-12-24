@@ -46,6 +46,9 @@ public sealed class InMemoryFinanceRepository : IFinanceRepository
     public Task<FiscalPeriodRecord?> FindPeriodForDateAsync(Guid tenantId, Guid legalEntityId, DateTimeOffset postingDateUtc, CancellationToken ct = default) =>
         Task.FromResult(tenantId == Guid.Empty ? null : _periods.Values.FirstOrDefault(p => p.TenantId == tenantId && p.LegalEntityId == legalEntityId && postingDateUtc >= p.StartDateUtc && postingDateUtc <= p.EndDateUtc));
 
+    public Task<IReadOnlyList<FiscalPeriodRecord>> ListPeriodsAsync(Guid tenantId, Guid legalEntityId, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<FiscalPeriodRecord>>(tenantId == Guid.Empty ? [] : _periods.Values.Where(p => p.TenantId == tenantId && p.LegalEntityId == legalEntityId).OrderBy(p => p.StartDateUtc).ToList());
+
     public Task SavePeriodAsync(FiscalPeriodRecord period, CancellationToken ct = default) { _periods[period.Id] = period; return Task.CompletedTask; }
 
     public Task<JournalEntryRecord?> GetJournalByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default) =>
@@ -53,6 +56,9 @@ public sealed class InMemoryFinanceRepository : IFinanceRepository
 
     public Task<JournalEntryRecord?> GetJournalByIdempotencyAsync(Guid tenantId, string idempotencyKey, CancellationToken ct = default) =>
         Task.FromResult(tenantId == Guid.Empty ? null : _journals.Values.FirstOrDefault(j => j.TenantId == tenantId && string.Equals(j.IdempotencyKey, idempotencyKey, StringComparison.Ordinal)));
+
+    public Task<JournalEntryRecord?> GetReversalForJournalAsync(Guid tenantId, Guid legalEntityId, Guid originalJournalId, CancellationToken ct = default) =>
+        Task.FromResult(tenantId == Guid.Empty ? null : _journals.Values.FirstOrDefault(j => j.TenantId == tenantId && j.LegalEntityId == legalEntityId && j.ReversesJournalId == originalJournalId));
 
     public Task AppendJournalAsync(JournalEntryRecord entry, CancellationToken ct = default)
     {
@@ -75,9 +81,17 @@ public sealed class InMemoryFinanceRepository : IFinanceRepository
     public Task<SubledgerDocumentRecord?> GetSubledgerDocByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default) =>
         Task.FromResult(tenantId != Guid.Empty && _subledgerDocs.TryGetValue(id, out var d) && d.TenantId == tenantId ? d : null);
 
+    public Task<SubledgerDocumentRecord?> GetSubledgerDocByJournalIdAsync(Guid tenantId, Guid journalEntryId, CancellationToken ct = default) =>
+        Task.FromResult(tenantId == Guid.Empty ? null : _subledgerDocs.Values.FirstOrDefault(d => d.TenantId == tenantId && d.JournalEntryId == journalEntryId));
+
     public Task<IReadOnlyList<SubledgerDocumentRecord>> ListSubledgerDocsAsync(Guid tenantId, Guid legalEntityId, SubledgerKind kind, Guid? controlAccountId = null, CancellationToken ct = default) =>
         Task.FromResult<IReadOnlyList<SubledgerDocumentRecord>>(tenantId == Guid.Empty ? [] : _subledgerDocs.Values
             .Where(d => d.TenantId == tenantId && d.LegalEntityId == legalEntityId && d.Kind == kind && (!controlAccountId.HasValue || d.ControlAccountId == controlAccountId.Value))
+            .ToList());
+
+    public Task<IReadOnlyList<SubledgerDocumentRecord>> ListSubledgerDocsByPartyAsync(Guid tenantId, SubledgerKind kind, Guid partyId, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<SubledgerDocumentRecord>>(tenantId == Guid.Empty ? [] : _subledgerDocs.Values
+            .Where(d => d.TenantId == tenantId && d.Kind == kind && d.PartyId == partyId)
             .ToList());
 
     public Task SaveSubledgerDocAsync(SubledgerDocumentRecord doc, CancellationToken ct = default) { _subledgerDocs[doc.Id] = doc; return Task.CompletedTask; }

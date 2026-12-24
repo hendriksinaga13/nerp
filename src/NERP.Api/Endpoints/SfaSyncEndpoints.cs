@@ -61,7 +61,11 @@ public static class SfaSyncEndpoints
                 var res = await service.ResolveConflictAsync(p.TenantId, ticketId, req.Action, req.Reason, p.Username, ct);
                 if (!res.IsSuccess)
                 {
-                    var status = res.Error!.Code.Contains("NOT_FOUND", StringComparison.Ordinal) ? StatusCodes.Status404NotFound : StatusCodes.Status400BadRequest;
+                    var status = res.Error!.Code == "SFA_CONFLICT_ALREADY_RESOLVED"
+                        ? StatusCodes.Status409Conflict
+                        : res.Error.Code.Contains("NOT_FOUND", StringComparison.Ordinal)
+                            ? StatusCodes.Status404NotFound
+                            : StatusCodes.Status400BadRequest;
                     return Problem(http, status, res.Error.Code, res.Error.Message);
                 }
 

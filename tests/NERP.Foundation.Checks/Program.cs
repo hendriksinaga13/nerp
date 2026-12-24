@@ -133,6 +133,10 @@ public static class Program
         await RunAsyncCheck("SEC-007: Wave 1 IAM Hardening — Cross-Role/Null-Scope Escalation Block, MustChangePassword Gate, Atomic Refresh Race & Password-Change Revocation", CheckWave1IamSecurityHardeningAsync);
         await RunAsyncCheck("SEC-008: Wave 1 Security Hardening — Webhook SSRF/Redaction/HMAC Replay, AuditRedactor TaxId/NIK, Security Headers & AP Settlement Auth", CheckWave1WebhooksRedactionHeadersAndApAuthAsync);
         await RunAsyncCheck("PG-001: Wave 1 PostgreSQL 16 Live Runtime (RLS Auth/Refresh/Setup, Outbox, ExecutionStrategy, Detached Version Update, JSONB Audit & CI Fix)", CheckWave1Postgres16LiveRuntimeAsync);
+        await RunAsyncCheck("DOM-004: Wave 2 MasterData, Inventory & Procurement Hardening (UOM Price, MWA Negative Recovery, Double-Reversal, FX Base Currency, Un-Invoiced Return)", CheckWave2MasterDataInventoryProcurementAsync);
+        await RunAsyncCheck("DOM-005: Wave 2 Sales O2C & Finance Hardening (Live AR Credit Hold, Lotted DO, COGS Return, Negative Tax, Period Overlap, Double-Reversal, Subledger Idempotency)", CheckWave2SalesAndFinanceHardeningAsync);
+        await RunAsyncCheck("DOM-006: Wave 2 WMS, Distribution & SFA Sync Hardening (FEFO Expired/Quarantine Skip, Negative Weight, Busy Vehicle, Clock Skew, Server Non-LWW, Cumulative Exposure)", CheckWave2WmsDistributionAndSfaHardeningAsync);
+        await RunAsyncCheck("DOM-007: Wave 2 Tax, Promotions & Integrations/BI Hardening (PPh 22 +, DPP Precision, CSV Formula Injection, BuyXGetY Budget Guard, BI Aging Hash & Async Repo)", CheckWave2TaxPromotionsAndBiHardeningAsync);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -947,8 +951,20 @@ public static class Program
         using var outboxBefore = await host.Client.SendAsync(host.AuthGet("/api/v1/procurement/outbox", admin3.AccessToken));
         AssertTrue((await outboxBefore.Content.ReadFromJsonAsync<JsonElement>()).GetArrayLength() == 0, "Blocked variance invoice must NOT emit AP outbox before approval.");
 
-        // Finance approves variance -> emits procurement.invoice.approved_for_ap
-        using var approveVar = await host.Client.SendAsync(host.AuthPost($"/api/v1/procurement/supplier-invoices/{invId}/approve-variance", admin3.AccessToken, new { reason = "Approved fuel surcharge" }));
+        // SoD: creator cannot self-approve own blocked variance invoice -> 403 Forbidden
+        using var selfApproveVar = await host.Client.SendAsync(host.AuthPost($"/api/v1/procurement/supplier-invoices/{invId}/approve-variance", admin3.AccessToken, new { reason = "Self-approval attempt" }));
+        AssertTrue(selfApproveVar.StatusCode == HttpStatusCode.Forbidden, $"SoD violation: creator must not self-approve invoice variance (got {(int)selfApproveVar.StatusCode}).");
+
+        // Independent Finance Variance Approver -> emits procurement.invoice.approved_for_ap
+        using var createFinVar = await host.Client.SendAsync(host.AuthPost("/api/v1/iam/users", admin3.AccessToken, new
+        {
+            username = "fin_var", email = "finvar@dist.id", password = "FinVarStrongPass!2026", roleCode = "FIN_VAR",
+            permissions = new[] { PermissionCodes.ProcurementRead, PermissionCodes.ProcurementVarianceApprove }
+        }));
+        AssertTrue(createFinVar.StatusCode == HttpStatusCode.Created, "Create finance variance approver failed.");
+        var finVar = await host.LoginAsync("DIST-P3", "fin_var", "FinVarStrongPass!2026", "dev-finvar", "FIN WPF");
+
+        using var approveVar = await host.Client.SendAsync(host.AuthPost($"/api/v1/procurement/supplier-invoices/{invId}/approve-variance", finVar.AccessToken, new { reason = "Approved fuel surcharge" }));
         AssertTrue(approveVar.StatusCode == HttpStatusCode.OK, "Approve variance failed.");
 
         // Purchase Return 2 defective units -> deducts Inventory (6 -> 4) + emits procurement.return.debit_note_ready
@@ -1054,8 +1070,20 @@ public static class Program
         using var conv2 = await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/quotations/{sqId}/convert", admin.AccessToken, new { }));
         AssertTrue(conv2.StatusCode == HttpStatusCode.Conflict, "Second conversion of same quotation must return 409.");
 
-        // Approve discount -> Confirmed + reserves 5 units in Inventory
-        using var appDisc = await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/orders/{soId}/approve-discount", admin.AccessToken, new { }));
+        // SoD: SO creator cannot self-approve own discount -> 403 Forbidden
+        using var selfAppDisc = await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/orders/{soId}/approve-discount", admin.AccessToken, new { }));
+        AssertTrue(selfAppDisc.StatusCode == HttpStatusCode.Forbidden, $"SoD violation: creator must not self-approve discount (got {(int)selfAppDisc.StatusCode}).");
+
+        // Independent Sales Manager approves discount -> Confirmed + reserves 5 units in Inventory
+        using var createSalesMgr = await host.Client.SendAsync(host.AuthPost("/api/v1/iam/users", admin.AccessToken, new
+        {
+            username = "sales_mgr", email = "smgr@dist.id", password = "SalesMgrStrongPass!2026", roleCode = "SALES_MGR",
+            permissions = new[] { PermissionCodes.SalesRead, PermissionCodes.SalesDiscountApprove }
+        }));
+        AssertTrue(createSalesMgr.StatusCode == HttpStatusCode.Created, "Create sales manager failed.");
+        var salesMgr = await host.LoginAsync("DIST-S1", "sales_mgr", "SalesMgrStrongPass!2026", "dev-smgr", "SMGR WPF");
+
+        using var appDisc = await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/orders/{soId}/approve-discount", salesMgr.AccessToken, new { }));
         AssertTrue(appDisc.StatusCode == HttpStatusCode.OK, "Discount approval failed.");
         AssertTrue((await appDisc.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("status").GetInt32() == (int)SalesOrderStatus.Confirmed, "Expected Confirmed after discount approval.");
     }
@@ -3552,6 +3580,81 @@ public static class Program
             var auditArr = await auditResp.Content.ReadFromJsonAsync<JsonElement>();
             AssertTrue(auditArr.ValueKind == JsonValueKind.Array && auditArr.GetArrayLength() >= 4,
                 "Expected >= 4 persisted JSONB audit logs in live PostgreSQL 16.");
+
+            // Wave 2 Live PG16 Coverage: Finance AR -> Sales Credit Hold (ListSubledgerDocsByPartyAsync), Compliance case-insensitive promo, Async Integrations/BI, WMS PackingSlip, Dist Plate, SFA Inbox
+            var pgCustId = await host1.PostAndGetIdAsync("/api/v1/masterdata/customers", refreshedAccessToken, new
+            {
+                code = "PG-CUST-1", name = "Toko PG", taxId = (string?)null, territoryCode = "JKT",
+                creditLimitAmount = 1_000_000m, currencyCode = "IDR", paymentTermsDays = 30
+            });
+            var pgPlId = await host1.PostAndGetIdAsync("/api/v1/masterdata/price-lists", refreshedAccessToken, new
+            {
+                code = "PG-PL", name = "PG Standard", currencyCode = "IDR", isDefault = true
+            });
+            await host1.PostAndGetIdAsync($"/api/v1/masterdata/price-lists/{pgPlId}/items", refreshedAccessToken, new
+            {
+                productId = prodId, uomId, unitPrice = 200_000m, validFromUtc = DateTimeOffset.UtcNow.AddDays(-5), validToUtc = (DateTimeOffset?)null
+            });
+            var pgArAccId = await host1.PostAndGetIdAsync("/api/v1/finance/accounts", refreshedAccessToken, new { legalEntityId = leId, code = "1120", name = "AR Trade", accountType = AccountType.Asset, isPostable = true });
+            var pgRevAccId = await host1.PostAndGetIdAsync("/api/v1/finance/accounts", refreshedAccessToken, new { legalEntityId = leId, code = "4100", name = "Sales Revenue", accountType = AccountType.Revenue, isPostable = true });
+            await host1.PostAndGetIdAsync("/api/v1/finance/periods", refreshedAccessToken, new
+            {
+                legalEntityId = leId, code = "2026-PG",
+                startDateUtc = DateTimeOffset.UtcNow.AddDays(-15), endDateUtc = DateTimeOffset.UtcNow.AddDays(30)
+            });
+            using var pgArResp = await host1.Client.SendAsync(host1.AuthPost("/api/v1/finance/ar/invoices", refreshedAccessToken, new
+            {
+                legalEntityId = leId, customerId = pgCustId, arControlAccountId = pgArAccId, revenueAccountId = pgRevAccId,
+                sourceDocNo = "PG-AR-001", totalAmount = 900_000m, currencyCode = "IDR", postingDateUtc = DateTimeOffset.UtcNow, idempotencyKey = "pg-ar-idem-1"
+            }));
+            AssertTrue(pgArResp.StatusCode == HttpStatusCode.Created, $"Live PG16 AR invoice failed: {(int)pgArResp.StatusCode} {await pgArResp.Content.ReadAsStringAsync()}");
+            using var pgSoResp = await host1.Client.SendAsync(host1.AuthPost("/api/v1/sales/orders", refreshedAccessToken, new
+            {
+                legalEntityId = leId, branchId = Guid.NewGuid(), warehouseId = whId, customerId = pgCustId, priceListId = pgPlId,
+                taxRateOverride = 0m, lines = new[] { new { productId = prodId, qty = 1m, discountPercent = 0m } }
+            }));
+            AssertTrue(pgSoResp.StatusCode == HttpStatusCode.Created, $"Live PG16 SO creation failed: {(int)pgSoResp.StatusCode} {await pgSoResp.Content.ReadAsStringAsync()}");
+            AssertTrue((await pgSoResp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("status").GetInt32() == (int)SalesOrderStatus.CreditHold,
+                "Live PG16 BUG-P0-13 regression: 900k AR + 200k SO must trigger CreditHold (> 1M limit).");
+
+            // Case-insensitive duplicate promo on PG16 (BUG-P0-29)
+            using var pgPr1 = await host1.Client.SendAsync(host1.AuthPost("/api/v1/promotions", refreshedAccessToken, new
+            {
+                code = "PG-PROMO-1", name = "PG Promo", promoType = PromotionType.Percentage, priority = 10, isStackable = false,
+                discountValue = 5m, buyQuantity = 0, freeQuantity = 0, minOrderAmount = 0m, budgetCap = 100_000m,
+                effectiveFromUtc = DateTimeOffset.UtcNow.AddDays(-1), effectiveToUtc = DateTimeOffset.UtcNow.AddDays(5)
+            }));
+            AssertTrue(pgPr1.StatusCode == HttpStatusCode.OK, $"Live PG16 create promo failed: {(int)pgPr1.StatusCode}");
+            using var pgPrDup = await host1.Client.SendAsync(host1.AuthPost("/api/v1/promotions", refreshedAccessToken, new
+            {
+                code = "pg-promo-1", name = "PG Promo Lower", promoType = PromotionType.Percentage, priority = 10, isStackable = false,
+                discountValue = 5m, buyQuantity = 0, freeQuantity = 0, minOrderAmount = 0m, budgetCap = 100_000m,
+                effectiveFromUtc = DateTimeOffset.UtcNow.AddDays(-1), effectiveToUtc = DateTimeOffset.UtcNow.AddDays(5)
+            }));
+            AssertTrue(pgPrDup.StatusCode == HttpStatusCode.Conflict, $"Live PG16 case-insensitive promo duplicate must return 409, got {(int)pgPrDup.StatusCode}.");
+
+            // Async Integrations & BI snapshot on PG16 (BUG-P1-33)
+            using var pgBi = await host1.Client.SendAsync(host1.AuthPost("/api/v1/bi/reports/executive-snapshot", refreshedAccessToken, new
+            {
+                branchId = (Guid?)null, salesRevenue = 1_000_000m, costOfGoodsSold = 600_000m,
+                stockAging = new { bucket0To30 = 100m, bucket31To60 = 0m, bucket61To90 = 0m, bucketOver90 = 0m },
+                arAging = new { bucket0To30 = 900_000m, bucket31To60 = 0m, bucket61To90 = 0m, bucketOver90 = 0m },
+                apAging = new { bucket0To30 = 0m, bucket31To60 = 0m, bucket61To90 = 0m, bucketOver90 = 0m },
+                sourceRowCount = 5
+            }));
+            AssertTrue(pgBi.StatusCode == HttpStatusCode.OK, $"Live PG16 BI snapshot failed: {(int)pgBi.StatusCode}");
+
+            // Distribution duplicate plate + SFA batch on PG16
+            var pgVeh1 = await host1.PostAndGetIdAsync("/api/v1/distribution/vehicles", refreshedAccessToken, new { plateNumber = "B 9999 PG", vehicleType = "Van", maxWeightKg = 500m, maxVolumeM3 = 5m });
+            AssertTrue(pgVeh1 != Guid.Empty, "Live PG16 vehicle failed.");
+            using var pgVehDup = await host1.Client.SendAsync(host1.AuthPost("/api/v1/distribution/vehicles", refreshedAccessToken, new { plateNumber = "b 9999 pg", vehicleType = "Van", maxWeightKg = 500m, maxVolumeM3 = 5m }));
+            AssertTrue(pgVehDup.StatusCode == HttpStatusCode.Conflict, $"Live PG16 duplicate plate must return 409, got {(int)pgVehDup.StatusCode}.");
+
+            using var pgSfa = await host1.Client.SendAsync(host1.AuthPost("/api/v1/sfa/sync/batch", refreshedAccessToken, new
+            {
+                events = new[] { new { clientEventId = Guid.NewGuid(), localSequence = 1L, commandType = AllowedOfflineCommands.SalesVisitCheckIn, payloadJson = "{}", monetaryAmount = 0m, clientCreatedAtUtc = DateTimeOffset.UtcNow.AddMinutes(-1), hasVersionConflict = false } }
+            }));
+            AssertTrue(pgSfa.StatusCode == HttpStatusCode.OK, $"Live PG16 SFA sync batch failed: {(int)pgSfa.StatusCode}");
         }
 
         // Instance #2 (Simulated Server Restart!): FirstRunSetupGate MUST remain permanently locked via DB (BUG-P0-06)
@@ -3574,6 +3677,582 @@ public static class Program
             AssertTrue(secondBoot.StatusCode == HttpStatusCode.Conflict,
                 $"BUG-P0-06 regression: Restarted server allowed second /setup/bootstrap ({(int)secondBoot.StatusCode})!");
         }
+    }
+
+    private static async Task CheckWave2MasterDataInventoryProcurementAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DIST-W2A", "PT Wave2A", "admin_w2a", "w2a@dist.id", "Wave2StrongPass!2026");
+        var admin = await host.LoginAsync("DIST-W2A", "admin_w2a", "Wave2StrongPass!2026", "dev-w2a", "W2A WPF");
+
+        // 1. MasterData: invalid ISO-3 currency rejected (400) + UOM-specific price resolution (BUG-P1-19/22)
+        using var badCurr = await host.Client.SendAsync(host.AuthPost("/api/v1/masterdata/customers", admin.AccessToken, new
+        {
+            code = "C-BAD", name = "Bad Curr", taxId = (string?)null, territoryCode = "JKT",
+            creditLimitAmount = 100m, currencyCode = "INVALID_CURR", paymentTermsDays = 30
+        }));
+        AssertTrue(badCurr.StatusCode == HttpStatusCode.BadRequest, $"Invalid currency must return 400, got {(int)badCurr.StatusCode}.");
+
+        var pcsId = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", admin.AccessToken, new { code = "PCS", name = "Pieces" });
+        var boxId = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", admin.AccessToken, new { code = "BOX", name = "Box" });
+        var catId = await host.PostAndGetIdAsync("/api/v1/masterdata/categories", admin.AccessToken, new { code = "CAT", name = "Cat" });
+        var brdId = await host.PostAndGetIdAsync("/api/v1/masterdata/brands", admin.AccessToken, new { code = "BRD", name = "Brand" });
+        var prodId = await host.PostAndGetIdAsync("/api/v1/masterdata/products", admin.AccessToken, new { sku = "W2-SKU-1", name = "Prod W2", categoryId = catId, brandId = brdId, baseUomId = pcsId });
+        var plId = await host.PostAndGetIdAsync("/api/v1/masterdata/price-lists", admin.AccessToken, new { code = "PL-UOM", name = "UOM PriceList", currencyCode = "IDR", isDefault = true });
+        await host.PostAndGetIdAsync($"/api/v1/masterdata/price-lists/{plId}/items", admin.AccessToken, new { productId = prodId, uomId = pcsId, unitPrice = 10_000m, validFromUtc = DateTimeOffset.UtcNow.AddDays(-5), validToUtc = (DateTimeOffset?)null });
+        await host.PostAndGetIdAsync($"/api/v1/masterdata/price-lists/{plId}/items", admin.AccessToken, new { productId = prodId, uomId = boxId, unitPrice = 110_000m, validFromUtc = DateTimeOffset.UtcNow.AddDays(-5), validToUtc = (DateTimeOffset?)null });
+
+        using var resPcs = await host.Client.SendAsync(host.AuthGet($"/api/v1/masterdata/price-lists/{plId}/resolve?productId={prodId}&uomId={pcsId}", admin.AccessToken));
+        AssertTrue(resPcs.StatusCode == HttpStatusCode.OK && (await resPcs.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("unitPrice").GetProperty("amount").GetDecimal() == 10_000m,
+            "UOM-aware price resolution must return PCS price (10,000).");
+        using var resBox = await host.Client.SendAsync(host.AuthGet($"/api/v1/masterdata/price-lists/{plId}/resolve?productId={prodId}&uomId={boxId}", admin.AccessToken));
+        AssertTrue(resBox.StatusCode == HttpStatusCode.OK && (await resBox.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("unitPrice").GetProperty("amount").GetDecimal() == 110_000m,
+            "UOM-aware price resolution must return BOX price (110,000).");
+
+        // 2. Inventory: MWA negative-stock recovery (BUG-P1-21), currency mismatch (409), adjustment guards & double-reversal block (BUG-P0-21)
+        var whNeg = Guid.NewGuid();
+        var whDest = Guid.NewGuid();
+        // Create negative override user
+        using var createNegUser = await host.Client.SendAsync(host.AuthPost("/api/v1/iam/users", admin.AccessToken, new
+        {
+            username = "inv_neg", email = "neg@dist.id", password = "NegStrongPass!2026", roleCode = "INV_NEG",
+            permissions = new[] { PermissionCodes.InventoryPost, PermissionCodes.InventoryRead, PermissionCodes.InventoryNegativeOverride }
+        }));
+        AssertTrue(createNegUser.StatusCode == HttpStatusCode.Created, "Create neg user failed.");
+        var negUser = await host.LoginAsync("DIST-W2A", "inv_neg", "NegStrongPass!2026", "dev-neg", "NEG");
+
+        // Post negative issue of 5 units on LOT-TR (OnHand = -5), then receive 10 units @ 20,000 -> OnHand=5 & AvgUnitCost MUST be 20,000 (not inflated to 40,000!)
+        using var negIss = await host.Client.SendAsync(host.AuthPost("/api/v1/inventory/issues", negUser.AccessToken, new
+        {
+            warehouseId = whNeg, productId = prodId, qty = 5m, currencyCode = "IDR", lotNo = "LOT-TR",
+            requestNegativeOverride = true, reasonCode = "Emergency dispatch", idempotencyKey = "w2-neg-iss-1"
+        }));
+        AssertTrue(negIss.StatusCode == HttpStatusCode.Created, "Negative override issue failed.");
+        using var recRecovery = await host.Client.SendAsync(host.AuthPost("/api/v1/inventory/receipts", admin.AccessToken, new
+        {
+            warehouseId = whNeg, productId = prodId, qty = 10m, unitCost = 20_000m, currencyCode = "IDR",
+            lotNo = "LOT-TR", expiryDate = "2027-08-15", idempotencyKey = "w2-rec-cov-1"
+        }));
+        AssertTrue(recRecovery.StatusCode == HttpStatusCode.Created, "Recovery receipt failed.");
+        var recLedgerId = (await recRecovery.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+
+        using var balAfterRec = await host.Client.SendAsync(host.AuthGet($"/api/v1/inventory/balances?warehouseId={whNeg}&productId={prodId}", admin.AccessToken));
+        var balArr = await balAfterRec.Content.ReadFromJsonAsync<JsonElement>();
+        var recoveredBal = balArr.EnumerateArray().First(b => b.GetProperty("lotNo").GetString() == "LOT-TR");
+        AssertTrue(recoveredBal.GetProperty("onHandQty").GetDecimal() == 5m && recoveredBal.GetProperty("avgUnitCost").GetDecimal() == 20_000m,
+            $"BUG-P1-21 MWA negative recovery failed: expected OnHand=5 AvgCost=20,000, got OnHand={recoveredBal.GetProperty("onHandQty").GetDecimal()} AvgCost={recoveredBal.GetProperty("avgUnitCost").GetDecimal()}.");
+
+        // Multi-currency mismatch on existing balance -> 409 Conflict (BUG-P1-22)
+        using var currMismatch = await host.Client.SendAsync(host.AuthPost("/api/v1/inventory/receipts", admin.AccessToken, new
+        {
+            warehouseId = whNeg, productId = prodId, qty = 1m, unitCost = 5m, currencyCode = "USD",
+            lotNo = "LOT-TR", idempotencyKey = "w2-curr-mm"
+        }));
+        AssertTrue(currMismatch.StatusCode == HttpStatusCode.Conflict, $"Currency mismatch must return 409, got {(int)currMismatch.StatusCode}.");
+
+        // Adjustment with negative unitCost or Reserved bucket -> 400 (BUG-P0-21)
+        using var badAdjCost = await host.Client.SendAsync(host.AuthPost("/api/v1/inventory/adjustments", admin.AccessToken, new
+        {
+            warehouseId = whNeg, productId = prodId, lotNo = "LOT-TR", qtyDelta = 1m, unitCost = -10m,
+            bucket = StockBucket.OnHand, reasonCode = "Bad cost", idempotencyKey = "w2-adj-badcost"
+        }));
+        AssertTrue(badAdjCost.StatusCode == HttpStatusCode.BadRequest, "Negative adjustment unitCost must return 400.");
+        using var badAdjBucket = await host.Client.SendAsync(host.AuthPost("/api/v1/inventory/adjustments", admin.AccessToken, new
+        {
+            warehouseId = whNeg, productId = prodId, lotNo = "LOT-TR", qtyDelta = 1m, unitCost = 100m,
+            bucket = StockBucket.Reserved, reasonCode = "Bad bucket", idempotencyKey = "w2-adj-badbkt"
+        }));
+        AssertTrue(badAdjBucket.StatusCode == HttpStatusCode.BadRequest, "Reserved bucket adjustment must return 400.");
+
+        // 2-step transfer preserves ExpiryDate at destination (BUG-P1-26)
+        using var trIss = await host.Client.SendAsync(host.AuthPost("/api/v1/inventory/transfers/issue", admin.AccessToken, new
+        {
+            sourceWarehouseId = whNeg, destinationWarehouseId = whDest, productId = prodId, lotNo = "LOT-TR", qty = 2m,
+            currencyCode = "IDR", idempotencyKey = "w2-tr-iss-1"
+        }));
+        AssertTrue(trIss.StatusCode == HttpStatusCode.Created, "Transfer issue failed.");
+        var trId = (await trIss.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        using var trRec = await host.Client.SendAsync(host.AuthPost($"/api/v1/inventory/transfers/{trId}/receive", admin.AccessToken, new
+        {
+            receivedQty = 2m, idempotencyKey = "w2-tr-rec-1"
+        }));
+        AssertTrue(trRec.StatusCode == HttpStatusCode.OK, "Transfer receive failed.");
+        using var destBal = await host.Client.SendAsync(host.AuthGet($"/api/v1/inventory/balances?warehouseId={whDest}&productId={prodId}", admin.AccessToken));
+        AssertTrue((await destBal.Content.ReadFromJsonAsync<JsonElement>())[0].GetProperty("expiryDate").GetString() == "2027-08-15",
+            "BUG-P1-26 regression: Transfer receive did not preserve lot ExpiryDate!");
+
+        // Reversing a receipt whose stock was already consumed must return 409 (blocks dropping AvailableQty below 0, BUG-P0-21)
+        using var revOver = await host.Client.SendAsync(host.AuthPost("/api/v1/inventory/reversals", admin.AccessToken, new
+        {
+            entryId = recLedgerId, reasonCode = "Would drive stock negative", idempotencyKey = "w2-inv-rev-over"
+        }));
+        AssertTrue(revOver.StatusCode == HttpStatusCode.Conflict, $"BUG-P0-21: Reversal dropping stock below 0 must return 409, got {(int)revOver.StatusCode}.");
+
+        // Double-reversal & reversing a reversal -> 409 Conflict (BUG-P0-21)
+        using var cleanRec = await host.Client.SendAsync(host.AuthPost("/api/v1/inventory/receipts", admin.AccessToken, new
+        {
+            warehouseId = whNeg, productId = prodId, qty = 4m, unitCost = 20_000m, currencyCode = "IDR",
+            lotNo = "LOT-REV", idempotencyKey = "w2-rec-clean-rev"
+        }));
+        AssertTrue(cleanRec.StatusCode == HttpStatusCode.Created, "Clean receipt for reversal failed.");
+        var cleanRecId = (await cleanRec.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+
+        using var rev1 = await host.Client.SendAsync(host.AuthPost("/api/v1/inventory/reversals", admin.AccessToken, new
+        {
+            entryId = cleanRecId, reasonCode = "Wrong receipt", idempotencyKey = "w2-inv-rev-1"
+        }));
+        AssertTrue(rev1.StatusCode == HttpStatusCode.Created, $"First inventory reversal failed: {(int)rev1.StatusCode}.");
+        var revEntryId = (await rev1.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        using var revDup = await host.Client.SendAsync(host.AuthPost("/api/v1/inventory/reversals", admin.AccessToken, new
+        {
+            entryId = cleanRecId, reasonCode = "Double reverse attempt", idempotencyKey = "w2-inv-rev-2"
+        }));
+        AssertTrue(revDup.StatusCode == HttpStatusCode.Conflict, $"Double reversal must return 409, got {(int)revDup.StatusCode}.");
+        using var revOfRev = await host.Client.SendAsync(host.AuthPost("/api/v1/inventory/reversals", admin.AccessToken, new
+        {
+            entryId = revEntryId, reasonCode = "Reverse a reversal", idempotencyKey = "w2-inv-rev-3"
+        }));
+        AssertTrue(revOfRev.StatusCode == HttpStatusCode.Conflict, $"Reversing a reversal must return 409, got {(int)revOfRev.StatusCode}.");
+
+        // 3. Procurement: FX base-currency receipt (BUG-P0-24), non-1 base FX guard (BUG-P1-20), duplicate line guard (BUG-P0-16), un-invoiced return -> 0 phantom AP debit note + 3-way match (Received-Returned) (BUG-P0-18)
+        var leId = Guid.NewGuid();
+        var whProc = Guid.NewGuid();
+        var supId = await host.PostAndGetIdAsync("/api/v1/masterdata/suppliers", admin.AccessToken, new { code = "SUP-FX", name = "FX Supplier", taxId = (string?)null, currencyCode = "USD", paymentTermsDays = 30 });
+
+        // Base currency IDR with exchangeRate != 1 -> 400
+        using var badFxPo = await host.Client.SendAsync(host.AuthPost("/api/v1/procurement/purchase-orders", admin.AccessToken, new
+        {
+            legalEntityId = leId, branchId = Guid.NewGuid(), warehouseId = whProc, supplierId = supId, requisitionId = (Guid?)null,
+            currencyCode = "IDR", exchangeRate = 15_000m, lines = new[] { new { productId = prodId, orderedQty = 1m, unitPrice = 1000m } }
+        }));
+        AssertTrue(badFxPo.StatusCode == HttpStatusCode.BadRequest, "Base currency PO with exchangeRate != 1 must return 400.");
+
+        // Duplicate ProductId lines -> 400
+        using var dupLinePo = await host.Client.SendAsync(host.AuthPost("/api/v1/procurement/purchase-orders", admin.AccessToken, new
+        {
+            legalEntityId = leId, branchId = Guid.NewGuid(), warehouseId = whProc, supplierId = supId, requisitionId = (Guid?)null,
+            currencyCode = "IDR", exchangeRate = 1m,
+            lines = new[] { new { productId = prodId, orderedQty = 1m, unitPrice = 1000m }, new { productId = prodId, orderedQty = 2m, unitPrice = 1000m } }
+        }));
+        AssertTrue(dupLinePo.StatusCode == HttpStatusCode.BadRequest, "Duplicate ProductId PO lines must return 400.");
+
+        // Foreign currency USD @ 16,000 -> GRN posts to Inventory in BASE currency IDR at 160,000 IDR (NOT 160,000 USD!)
+        var fxPoId = await host.PostAndGetIdAsync("/api/v1/procurement/purchase-orders", admin.AccessToken, new
+        {
+            legalEntityId = leId, branchId = Guid.NewGuid(), warehouseId = whProc, supplierId = supId, requisitionId = (Guid?)null,
+            currencyCode = "USD", exchangeRate = 16_000m,
+            lines = new[] { new { productId = prodId, orderedQty = 5m, unitPrice = 10m } }
+        });
+        using var fxGrn = await host.Client.SendAsync(host.AuthPost($"/api/v1/procurement/purchase-orders/{fxPoId}/grns", admin.AccessToken, new
+        {
+            lines = new[] { new { productId = prodId, receivedQty = 5m } }, idempotencyKey = "fx-grn-1"
+        }));
+        AssertTrue(fxGrn.StatusCode == HttpStatusCode.Created, "FX GRN failed.");
+        using var fxBal = await host.Client.SendAsync(host.AuthGet($"/api/v1/inventory/balances?warehouseId={whProc}&productId={prodId}", admin.AccessToken));
+        var fxBalJson = (await fxBal.Content.ReadFromJsonAsync<JsonElement>())[0];
+        AssertTrue(fxBalJson.GetProperty("currencyCode").GetString() == "IDR" && fxBalJson.GetProperty("avgUnitCost").GetDecimal() == 160_000m,
+            $"BUG-P0-24 FX corruption: expected 160,000 IDR, got {fxBalJson.GetProperty("avgUnitCost").GetDecimal()} {fxBalJson.GetProperty("currencyCode").GetString()}.");
+
+        // Return 2 units BEFORE invoicing -> 0 phantom AP debit note outbox! AND 3-way match only allows billing remaining 3 units!
+        using var unInvRet = await host.Client.SendAsync(host.AuthPost("/api/v1/procurement/returns", admin.AccessToken, new
+        {
+            purchaseOrderId = fxPoId, lines = new[] { new { productId = prodId, returnedQty = 2m } },
+            reason = "Defective pre-invoice", idempotencyKey = "fx-ret-1"
+        }));
+        AssertTrue(unInvRet.StatusCode == HttpStatusCode.Created, "Un-invoiced purchase return failed.");
+        using var procOutbox = await host.Client.SendAsync(host.AuthGet("/api/v1/procurement/outbox", admin.AccessToken));
+        AssertTrue((await procOutbox.Content.ReadFromJsonAsync<JsonElement>()).GetArrayLength() == 0,
+            "BUG-P0-18 regression: Un-invoiced purchase return must NOT emit phantom AP debit note!");
+
+        using var inv4Blocked = await host.Client.SendAsync(host.AuthPost("/api/v1/procurement/supplier-invoices", admin.AccessToken, new
+        {
+            purchaseOrderId = fxPoId, supplierInvoiceNo = "FX-INV-1",
+            lines = new[] { new { productId = prodId, invoicedQty = 4m, invoicedUnitPrice = 10m } }
+        }));
+        AssertTrue(inv4Blocked.StatusCode == HttpStatusCode.Conflict,
+            $"BUG-P0-18 regression: Invoicing 4 when Received(5)-Returned(2)=3 must return 409, got {(int)inv4Blocked.StatusCode}.");
+    }
+
+    private static async Task CheckWave2SalesAndFinanceHardeningAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DIST-W2B", "PT Wave2B", "admin_w2b", "w2b@dist.id", "Wave2BStrongPass!2026");
+        var admin = await host.LoginAsync("DIST-W2B", "admin_w2b", "Wave2BStrongPass!2026", "dev-w2b", "W2B WPF");
+
+        var leId = Guid.NewGuid();
+        var whId = Guid.NewGuid();
+
+        // 1. Finance hardening: overlapping period (409), double-reversal (409), AR subledger idempotency, currency mismatch settlement (409)
+        var arAcc = await host.PostAndGetIdAsync("/api/v1/finance/accounts", admin.AccessToken, new { legalEntityId = leId, code = "1120", name = "AR Trade", accountType = AccountType.Asset, isPostable = true });
+        var cashAcc = await host.PostAndGetIdAsync("/api/v1/finance/accounts", admin.AccessToken, new { legalEntityId = leId, code = "1110", name = "Cash USD", accountType = AccountType.Asset, isPostable = true });
+        var revAcc = await host.PostAndGetIdAsync("/api/v1/finance/accounts", admin.AccessToken, new { legalEntityId = leId, code = "4100", name = "Revenue", accountType = AccountType.Revenue, isPostable = true });
+        var now = DateTimeOffset.UtcNow;
+
+        await host.PostAndGetIdAsync("/api/v1/finance/periods", admin.AccessToken, new { legalEntityId = leId, code = "2026-P1", startDateUtc = now.AddDays(-10), endDateUtc = now.AddDays(20) });
+        using var overlapResp = await host.Client.SendAsync(host.AuthPost("/api/v1/finance/periods", admin.AccessToken, new { legalEntityId = leId, code = "2026-P2", startDateUtc = now.AddDays(5), endDateUtc = now.AddDays(40) }));
+        AssertTrue(overlapResp.StatusCode == HttpStatusCode.Conflict, $"BUG-P1-27: Overlapping fiscal period must return 409, got {(int)overlapResp.StatusCode}.");
+
+        // Post AR invoice twice with same idempotencyKey -> MUST return identical SubledgerDocument ID (BUG-P0-25)
+        var custId = await host.PostAndGetIdAsync("/api/v1/masterdata/customers", admin.AccessToken, new
+        {
+            code = "CUST-AR", name = "Toko AR", taxId = (string?)null, territoryCode = "JKT",
+            creditLimitAmount = 1_000_000m, currencyCode = "IDR", paymentTermsDays = 30
+        });
+        using var ar1 = await host.Client.SendAsync(host.AuthPost("/api/v1/finance/ar/invoices", admin.AccessToken, new
+        {
+            legalEntityId = leId, customerId = custId, arControlAccountId = arAcc, revenueAccountId = revAcc,
+            sourceDocNo = "AR-001", totalAmount = 800_000m, currencyCode = "IDR", postingDateUtc = now, idempotencyKey = "fin-ar-idem-1"
+        }));
+        AssertTrue(ar1.StatusCode == HttpStatusCode.Created, "AR invoice 1 failed.");
+        var ar1Json = await ar1.Content.ReadFromJsonAsync<JsonElement>();
+        var arDocId = ar1Json.GetProperty("id").GetGuid();
+        var arJvId = ar1Json.GetProperty("journalEntryId").GetGuid();
+
+        using var arReplay = await host.Client.SendAsync(host.AuthPost("/api/v1/finance/ar/invoices", admin.AccessToken, new
+        {
+            legalEntityId = leId, customerId = custId, arControlAccountId = arAcc, revenueAccountId = revAcc,
+            sourceDocNo = "AR-001", totalAmount = 800_000m, currencyCode = "IDR", postingDateUtc = now, idempotencyKey = "fin-ar-idem-1"
+        }));
+        AssertTrue(arReplay.StatusCode == HttpStatusCode.Created && (await arReplay.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid() == arDocId,
+            "BUG-P0-25: AR subledger replay created a duplicate subledger document!");
+
+        // Cash/Bank currency mismatch settlement -> 409
+        var usdCbId = await host.PostAndGetIdAsync("/api/v1/finance/cash-bank", admin.AccessToken, new { legalEntityId = leId, glAccountId = cashAcc, code = "CB-USD", name = "Bank USD", currencyCode = "USD" });
+        using var badSettle = await host.Client.SendAsync(host.AuthPost("/api/v1/finance/settlements", admin.AccessToken, new
+        {
+            subledgerDocumentId = arDocId, cashBankAccountId = usdCbId, amount = 100_000m, postingDateUtc = now, idempotencyKey = "settle-bad-curr"
+        }));
+        AssertTrue(badSettle.StatusCode == HttpStatusCode.Conflict, $"BUG-P1-22: Currency mismatch settlement must return 409, got {(int)badSettle.StatusCode}.");
+
+        // Double journal reversal & reversing a reversal -> 409 (BUG-P0-25)
+        using var jvRev1 = await host.Client.SendAsync(host.AuthPost($"/api/v1/finance/journals/{arJvId}/reverse", admin.AccessToken, new { reversalDateUtc = now, reason = "Correction", idempotencyKey = "fin-rev-1" }));
+        AssertTrue(jvRev1.StatusCode == HttpStatusCode.Created, "Journal reversal 1 failed.");
+        var revJvId = (await jvRev1.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        using var jvRevDup = await host.Client.SendAsync(host.AuthPost($"/api/v1/finance/journals/{arJvId}/reverse", admin.AccessToken, new { reversalDateUtc = now, reason = "Double reverse", idempotencyKey = "fin-rev-2" }));
+        AssertTrue(jvRevDup.StatusCode == HttpStatusCode.Conflict, $"BUG-P0-25: Double journal reversal must return 409, got {(int)jvRevDup.StatusCode}.");
+        using var jvRevOfRev = await host.Client.SendAsync(host.AuthPost($"/api/v1/finance/journals/{revJvId}/reverse", admin.AccessToken, new { reversalDateUtc = now, reason = "Reverse reversal", idempotencyKey = "fin-rev-3" }));
+        AssertTrue(jvRevOfRev.StatusCode == HttpStatusCode.Conflict, $"BUG-P0-25: Reversing a reversal journal must return 409, got {(int)jvRevOfRev.StatusCode}.");
+
+        // 2. Sales hardening: Live AR exposure triggers CreditHold (BUG-P0-13), negative taxRate blocked (BUG-P0-23), lotted DO (BUG-P0-14/22), COGS Sales Return (BUG-P0-15), Un-invoiced return 0 credit note (BUG-P0-18)
+        var pcsId = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", admin.AccessToken, new { code = "PCS", name = "Pieces" });
+        var catId = await host.PostAndGetIdAsync("/api/v1/masterdata/categories", admin.AccessToken, new { code = "LOTC", name = "Lotted" });
+        var brdId = await host.PostAndGetIdAsync("/api/v1/masterdata/brands", admin.AccessToken, new { code = "LOTB", name = "LottedB" });
+        var lottedProdId = await host.PostAndGetIdAsync("/api/v1/masterdata/products", admin.AccessToken, new
+        {
+            sku = "SKU-LOT-1", name = "Produk Lot", categoryId = catId, brandId = brdId, baseUomId = pcsId, trackingMode = 1
+        });
+        var plId = await host.PostAndGetIdAsync("/api/v1/masterdata/price-lists", admin.AccessToken, new { code = "STD", name = "Standard", currencyCode = "IDR", isDefault = true });
+        await host.PostAndGetIdAsync($"/api/v1/masterdata/price-lists/{plId}/items", admin.AccessToken, new { productId = lottedProdId, uomId = pcsId, unitPrice = 100_000m, validFromUtc = now.AddDays(-5), validToUtc = (DateTimeOffset?)null });
+
+        // Seed inventory with COGS = 60,000 IDR on lot LOT-A
+        using var seedLot = await host.Client.SendAsync(host.AuthPost("/api/v1/inventory/receipts", admin.AccessToken, new
+        {
+            warehouseId = whId, productId = lottedProdId, qty = 20m, unitCost = 60_000m, currencyCode = "IDR",
+            trackingRequirement = ItemTrackingRequirement.Lot, lotNo = "LOT-A", idempotencyKey = "lot-seed-1"
+        }));
+        AssertTrue(seedLot.StatusCode == HttpStatusCode.Created, "Seed lotted inventory failed.");
+
+        // Negative taxRateOverride -> 400 (BUG-P0-23)
+        using var negTaxSo = await host.Client.SendAsync(host.AuthPost("/api/v1/sales/orders", admin.AccessToken, new
+        {
+            legalEntityId = leId, branchId = Guid.NewGuid(), warehouseId = whId, customerId = custId, priceListId = plId,
+            taxRateOverride = -50m, lines = new[] { new { productId = lottedProdId, qty = 1m, discountPercent = 0m, lotNo = "LOT-A" } }
+        }));
+        AssertTrue(negTaxSo.StatusCode == HttpStatusCode.BadRequest, "BUG-P0-23: Negative taxRateOverride must return 400.");
+
+        // Open AR = 800,000 + SO 300,000 = 1,100,000 > 1,000,000 CreditLimit -> CreditHold! (BUG-P0-13)
+        using var arHoldSo = await host.Client.SendAsync(host.AuthPost("/api/v1/sales/orders", admin.AccessToken, new
+        {
+            legalEntityId = leId, branchId = Guid.NewGuid(), warehouseId = whId, customerId = custId, priceListId = plId,
+            taxRateOverride = 0m, lines = new[] { new { productId = lottedProdId, qty = 3m, discountPercent = 0m, lotNo = "LOT-A" } }
+        }));
+        AssertTrue(arHoldSo.StatusCode == HttpStatusCode.Created, "AR CreditHold SO failed.");
+        AssertTrue((await arHoldSo.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("status").GetInt32() == (int)SalesOrderStatus.CreditHold,
+            "BUG-P0-13 regression: Live Finance AR exposure (800k) + new SO (300k) must trigger CreditHold (> 1M limit)!");
+
+        // Within remaining credit (800k AR + 200k SO = 1,000k <= 1,000k): Lotted SO confirms & delivers LOT-A cleanly (BUG-P0-14 & BUG-P0-22)
+        var okLotSoId = await host.PostAndGetIdAsync("/api/v1/sales/orders", admin.AccessToken, new
+        {
+            legalEntityId = leId, branchId = Guid.NewGuid(), warehouseId = whId, customerId = custId, priceListId = plId,
+            taxRateOverride = 0m, lines = new[] { new { productId = lottedProdId, qty = 2m, discountPercent = 0m, lotNo = "LOT-A" } }
+        });
+        using var lotDo = await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/orders/{okLotSoId}/deliveries", admin.AccessToken, new
+        {
+            lines = new[] { new { productId = lottedProdId, deliveredQty = 2m, lotNo = "LOT-A" } }, idempotencyKey = "lot-do-1"
+        }));
+        AssertTrue(lotDo.StatusCode == HttpStatusCode.Created, $"BUG-P0-14 regression: Lotted delivery failed with {(int)lotDo.StatusCode}: {await lotDo.Content.ReadAsStringAsync()}");
+
+        // Un-invoiced Sales Return of 1 unit -> restocks at COGS 60,000 (NOT 100,000!) AND emits 0 phantom AR credit notes! (BUG-P0-15 & BUG-P0-18)
+        using var lotRet = await host.Client.SendAsync(host.AuthPost("/api/v1/sales/returns", admin.AccessToken, new
+        {
+            salesOrderId = okLotSoId,
+            lines = new[] { new { productId = lottedProdId, returnedQty = 1m, condition = (int)ReturnCondition.RestockOnHand, lotNo = "LOT-A" } },
+            reason = "Customer rejected 1 pre-invoice", idempotencyKey = "lot-ret-1"
+        }));
+        AssertTrue(lotRet.StatusCode == HttpStatusCode.Created, $"Lotted sales return failed: {(int)lotRet.StatusCode}: {await lotRet.Content.ReadAsStringAsync()}");
+
+        using var balAfterCogsRet = await host.Client.SendAsync(host.AuthGet($"/api/v1/inventory/balances?warehouseId={whId}&productId={lottedProdId}", admin.AccessToken));
+        var cogsBal = (await balAfterCogsRet.Content.ReadFromJsonAsync<JsonElement>())[0];
+        AssertTrue(cogsBal.GetProperty("avgUnitCost").GetDecimal() == 60_000m,
+            $"BUG-P0-15 regression: Sales return inflated AvgUnitCost to {cogsBal.GetProperty("avgUnitCost").GetDecimal()} instead of COGS 60,000!");
+
+        using var salesOutbox = await host.Client.SendAsync(host.AuthGet("/api/v1/sales/outbox", admin.AccessToken));
+        AssertTrue((await salesOutbox.Content.ReadFromJsonAsync<JsonElement>()).GetArrayLength() == 0,
+            "BUG-P0-18 regression: Un-invoiced sales return emitted a phantom AR credit note!");
+
+        // Trying to invoice 2 units when Delivered(2) - Returned(1) = 1 -> 409 Conflict!
+        using var inv2Over = await host.Client.SendAsync(host.AuthPost("/api/v1/sales/invoices", admin.AccessToken, new
+        {
+            salesOrderId = okLotSoId, lines = new[] { new { productId = lottedProdId, invoicedQty = 2m } }
+        }));
+        AssertTrue(inv2Over.StatusCode == HttpStatusCode.Conflict, $"BUG-P0-18: Invoicing returned qty must return 409, got {(int)inv2Over.StatusCode}.");
+    }
+
+    private static async Task CheckWave2WmsDistributionAndSfaHardeningAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DIST-W2C", "PT Wave2C", "admin_w2c", "w2c@dist.id", "Wave2CStrongPass!2026");
+        var admin = await host.LoginAsync("DIST-W2C", "admin_w2c", "Wave2CStrongPass!2026", "dev-w2c", "W2C WPF");
+
+        // 1. WMS: FEFO skips Quarantine & Expired bins (BUG-P0-26), blocks expiry overwrite (BUG-P1-28), blocks duplicate packing slip (BUG-P1-28)
+        var whId = Guid.NewGuid();
+        var prodId = Guid.NewGuid();
+        var binQuar = await host.PostAndGetIdAsync("/api/v1/wms/bins", admin.AccessToken, new { warehouseId = whId, zoneCode = "Q", binCode = "Q-01", binType = 4 }); // Quarantine
+        var binStor = await host.PostAndGetIdAsync("/api/v1/wms/bins", admin.AccessToken, new { warehouseId = whId, zoneCode = "S", binCode = "S-01", binType = 1 }); // Storage
+
+        // Put valid early expiry in Quarantine (must be skipped!), EXPIRED lot in Storage (must be skipped!), valid unexpired lot in Storage (must be picked!)
+        var putQ = await host.PostAndGetIdAsync("/api/v1/wms/putaway", admin.AccessToken, new { warehouseId = whId, targetBinId = binQuar, productId = prodId, lotNo = "LOT-Q", expiryDate = "2027-01-05", qty = 10m });
+        await host.Client.SendAsync(host.AuthPost($"/api/v1/wms/putaway/{putQ}/confirm", admin.AccessToken, new { scannedBinCode = "Q-01" }));
+
+        var putExp = await host.PostAndGetIdAsync("/api/v1/wms/putaway", admin.AccessToken, new { warehouseId = whId, targetBinId = binStor, productId = prodId, lotNo = "LOT-EXP", expiryDate = "2020-01-01", qty = 10m });
+        await host.Client.SendAsync(host.AuthPost($"/api/v1/wms/putaway/{putExp}/confirm", admin.AccessToken, new { scannedBinCode = "S-01" }));
+
+        var putGood = await host.PostAndGetIdAsync("/api/v1/wms/putaway", admin.AccessToken, new { warehouseId = whId, targetBinId = binStor, productId = prodId, lotNo = "LOT-GOOD", expiryDate = "2027-12-31", qty = 5m });
+        await host.Client.SendAsync(host.AuthPost($"/api/v1/wms/putaway/{putGood}/confirm", admin.AccessToken, new { scannedBinCode = "S-01" }));
+
+        // Conflicting expiry date on same (bin, product, lot) -> 409 Conflict (BUG-P1-28)
+        var putConflictExp = await host.PostAndGetIdAsync("/api/v1/wms/putaway", admin.AccessToken, new { warehouseId = whId, targetBinId = binStor, productId = prodId, lotNo = "LOT-GOOD", expiryDate = "2028-06-01", qty = 2m });
+        using var confExpResp = await host.Client.SendAsync(host.AuthPost($"/api/v1/wms/putaway/{putConflictExp}/confirm", admin.AccessToken, new { scannedBinCode = "S-01" }));
+        AssertTrue(confExpResp.StatusCode == HttpStatusCode.Conflict, $"BUG-P1-28: Expiry overwrite must return 409, got {(int)confExpResp.StatusCode}.");
+
+        // FEFO pick 4 -> MUST skip Q-01 (Quarantine) and LOT-EXP (expired) and pick ONLY LOT-GOOD from S-01!
+        using var pickResp = await host.Client.SendAsync(host.AuthPost("/api/v1/wms/picks", admin.AccessToken, new { warehouseId = whId, sourceDocId = "DO-W2", productId = prodId, requestedQty = 4m }));
+        AssertTrue(pickResp.StatusCode == HttpStatusCode.Created, "FEFO pick failed.");
+        var pickJson = await pickResp.Content.ReadFromJsonAsync<JsonElement>();
+        var pickId = pickJson.GetProperty("id").GetGuid();
+        var allocs = pickJson.GetProperty("allocations");
+        AssertTrue(allocs.GetArrayLength() == 1 && allocs[0].GetProperty("binCode").GetString() == "S-01" && allocs[0].GetProperty("lotNo").GetString() == "LOT-GOOD",
+            "BUG-P0-26 regression: FEFO allocated expired or quarantine stock!");
+
+        // Wrong lot scan "S-01|LOT-EXP" -> 409; right lot scan "S-01|LOT-GOOD" -> 200
+        using var wrongLotScan = await host.Client.SendAsync(host.AuthPost($"/api/v1/wms/picks/{pickId}/confirm", admin.AccessToken, new { scannedBinCodes = new[] { "S-01|LOT-EXP" } }));
+        AssertTrue(wrongLotScan.StatusCode == HttpStatusCode.Conflict, "Wrong lot scan must return 409.");
+        using var rightLotScan = await host.Client.SendAsync(host.AuthPost($"/api/v1/wms/picks/{pickId}/confirm", admin.AccessToken, new { scannedBinCodes = new[] { "S-01|LOT-GOOD" } }));
+        AssertTrue(rightLotScan.StatusCode == HttpStatusCode.OK, "Valid lot scan failed.");
+
+        // Duplicate packing slip -> 409 (BUG-P1-28)
+        var pk1 = await host.PostAndGetIdAsync("/api/v1/wms/packing-slips", admin.AccessToken, new { pickTaskId = pickId, packageCode = "PK-1", grossWeightKg = 5m, volumeM3 = 0.2m });
+        AssertTrue(pk1 != Guid.Empty, "Packing slip 1 failed.");
+        using var pkDup = await host.Client.SendAsync(host.AuthPost("/api/v1/wms/packing-slips", admin.AccessToken, new { pickTaskId = pickId, packageCode = "PK-2", grossWeightKg = 5m, volumeM3 = 0.2m }));
+        AssertTrue(pkDup.StatusCode == HttpStatusCode.Conflict, $"BUG-P1-28: Duplicate packing slip must return 409, got {(int)pkDup.StatusCode}.");
+
+        // 2. Distribution: duplicate plate/route (409), negative stop weight (400), busy vehicle (409), duplicate POD (409)
+        var vehId = await host.PostAndGetIdAsync("/api/v1/distribution/vehicles", admin.AccessToken, new { plateNumber = "B 2026 W2", vehicleType = "Truck", maxWeightKg = 500m, maxVolumeM3 = 5m });
+        using var dupVeh = await host.Client.SendAsync(host.AuthPost("/api/v1/distribution/vehicles", admin.AccessToken, new { plateNumber = "b 2026 w2", vehicleType = "Truck", maxWeightKg = 500m, maxVolumeM3 = 5m }));
+        AssertTrue(dupVeh.StatusCode == HttpStatusCode.Conflict, "Duplicate plate must return 409.");
+
+        var routeId = await host.PostAndGetIdAsync("/api/v1/distribution/routes", admin.AccessToken, new { code = "R-W2", name = "Route W2", territoryCode = "JKT" });
+        using var dupRoute = await host.Client.SendAsync(host.AuthPost("/api/v1/distribution/routes", admin.AccessToken, new { code = "r-w2", name = "Route Dup", territoryCode = "JKT" }));
+        AssertTrue(dupRoute.StatusCode == HttpStatusCode.Conflict, "Duplicate route code must return 409.");
+
+        var doId1 = Guid.NewGuid();
+        var doId2 = Guid.NewGuid();
+        using var negWeight = await host.Client.SendAsync(host.AuthPost("/api/v1/distribution/manifests", admin.AccessToken, new
+        {
+            warehouseId = whId, vehicleId = vehId, routeId, driverName = "Doni",
+            stops = new[]
+            {
+                new { deliveryOrderId = doId1, customerName = "Toko 1", weightKg = 900m, volumeM3 = 2m },
+                new { deliveryOrderId = doId2, customerName = "Toko 2", weightKg = -500m, volumeM3 = 1m }
+            }
+        }));
+        AssertTrue(negWeight.StatusCode == HttpStatusCode.BadRequest, $"BUG-P0-27: Negative stop weight bypass must return 400, got {(int)negWeight.StatusCode}.");
+
+        var manId = await host.PostAndGetIdAsync("/api/v1/distribution/manifests", admin.AccessToken, new
+        {
+            warehouseId = whId, vehicleId = vehId, routeId, driverName = "Doni",
+            stops = new[] { new { deliveryOrderId = doId1, customerName = "Toko 1", weightKg = 200m, volumeM3 = 2m } }
+        });
+
+        // Double-booking busy vehicle -> 409 (BUG-P1-29)
+        using var busyVeh = await host.Client.SendAsync(host.AuthPost("/api/v1/distribution/manifests", admin.AccessToken, new
+        {
+            warehouseId = whId, vehicleId = vehId, routeId, driverName = "Doni 2",
+            stops = new[] { new { deliveryOrderId = doId2, customerName = "Toko 2", weightKg = 100m, volumeM3 = 1m } }
+        }));
+        AssertTrue(busyVeh.StatusCode == HttpStatusCode.Conflict, $"BUG-P1-29: Busy vehicle must return 409, got {(int)busyVeh.StatusCode}.");
+
+        using var pod1 = await host.Client.SendAsync(host.AuthPost($"/api/v1/distribution/manifests/{manId}/pod", admin.AccessToken, new { deliveryOrderId = doId1, status = (int)PodStatus.Delivered, recipientName = "Ani" }));
+        AssertTrue(pod1.StatusCode == HttpStatusCode.Created, "POD 1 failed.");
+        using var podDup = await host.Client.SendAsync(host.AuthPost($"/api/v1/distribution/manifests/{manId}/pod", admin.AccessToken, new { deliveryOrderId = doId1, status = (int)PodStatus.Delivered, recipientName = "Ani" }));
+        AssertTrue(podDup.StatusCode == HttpStatusCode.Conflict, $"BUG-P0-27: Duplicate POD on completed manifest must return 409, got {(int)podDup.StatusCode}.");
+
+        // 3. SFA Sync: huge graceHours guard (BUG-P1-30), future clock-skew rejection, server-side Non-LWW conflict, split-order cumulative exposure, resolved ticket immutability (BUG-P0-28)
+        using var badGrace = await host.Client.SendAsync(host.AuthPut("/api/v1/sfa/policy", admin.AccessToken, new { maxOfflineGraceHours = 999_999_999, maxOfflineOrderExposure = 5_000_000m }));
+        AssertTrue(badGrace.StatusCode == HttpStatusCode.BadRequest, "BUG-P1-30: Overflow grace hours must return 400.");
+
+        using var okPol = await host.Client.SendAsync(host.AuthPut("/api/v1/sfa/policy", admin.AccessToken, new { maxOfflineGraceHours = 24, maxOfflineOrderExposure = 5_000_000m }));
+        AssertTrue(okPol.StatusCode == HttpStatusCode.OK, "Set SFA policy failed.");
+
+        var now = DateTimeOffset.UtcNow;
+        using var batch = await host.Client.SendAsync(host.AuthPost("/api/v1/sfa/sync/batch", admin.AccessToken, new
+        {
+            events = new[]
+            {
+                // Future timestamp (+2 hours) -> RejectedPolicy (SFA_CLOCK_SKEW_FUTURE)
+                new { clientEventId = Guid.NewGuid(), localSequence = 1L, commandType = AllowedOfflineCommands.DraftSalesOrder, payloadJson = "{}", monetaryAmount = 100_000m, clientCreatedAtUtc = now.AddHours(2), hasVersionConflict = false },
+                // Aggregate SO-100 v1 -> Applied (2,000,000)
+                new { clientEventId = Guid.NewGuid(), localSequence = 2L, commandType = AllowedOfflineCommands.DraftSalesOrder, payloadJson = "{\"aggregateId\":\"SO-100\",\"expectedVersion\":1}", monetaryAmount = 2_000_000m, clientCreatedAtUtc = now.AddMinutes(-5), hasVersionConflict = false },
+                // Aggregate SO-100 stale v1 with hasVersionConflict=FALSE -> Server detects conflict! (ConflictReview)
+                new { clientEventId = Guid.NewGuid(), localSequence = 3L, commandType = AllowedOfflineCommands.DraftSalesOrder, payloadJson = "{\"aggregateId\":\"SO-100\",\"expectedVersion\":1}", monetaryAmount = 100_000m, clientCreatedAtUtc = now.AddMinutes(-4), hasVersionConflict = false },
+                // Split order #2 -> Applied (cumulative = 4,000,000 <= 5,000,000)
+                new { clientEventId = Guid.NewGuid(), localSequence = 4L, commandType = AllowedOfflineCommands.DraftSalesOrder, payloadJson = "{}", monetaryAmount = 2_000_000m, clientCreatedAtUtc = now.AddMinutes(-3), hasVersionConflict = false },
+                // Split order #3 -> ConflictReview (cumulative 6,000,000 > 5,000,000!)
+                new { clientEventId = Guid.NewGuid(), localSequence = 5L, commandType = AllowedOfflineCommands.DraftSalesOrder, payloadJson = "{}", monetaryAmount = 2_000_000m, clientCreatedAtUtc = now.AddMinutes(-2), hasVersionConflict = false }
+            }
+        }));
+        AssertTrue(batch.StatusCode == HttpStatusCode.OK, "SFA batch failed.");
+        var batchJson = await batch.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(batchJson.GetProperty("rejectedCount").GetInt32() == 1
+                   && batchJson.GetProperty("appliedCount").GetInt32() == 2
+                   && batchJson.GetProperty("conflictCount").GetInt32() == 2,
+            $"BUG-P0-28 regression: Expected 1 rejected (future skew), 2 applied, 2 conflicts (server Non-LWW + cumulative cap); got {batchJson}.");
+
+        var firstTicketId = batchJson.GetProperty("outcomes").EnumerateArray().First(o => o.TryGetProperty("conflictTicketId", out var tid) && tid.ValueKind == JsonValueKind.String).GetProperty("conflictTicketId").GetGuid();
+        using var res1 = await host.Client.SendAsync(host.AuthPost($"/api/v1/sfa/conflicts/{firstTicketId}/resolve", admin.AccessToken, new { action = (int)ConflictResolutionAction.AcceptServerRejectClient, reason = "Server wins" }));
+        AssertTrue(res1.StatusCode == HttpStatusCode.OK, "First conflict resolution failed.");
+        using var res2 = await host.Client.SendAsync(host.AuthPost($"/api/v1/sfa/conflicts/{firstTicketId}/resolve", admin.AccessToken, new { action = (int)ConflictResolutionAction.AcceptClientWithOverride, reason = "Overwrite attempt" }));
+        AssertTrue(res2.StatusCode == HttpStatusCode.Conflict, $"BUG-P0-28: Re-resolving closed conflict ticket must return 409, got {(int)res2.StatusCode}.");
+    }
+
+    private static async Task CheckWave2TaxPromotionsAndBiHardeningAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DIST-W2D", "PT Wave2D", "admin_w2d", "w2d@dist.id", "Wave2DStrongPass!2026");
+        var admin = await host.LoginAsync("DIST-W2D", "admin_w2d", "Wave2DStrongPass!2026", "dev-w2d", "W2D WPF");
+
+        // 1. Tax: PPh 22 (+) collection vs PPh 23 (-) withholding, DPP Nilai Lain 11/12 precision, CSV formula injection neutralization, XML <PPhCode> (BUG-P0-29 & BUG-P1-31)
+        await host.Client.SendAsync(host.AuthPost("/api/v1/tax/rules", admin.AccessToken, new
+        {
+            code = "PPN-12-W2", name = "PPN 12% DPP 11/12", taxType = TaxRuleType.PpnDppNilaiLain,
+            ratePercent = 12m, dppFactorNumerator = 11m, dppFactorDenominator = 12m,
+            effectiveFromUtc = new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero), effectiveToUtc = (DateTimeOffset?)null
+        }));
+        await host.Client.SendAsync(host.AuthPost("/api/v1/tax/rules", admin.AccessToken, new
+        {
+            code = "PPH-22", name = "PPh 22 Collection 1.5%", taxType = TaxRuleType.Pph22,
+            ratePercent = 1.5m, dppFactorNumerator = 1m, dppFactorDenominator = 1m,
+            effectiveFromUtc = new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero), effectiveToUtc = (DateTimeOffset?)null
+        }));
+
+        // Base = 3,600,000 -> DPP Nilai Lain = 3,600,000 * 11 / 12 = 3,300,000 exact; PPN 12% = 396,000; PPh 22 1.5% = +54,000 -> Total = 4,050,000!
+        using var fp22 = await host.Client.SendAsync(host.AuthPost("/api/v1/tax/faktur-pajak", admin.AccessToken, new
+        {
+            nsfpNumber = "010.002-26.00000001", sourceInvoiceNumber = "INV-W2-1",
+            sellerNpwp = "01.111.222.3-444.000", buyerNpwp = "02.555.666.7-888.000",
+            buyerName = "=CMD|' /C calc'!A0", taxBaseAmount = 3_600_000m,
+            transactionDateUtc = new DateTimeOffset(2026, 5, 1, 0, 0, 0, TimeSpan.Zero), pphRuleCode = "PPH-22"
+        }));
+        AssertTrue(fp22.StatusCode == HttpStatusCode.OK, $"Issue Faktur PPh22 failed: {(int)fp22.StatusCode}");
+        var fp22Json = await fp22.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(fp22Json.GetProperty("dppNilaiLainAmount").GetDecimal() == 3_300_000m, "DPP Nilai Lain precision mismatch.");
+        AssertTrue(fp22Json.GetProperty("ppnAmount").GetDecimal() == 396_000m, "PPN amount mismatch.");
+        AssertTrue(fp22Json.GetProperty("pphAmount").GetDecimal() == 54_000m, "PPh 22 amount mismatch.");
+        AssertTrue(fp22Json.GetProperty("totalPayableAmount").GetDecimal() == 4_050_000m,
+            $"BUG-P0-29 regression: PPh 22 must ADD (+54,000) to payable (expected 4,050,000, got {fp22Json.GetProperty("totalPayableAmount").GetDecimal()}).");
+
+        // Coretax CSV formula neutralization + XML <PPhCode>
+        var csv = await (await host.Client.SendAsync(host.AuthGet("/api/v1/tax/faktur-pajak/export/coretax.csv", admin.AccessToken))).Content.ReadAsStringAsync();
+        AssertTrue(csv.Contains("'=CMD|", StringComparison.Ordinal), "BUG-P1-31: Coretax CSV must neutralize leading '=' formula injection!");
+        var xml = await (await host.Client.SendAsync(host.AuthGet("/api/v1/tax/faktur-pajak/export/coretax.xml", admin.AccessToken))).Content.ReadAsStringAsync();
+        AssertTrue(xml.Contains("<PPhCode>PPH-22</PPhCode>", StringComparison.Ordinal), "BUG-P1-31: Coretax XML missing <PPhCode> element!");
+
+        // 2. Promotions: negative/invalid validation, BuyXGetY free-goods cap when order already 100% discounted or unitPrice=0 (BUG-P0-29)
+        var now = DateTimeOffset.UtcNow;
+        using var badPromo = await host.Client.SendAsync(host.AuthPost("/api/v1/promotions", admin.AccessToken, new
+        {
+            code = "BAD-BXGY", name = "Bad", promoType = PromotionType.BuyXGetY, priority = 1, isStackable = true,
+            discountValue = 0m, buyQuantity = 0, freeQuantity = 1, minOrderAmount = 0m, budgetCap = 100_000m,
+            effectiveFromUtc = now.AddDays(-1), effectiveToUtc = now.AddDays(5)
+        }));
+        AssertTrue(badPromo.StatusCode == HttpStatusCode.BadRequest, "BuyXGetY with buyQuantity=0 must return 400.");
+
+        await host.Client.SendAsync(host.AuthPost("/api/v1/promotions", admin.AccessToken, new
+        {
+            code = "FULL-100", name = "100% Off", promoType = PromotionType.Percentage, priority = 1, isStackable = false,
+            discountValue = 100m, buyQuantity = 0, freeQuantity = 0, minOrderAmount = 0m, budgetCap = 2_000_000m,
+            effectiveFromUtc = now.AddDays(-1), effectiveToUtc = now.AddDays(5)
+        }));
+        await host.Client.SendAsync(host.AuthPost("/api/v1/promotions", admin.AccessToken, new
+        {
+            code = "FREE-B2G1", name = "Buy 2 Get 1", promoType = PromotionType.BuyXGetY, priority = 2, isStackable = true,
+            discountValue = 0m, buyQuantity = 2, freeQuantity = 1, minOrderAmount = 0m, budgetCap = 2_000_000m,
+            effectiveFromUtc = now.AddDays(-1), effectiveToUtc = now.AddDays(5)
+        }));
+
+        // When 100% discount consumes entire grossAmount, stacked BuyXGetY must NOT award unbudgeted free units!
+        using var evZeroRoom = await host.Client.SendAsync(host.AuthPost("/api/v1/promotions/evaluate", admin.AccessToken, new
+        {
+            unitPrice = 100_000m, quantity = 4, orderDateUtc = now, commitBudgetUsage = true
+        }));
+        AssertTrue(evZeroRoom.StatusCode == HttpStatusCode.OK, "Evaluate zero-room promo failed.");
+        AssertTrue((await evZeroRoom.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("totalFreeUnits").GetInt32() == 0,
+            "BUG-P0-29 regression: BuyXGetY awarded free units despite 0 remaining order value!");
+
+        // When unitPrice=0, BuyXGetY must NOT award infinite free units!
+        using var evZeroPrice = await host.Client.SendAsync(host.AuthPost("/api/v1/promotions/evaluate", admin.AccessToken, new
+        {
+            unitPrice = 0m, quantity = 10, orderDateUtc = now, commitBudgetUsage = true
+        }));
+        AssertTrue(evZeroPrice.StatusCode == HttpStatusCode.OK, "Evaluate zero-price promo failed.");
+        AssertTrue((await evZeroPrice.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("totalFreeUnits").GetInt32() == 0,
+            "BUG-P0-29 regression: BuyXGetY awarded free units when unitPrice=0!");
+
+        // 3. BI & Integrations: negative aging rejected (400), granular aging bucket shift changes ContentSha256 (BUG-P1-32), zero sync-over-async in PostgresIntegrationsBiRepository (BUG-P1-33)
+        using var badBi = await host.Client.SendAsync(host.AuthPost("/api/v1/bi/reports/executive-snapshot", admin.AccessToken, new
+        {
+            branchId = (Guid?)null, salesRevenue = 100m, costOfGoodsSold = 50m,
+            stockAging = new { bucket0To30 = -10m, bucket31To60 = 10m, bucket61To90 = 0m, bucketOver90 = 0m },
+            arAging = new { bucket0To30 = 0m, bucket31To60 = 0m, bucket61To90 = 0m, bucketOver90 = 0m },
+            apAging = new { bucket0To30 = 0m, bucket31To60 = 0m, bucket61To90 = 0m, bucketOver90 = 0m },
+            sourceRowCount = 1
+        }));
+        AssertTrue(badBi.StatusCode == HttpStatusCode.BadRequest, "Negative BI aging bucket must return 400.");
+
+        using var bi1 = await host.Client.SendAsync(host.AuthPost("/api/v1/bi/reports/executive-snapshot", admin.AccessToken, new
+        {
+            branchId = (Guid?)null, salesRevenue = 100_000m, costOfGoodsSold = 60_000m,
+            stockAging = new { bucket0To30 = 100m, bucket31To60 = 0m, bucket61To90 = 0m, bucketOver90 = 0m },
+            arAging = new { bucket0To30 = 100m, bucket31To60 = 0m, bucket61To90 = 0m, bucketOver90 = 0m },
+            apAging = new { bucket0To30 = 50m, bucket31To60 = 0m, bucket61To90 = 0m, bucketOver90 = 0m },
+            sourceRowCount = 10
+        }));
+        using var bi2 = await host.Client.SendAsync(host.AuthPost("/api/v1/bi/reports/executive-snapshot", admin.AccessToken, new
+        {
+            branchId = (Guid?)null, salesRevenue = 100_000m, costOfGoodsSold = 60_000m,
+            stockAging = new { bucket0To30 = 0m, bucket31To60 = 0m, bucket61To90 = 0m, bucketOver90 = 100m },
+            arAging = new { bucket0To30 = 0m, bucket31To60 = 0m, bucket61To90 = 0m, bucketOver90 = 100m },
+            apAging = new { bucket0To30 = 50m, bucket31To60 = 0m, bucket61To90 = 0m, bucketOver90 = 0m },
+            sourceRowCount = 10
+        }));
+        var sha1 = (await bi1.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("lineage").GetProperty("contentSha256").GetString();
+        var sha2 = (await bi2.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("lineage").GetProperty("contentSha256").GetString();
+        AssertTrue(sha1 != sha2, "BUG-P1-32 regression: BI ContentSha256 must change when aging bucket breakdown shifts even with identical Total!");
+
+        var repoRoot = FindRepoRoot();
+        var pgIntBi = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Persistence.Postgres", "PostgresIntegrationsBiRepository.cs"));
+        AssertTrue(!pgIntBi.Contains("GetAwaiter().GetResult()", StringComparison.Ordinal),
+            "BUG-P1-33 regression: PostgresIntegrationsBiRepository must not use sync-over-async GetAwaiter().GetResult()!");
     }
 
     private static void RunCheck(string name, Action action)
