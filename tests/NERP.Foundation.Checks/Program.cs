@@ -5444,6 +5444,11 @@ public static class Program
             "deploy/README.md must document NERP Enterprise V3 (zero legacy pwd.yml/nerp-server).");
         AssertTrue(ciYml.Contains("dotnet list NERP.sln package --vulnerable --include-transitive", StringComparison.Ordinal),
             "dotnet-v3-ci.yml missing NuGet vulnerability scan step.");
+
+        var issContent = File.ReadAllText(Path.Combine(repoRoot, "installer", "windows", "NERP.Desktop.Wpf.iss"));
+        AssertTrue(!issContent.Contains("{ Remove-Item", StringComparison.Ordinal)
+                   && issContent.Contains("Remove-Item -LiteralPath", StringComparison.Ordinal),
+            "NERP.Desktop.Wpf.iss [UninstallRun] must not contain unescaped PowerShell curly braces (Inno Setup constant syntax error).");
     }
 
     private static void RunCheck(string name, Action action)

@@ -80,7 +80,7 @@ Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: no
 [UninstallRun]
 Filename: "taskkill.exe"; Parameters: "/F /IM NERP.Desktop.Wpf.exe"; Flags: runhidden; RunOnceId: "StopNerpDesktop"
 Filename: "taskkill.exe"; Parameters: "/F /IM NERP.Api.exe"; Flags: runhidden; RunOnceId: "StopNerpApi"
-Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""$lnk = Join-Path ([Environment]::GetFolderPath('Startup')) 'NerpV3Api.lnk'; if (Test-Path $lnk) { Remove-Item -Force $lnk }"""; Flags: runhidden; RunOnceId: "RemoveNerpStartupShortcut"
+Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Command ""Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('Startup')) 'NerpV3Api.lnk') -Force -ErrorAction SilentlyContinue"""; Flags: runhidden; RunOnceId: "RemoveNerpStartupShortcut"
 
 [Code]
 var
