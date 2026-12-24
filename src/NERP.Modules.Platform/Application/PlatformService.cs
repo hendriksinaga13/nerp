@@ -22,7 +22,16 @@ public interface IPlatformRepository
 
     Task AppendAuditLogAsync(AuditLogEntry entry, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<AuditLogEntry>> ListAuditLogsAsync(Guid tenantId, int limit, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<AuditLogEntry>> QueryAuditLogsAsync(Guid tenantId, AuditLogQuery query, CancellationToken cancellationToken = default);
 }
+
+public sealed record AuditLogQuery(
+    string? Action = null,
+    string? EntityType = null,
+    string? Search = null,
+    DateTimeOffset? FromUtc = null,
+    DateTimeOffset? ToUtc = null,
+    int Limit = 100);
 
 public sealed record AuditContext(Guid TenantId, Guid? ActorUserId, string? DeviceId, string CorrelationId, string? IpAddress);
 
@@ -173,6 +182,12 @@ public sealed class PlatformService(IPlatformRepository repository, IClock clock
 
     public Task<IReadOnlyList<AuditLogEntry>> ListAuditLogsAsync(Guid tenantId, int limit = 100, CancellationToken cancellationToken = default) =>
         repository.ListAuditLogsAsync(tenantId, Math.Clamp(limit, 1, 500), cancellationToken);
+
+    public Task<IReadOnlyList<AuditLogEntry>> QueryAuditLogsAsync(Guid tenantId, AuditLogQuery query, CancellationToken cancellationToken = default)
+    {
+        var safeQuery = query with { Limit = Math.Clamp(query.Limit, 1, 500) };
+        return repository.QueryAuditLogsAsync(tenantId, safeQuery, cancellationToken);
+    }
 
     public Task RecordAuditAsync(
         AuditContext ctx,

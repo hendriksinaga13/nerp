@@ -90,3 +90,109 @@ public sealed class ExecutiveBiTabViewModel : WorkspaceTabViewModel
         return true;
     }
 }
+
+public sealed class AuditDiagnosticsTabViewModel : WorkspaceTabViewModel
+{
+    private readonly NerpDesktopApiClient _api;
+    private string _actionFilter = string.Empty;
+    private string _entityTypeFilter = string.Empty;
+    private string _searchText = string.Empty;
+    private string _persistenceModeLabel = "Memeriksa...";
+    private string _overallStatusLabel = "-";
+    private string _organizationSummary = "-";
+    private string _openSfaConflictsLabel = "0";
+    private string _lastCheckedText = "-";
+    private string _statusMessage = "Siap memuat diagnostik sistem & jejak audit (append-only).";
+    private AuditLogRowDto? _selectedAuditLog;
+
+    public AuditDiagnosticsTabViewModel(NerpDesktopApiClient api) : base("audit", "Audit & Diagnostik")
+    {
+        _api = api;
+        RefreshDiagnosticsCommand = new AsyncRelayCommand(() => RefreshDiagnosticsAsync());
+        RefreshAuditLogsCommand = new AsyncRelayCommand(() => RefreshAuditLogsAsync());
+        RefreshAllCommand = new AsyncRelayCommand(() => RefreshAllAsync());
+    }
+
+    public ObservableCollection<DiagnosticCheckRowDto> DiagnosticChecks { get; } = [];
+    public ObservableCollection<AuditLogRowDto> AuditLogs { get; } = [];
+
+    public string ActionFilter { get => _actionFilter; set => SetProperty(ref _actionFilter, value); }
+    public string EntityTypeFilter { get => _entityTypeFilter; set => SetProperty(ref _entityTypeFilter, value); }
+    public string SearchText { get => _searchText; set => SetProperty(ref _searchText, value); }
+
+    public string PersistenceModeLabel { get => _persistenceModeLabel; private set => SetProperty(ref _persistenceModeLabel, value); }
+    public string OverallStatusLabel { get => _overallStatusLabel; private set => SetProperty(ref _overallStatusLabel, value); }
+    public string OrganizationSummary { get => _organizationSummary; private set => SetProperty(ref _organizationSummary, value); }
+    public string OpenSfaConflictsLabel { get => _openSfaConflictsLabel; private set => SetProperty(ref _openSfaConflictsLabel, value); }
+    public string LastCheckedText { get => _lastCheckedText; private set => SetProperty(ref _lastCheckedText, value); }
+    public string StatusMessage { get => _statusMessage; private set => SetProperty(ref _statusMessage, value); }
+
+    public AuditLogRowDto? SelectedAuditLog
+    {
+        get => _selectedAuditLog;
+        set
+        {
+            if (SetProperty(ref _selectedAuditLog, value))
+            {
+                OnPropertyChanged(nameof(SelectedAuditAfterJson));
+            }
+        }
+    }
+
+    public string SelectedAuditAfterJson => string.IsNullOrWhiteSpace(SelectedAuditLog?.AfterJson)
+        ? "(Pilih salah satu baris jejak audit untuk melihat snapshot JSON ter-redact.)"
+        : SelectedAuditLog.AfterJson;
+
+    public AsyncRelayCommand RefreshDiagnosticsCommand { get; }
+    public AsyncRelayCommand RefreshAuditLogsCommand { get; }
+    public AsyncRelayCommand RefreshAllCommand { get; }
+
+    public async Task<bool> RefreshDiagnosticsAsync()
+    {
+        var res = await _api.GetSystemDiagnosticsAsync();
+        if (!res.IsSuccess || res.Value is null)
+        {
+            StatusMessage = $"Gagal memuat diagnostik sistem: {res.Problem?.Detail ?? "Unknown error"}";
+            return false;
+        }
+
+        var d = res.Value;
+        PersistenceModeLabel = d.PersistenceMode;
+        OverallStatusLabel = $"{d.OverallStatus} ({d.Environment} v{d.Version})";
+        OrganizationSummary = $"{d.LegalEntityCount} PT / {d.BranchCount} Cabang / {d.WarehouseCount} Gudang";
+        OpenSfaConflictsLabel = d.OpenSfaConflictCount.ToString();
+        LastCheckedText = d.CheckedAtUtc.ToString("yyyy-MM-dd HH:mm:ss 'UTC'");
+
+        DiagnosticChecks.Clear();
+        foreach (var check in d.Checks)
+            DiagnosticChecks.Add(check);
+
+        StatusMessage = $"Diagnostik selesai ({d.OverallStatus}): {DiagnosticChecks.Count} pemeriksaan, {d.RecentAuditLogCount} entri audit terbaru.";
+        return true;
+    }
+
+    public async Task<bool> RefreshAuditLogsAsync()
+    {
+        var res = await _api.ListAuditLogsAsync(ActionFilter, EntityTypeFilter, SearchText, 100);
+        if (!res.IsSuccess || res.Value is null)
+        {
+            StatusMessage = $"Gagal memuat jejak audit: {res.Problem?.Detail ?? "Unknown error"}";
+            return false;
+        }
+
+        AuditLogs.Clear();
+        foreach (var item in res.Value)
+            AuditLogs.Add(item);
+
+        SelectedAuditLog = AuditLogs.FirstOrDefault();
+        StatusMessage = $"Menampilkan {AuditLogs.Count} entri jejak audit (append-only, data sensitif ter-redact).";
+        return true;
+    }
+
+    public async Task<bool> RefreshAllAsync()
+    {
+        var diagOk = await RefreshDiagnosticsAsync();
+        var auditOk = await RefreshAuditLogsAsync();
+        return diagOk && auditOk;
+    }
+}

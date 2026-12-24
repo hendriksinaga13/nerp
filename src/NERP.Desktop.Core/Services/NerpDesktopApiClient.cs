@@ -94,7 +94,12 @@ public sealed record LookupItemDto(Guid Id, string Code, string Name)
     public string DisplayLabel => string.IsNullOrWhiteSpace(Code) ? Name : $"{Code} — {Name}";
 }
 
-public sealed record ServerInfoDto(string Product, string Version, IReadOnlyList<string> Modules);
+public sealed record ServerInfoDto(
+    string Product,
+    string Version,
+    IReadOnlyList<string> Modules,
+    string PersistenceMode = "Unknown",
+    bool IsPersistentDatabase = false);
 
 public sealed record SfaConflictDto(
     Guid Id,
@@ -110,6 +115,39 @@ public sealed record ExecutiveKpiSnapshotDto(
     decimal GrossMarginPercent,
     string ReportCode,
     string ContentSha256);
+
+public sealed record AuditLogRowDto(
+    Guid Id,
+    DateTimeOffset OccurredAtUtc,
+    string Action,
+    string EntityType,
+    string EntityId,
+    string Reason,
+    string CorrelationId,
+    string AfterJson);
+
+public sealed record DiagnosticCheckRowDto(
+    string Code,
+    string Category,
+    string Severity,
+    string Status,
+    string Summary,
+    string Recommendation);
+
+public sealed record SystemDiagnosticsDto(
+    string Service,
+    string Version,
+    string Environment,
+    string PersistenceMode,
+    bool IsPersistentDatabase,
+    string OverallStatus,
+    DateTimeOffset CheckedAtUtc,
+    int LegalEntityCount,
+    int BranchCount,
+    int WarehouseCount,
+    int RecentAuditLogCount,
+    int OpenSfaConflictCount,
+    IReadOnlyList<DiagnosticCheckRowDto> Checks);
 
 public sealed class NerpDesktopApiClient
 {
@@ -552,8 +590,20 @@ public sealed class NerpDesktopApiClient
             var modules = root.TryGetProperty("modules", out var mods) && mods.ValueKind == JsonValueKind.Array
                 ? mods.EnumerateArray().Select(x => x.GetString() ?? string.Empty).Where(s => s.Length > 0).ToArray()
                 : Array.Empty<string>();
+            var persistenceMode = "Unknown";
+            var isPersistent = false;
+            if (root.TryGetProperty("stack", out var stack) && stack.ValueKind == JsonValueKind.Object)
+            {
+                if (stack.TryGetProperty("persistenceModeShort", out var pShort))
+                    persistenceMode = pShort.GetString() ?? persistenceMode;
+                else if (stack.TryGetProperty("persistenceMode", out var pMode))
+                    persistenceMode = pMode.GetString() ?? persistenceMode;
 
-            return ApiCallResult<ServerInfoDto>.Ok(new ServerInfoDto(product, version, modules));
+                if (stack.TryGetProperty("isPersistentDatabase", out var pBool) && (pBool.ValueKind == JsonValueKind.True || pBool.ValueKind == JsonValueKind.False))
+                    isPersistent = pBool.GetBoolean();
+            }
+
+            return ApiCallResult<ServerInfoDto>.Ok(new ServerInfoDto(product, version, modules, persistenceMode, isPersistent));
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
         {
@@ -704,6 +754,80 @@ public sealed class NerpDesktopApiClient
             root.GetProperty("grossMarginPercent").GetDecimal(),
             lineage.GetProperty("reportCode").GetString() ?? "EXEC_KPI_SNAPSHOT",
             lineage.GetProperty("contentSha256").GetString() ?? string.Empty));
+    }
+
+    // --- In-App Audit Trail & Live System Diagnostics (Wave 0) ---
+    public async Task<ApiCallResult<IReadOnlyList<AuditLogRowDto>>> ListAuditLogsAsync(
+        string? action = null,
+        string? entityType = null,
+        string? search = null,
+        int limit = 100,
+        CancellationToken ct = default)
+    {
+        var qs = new List<string> { $"limit={Math.Clamp(limit, 1, 500)}" };
+        if (!string.IsNullOrWhiteSpace(action)) qs.Add($"action={Uri.EscapeDataString(action.Trim())}");
+        if (!string.IsNullOrWhiteSpace(entityType)) qs.Add($"entityType={Uri.EscapeDataString(entityType.Trim())}");
+        if (!string.IsNullOrWhiteSpace(search)) qs.Add($"search={Uri.EscapeDataString(search.Trim())}");
+
+        var path = $"/api/v1/platform/audit-logs?{string.Join("&", qs)}";
+        var res = await SendAuthenticatedAsync<JsonElement>(HttpMethod.Get, path, null, ct);
+        if (!res.IsSuccess) return new ApiCallResult<IReadOnlyList<AuditLogRowDto>>(false, null, res.Problem);
+
+        var list = new List<AuditLogRowDto>();
+        if (res.Value.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var el in res.Value.EnumerateArray())
+            {
+                list.Add(new AuditLogRowDto(
+                    el.GetProperty("id").GetGuid(),
+                    el.TryGetProperty("occurredAtUtc", out var ts) ? ts.GetDateTimeOffset() : DateTimeOffset.MinValue,
+                    el.TryGetProperty("action", out var act) ? act.GetString() ?? string.Empty : string.Empty,
+                    el.TryGetProperty("entityType", out var et) ? et.GetString() ?? string.Empty : string.Empty,
+                    el.TryGetProperty("entityId", out var eid) ? eid.GetString() ?? string.Empty : string.Empty,
+                    el.TryGetProperty("reason", out var rsn) && rsn.ValueKind == JsonValueKind.String ? rsn.GetString() ?? string.Empty : string.Empty,
+                    el.TryGetProperty("correlationId", out var cid) ? cid.GetString() ?? string.Empty : string.Empty,
+                    el.TryGetProperty("afterJson", out var aj) && aj.ValueKind == JsonValueKind.String ? aj.GetString() ?? string.Empty : string.Empty));
+            }
+        }
+        return ApiCallResult<IReadOnlyList<AuditLogRowDto>>.Ok(list);
+    }
+
+    public async Task<ApiCallResult<SystemDiagnosticsDto>> GetSystemDiagnosticsAsync(CancellationToken ct = default)
+    {
+        var res = await SendAuthenticatedAsync<JsonElement>(HttpMethod.Get, "/api/v1/system/diagnostics", null, ct);
+        if (!res.IsSuccess) return new ApiCallResult<SystemDiagnosticsDto>(false, null, res.Problem);
+
+        var root = res.Value;
+        var summary = root.GetProperty("tenantSummary");
+        var checks = new List<DiagnosticCheckRowDto>();
+        if (root.TryGetProperty("checks", out var checksEl) && checksEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var c in checksEl.EnumerateArray())
+            {
+                checks.Add(new DiagnosticCheckRowDto(
+                    c.TryGetProperty("code", out var code) ? code.GetString() ?? string.Empty : string.Empty,
+                    c.TryGetProperty("category", out var cat) ? cat.GetString() ?? string.Empty : string.Empty,
+                    c.TryGetProperty("severity", out var sev) ? sev.GetString() ?? string.Empty : string.Empty,
+                    c.TryGetProperty("status", out var st) ? st.GetString() ?? string.Empty : string.Empty,
+                    c.TryGetProperty("summary", out var sum) ? sum.GetString() ?? string.Empty : string.Empty,
+                    c.TryGetProperty("recommendation", out var rec) ? rec.GetString() ?? string.Empty : string.Empty));
+            }
+        }
+
+        return ApiCallResult<SystemDiagnosticsDto>.Ok(new SystemDiagnosticsDto(
+            root.TryGetProperty("service", out var svc) ? svc.GetString() ?? "NERP.Api" : "NERP.Api",
+            root.TryGetProperty("version", out var ver) ? ver.GetString() ?? "0.0.0" : "0.0.0",
+            root.TryGetProperty("environment", out var env) ? env.GetString() ?? string.Empty : string.Empty,
+            root.TryGetProperty("persistenceMode", out var pm) ? pm.GetString() ?? "Unknown" : "Unknown",
+            root.TryGetProperty("isPersistentDatabase", out var ipd) && ipd.ValueKind == JsonValueKind.True,
+            root.TryGetProperty("overallStatus", out var os) ? os.GetString() ?? "WARN" : "WARN",
+            root.TryGetProperty("checkedAtUtc", out var chk) ? chk.GetDateTimeOffset() : DateTimeOffset.UtcNow,
+            summary.TryGetProperty("legalEntityCount", out var le) ? le.GetInt32() : 0,
+            summary.TryGetProperty("branchCount", out var br) ? br.GetInt32() : 0,
+            summary.TryGetProperty("warehouseCount", out var wh) ? wh.GetInt32() : 0,
+            summary.TryGetProperty("recentAuditLogCount", out var al) ? al.GetInt32() : 0,
+            summary.TryGetProperty("openSfaConflictCount", out var sc) ? sc.GetInt32() : 0,
+            checks));
     }
 
     public async Task<ApiCallResult<T>> SendAuthenticatedAsync<T>(HttpMethod method, string path, object? payload, CancellationToken ct = default)

@@ -148,6 +148,13 @@ public static class Program
         }
 #endif
 
+        var runtimePersistence = new RuntimePersistenceInfo(
+            postgresActive,
+            postgresActive ? "PostgreSQL 16 (Permanen)" : "InMemory (Sementara)",
+            postgresActive ? "EF Core 8 + Npgsql (PostgreSQL 16)" : "InMemory (Set NERP_DB_CONNECTION_STRING to activate EF Core/Npgsql)",
+            "3.0.2");
+        builder.Services.AddSingleton(runtimePersistence);
+
         builder.Services.AddProblemDetails(options =>
         {
             options.CustomizeProblemDetails = ctx =>
@@ -255,7 +262,7 @@ public static class Program
         });
 
         var v1 = app.MapGroup("/api/v1");
-        v1.MapGet("/system/info", (IClock clock, IHostEnvironment env) => Results.Ok(new
+        v1.MapGet("/system/info", (IClock clock, IHostEnvironment env, RuntimePersistenceInfo persistence) => Results.Ok(new
         {
             product = "NERP Enterprise V3",
             service = "NERP.Api",
@@ -268,12 +275,15 @@ public static class Program
                 backend = "ASP.NET Core 8",
                 database = "PostgreSQL 16 (Shared Schema + FORCE RLS)",
                 orm = "EF Core + Npgsql",
-                persistenceMode = postgresActive ? "EF Core 8 + Npgsql (PostgreSQL 16)" : "InMemory (Set NERP_DB_CONNECTION_STRING to activate EF Core/Npgsql)"
+                persistenceMode = persistence.ModeDescription,
+                persistenceModeShort = persistence.ModeShortLabel,
+                isPersistentDatabase = persistence.IsPersistentDatabase
             },
             environment = env.EnvironmentName,
             serverTimeUtc = clock.UtcNow
         }));
 
+        v1.MapSystemDiagnosticsEndpoints();
         v1.MapPhase2Endpoints();
         v1.MapPhase3MasterDataEndpoints();
         v1.MapPhase4InventoryEndpoints();

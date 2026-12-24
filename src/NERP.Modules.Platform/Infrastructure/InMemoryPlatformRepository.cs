@@ -111,17 +111,54 @@ public sealed class InMemoryPlatformRepository : IPlatformRepository
         return Task.CompletedTask;
     }
 
-    public Task<IReadOnlyList<AuditLogEntry>> ListAuditLogsAsync(Guid tenantId, int limit, CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<AuditLogEntry>> ListAuditLogsAsync(Guid tenantId, int limit, CancellationToken cancellationToken = default) =>
+        QueryAuditLogsAsync(tenantId, new AuditLogQuery(Limit: limit), cancellationToken);
+
+    public Task<IReadOnlyList<AuditLogEntry>> QueryAuditLogsAsync(Guid tenantId, AuditLogQuery query, CancellationToken cancellationToken = default)
     {
         if (tenantId == Guid.Empty)
         {
             return Task.FromResult<IReadOnlyList<AuditLogEntry>>([]);
         }
 
-        IReadOnlyList<AuditLogEntry> list = _auditLogs
-            .Where(x => x.TenantId == tenantId)
+        IEnumerable<AuditLogEntry> items = _auditLogs.Where(x => x.TenantId == tenantId);
+
+        if (query.FromUtc.HasValue)
+        {
+            items = items.Where(x => x.OccurredAtUtc >= query.FromUtc.Value);
+        }
+
+        if (query.ToUtc.HasValue)
+        {
+            items = items.Where(x => x.OccurredAtUtc <= query.ToUtc.Value);
+        }
+
+        if (!string.IsNullOrWhiteSpace(query.Action))
+        {
+            var actionFilter = query.Action.Trim();
+            items = items.Where(x => x.Action.Contains(actionFilter, StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (!string.IsNullOrWhiteSpace(query.EntityType))
+        {
+            var entityFilter = query.EntityType.Trim();
+            items = items.Where(x => string.Equals(x.EntityType, entityFilter, StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (!string.IsNullOrWhiteSpace(query.Search))
+        {
+            var search = query.Search.Trim();
+            items = items.Where(x =>
+                x.Action.Contains(search, StringComparison.OrdinalIgnoreCase)
+                || x.EntityType.Contains(search, StringComparison.OrdinalIgnoreCase)
+                || x.EntityId.Contains(search, StringComparison.OrdinalIgnoreCase)
+                || (!string.IsNullOrWhiteSpace(x.Reason) && x.Reason.Contains(search, StringComparison.OrdinalIgnoreCase))
+                || x.CorrelationId.Contains(search, StringComparison.OrdinalIgnoreCase));
+        }
+
+        IReadOnlyList<AuditLogEntry> list = items
             .OrderByDescending(x => x.OccurredAtUtc)
-            .Take(limit)
+            .Take(Math.Clamp(query.Limit, 1, 500))
             .ToList();
         return Task.FromResult(list);
     }

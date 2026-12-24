@@ -41,6 +41,9 @@
         <DataTemplate DataType="{x:Type vm:ExecutiveBiTabViewModel}">
             <views:ExecutiveBiView />
         </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:AuditDiagnosticsTabViewModel}">
+            <views:AuditDiagnosticsView />
+        </DataTemplate>
     </Window.Resources>
     <Window.InputBindings>
         <KeyBinding Key="D1" Modifiers="Alt" Command="{Binding OpenModuleCommand}" CommandParameter="masterdata" />
@@ -53,6 +56,7 @@
         <KeyBinding Key="D8" Modifiers="Alt" Command="{Binding OpenModuleCommand}" CommandParameter="distribution" />
         <KeyBinding Key="D9" Modifiers="Alt" Command="{Binding OpenModuleCommand}" CommandParameter="sfa" />
         <KeyBinding Key="D0" Modifiers="Alt" Command="{Binding OpenModuleCommand}" CommandParameter="bi" />
+        <KeyBinding Key="A" Modifiers="Alt" Command="{Binding OpenModuleCommand}" CommandParameter="audit" />
         <KeyBinding Key="T" Modifiers="Control+Shift" Command="{Binding ToggleThemeCommand}" />
     </Window.InputBindings>
 
@@ -69,7 +73,8 @@
                 <DockPanel>
                     <StackPanel DockPanel.Dock="Top" Margin="0,0,0,16">
                         <TextBlock Text="NERP Enterprise V3" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource SidebarTextBrush}" />
-                        <TextBlock Text="{Binding CurrentUsername, StringFormat='User: {0}'}" FontSize="12" Foreground="#94A3B8" Margin="0,4,0,10" />
+                        <TextBlock Text="{Binding CurrentUsername, StringFormat='User: {0}'}" FontSize="12" Foreground="#94A3B8" Margin="0,4,0,2" />
+                        <TextBlock Text="{Binding DatabaseModeBadge}" FontSize="11" Foreground="{DynamicResource SidebarTextBrush}" Opacity="0.85" TextWrapping="Wrap" Margin="0,0,0,10" />
                         <ComboBox ItemsSource="{Binding LegalEntities}" SelectedItem="{Binding SelectedLegalEntity}" Margin="0,0,0,6" />
                         <ComboBox ItemsSource="{Binding Branches}" SelectedItem="{Binding SelectedBranch}" />
                     </StackPanel>

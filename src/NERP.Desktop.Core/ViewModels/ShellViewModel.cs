@@ -106,6 +106,7 @@ public sealed class ShellViewModel : ViewModelBase
     private bool _isAuthenticated;
     private bool _isDarkTheme;
     private string _currentUsername = string.Empty;
+    private string _databaseModeBadge = "DB: Belum terhubung";
     private string _selectedLegalEntity = string.Empty;
     private string _selectedBranch = string.Empty;
     private WorkspaceTabViewModel? _activeTab;
@@ -154,7 +155,8 @@ public sealed class ShellViewModel : ViewModelBase
             new("wms", "WMS & Picking", "wms:read", "Alt+7"),
             new("distribution", "Distribution & POD", "distribution:read", "Alt+8"),
             new("sfa", "SFA Sync & Conflicts", "sfa:sync:read", "Alt+9"),
-            new("bi", "Executive BI", "bi:report:read", "Alt+0")
+            new("bi", "Executive BI", "bi:report:read", "Alt+0"),
+            new("audit", "Audit & Diagnostik", "platform:audit:read", "Alt+A")
         ];
 
         OpenModuleCommand = new RelayCommand(p => { if (p is string key) OpenOrFocusTab(key); });
@@ -182,6 +184,7 @@ public sealed class ShellViewModel : ViewModelBase
     public bool IsAuthenticated { get => _isAuthenticated; private set => SetProperty(ref _isAuthenticated, value); }
     public bool IsDarkTheme { get => _isDarkTheme; set => SetProperty(ref _isDarkTheme, value); }
     public string CurrentUsername { get => _currentUsername; private set => SetProperty(ref _currentUsername, value); }
+    public string DatabaseModeBadge { get => _databaseModeBadge; private set => SetProperty(ref _databaseModeBadge, value); }
     public string SelectedLegalEntity { get => _selectedLegalEntity; set => SetProperty(ref _selectedLegalEntity, value); }
     public string SelectedBranch { get => _selectedBranch; set => SetProperty(ref _selectedBranch, value); }
     public WorkspaceTabViewModel? ActiveTab { get => _activeTab; set => SetProperty(ref _activeTab, value); }
@@ -214,11 +217,14 @@ public sealed class ShellViewModel : ViewModelBase
             "distribution" => new DistributionTabViewModel(),
             "sfa" => new SfaConflictsTabViewModel(_api),
             "bi" => new ExecutiveBiTabViewModel(_api),
+            "audit" => new AuditDiagnosticsTabViewModel(_api),
             _ => throw new ArgumentOutOfRangeException(nameof(moduleKey))
         };
 
         OpenTabs.Add(created);
         ActiveTab = created;
+        if (created is AuditDiagnosticsTabViewModel auditTab)
+            _ = auditTab.RefreshAllAsync();
         return created;
     }
 
@@ -245,6 +251,7 @@ public sealed class ShellViewModel : ViewModelBase
         SelectedBranch = string.Empty;
         ActiveTab = null;
         CurrentUsername = string.Empty;
+        DatabaseModeBadge = "DB: Belum terhubung";
         IsAuthenticated = false;
         Login.IsReLoginModal = false;
         RefreshNavVisibility();
@@ -252,6 +259,10 @@ public sealed class ShellViewModel : ViewModelBase
 
     public async Task LoadOrganizationContextAsync()
     {
+        var infoRes = await _api.CheckServerCompatibilityAsync();
+        if (infoRes.IsSuccess && infoRes.Value is not null)
+            DatabaseModeBadge = $"DB: {infoRes.Value.PersistenceMode}";
+
         var leRes = await _api.ListLegalEntitiesAsync();
         LegalEntities.Clear();
         if (leRes.IsSuccess && leRes.Value is not null && leRes.Value.Count > 0)
