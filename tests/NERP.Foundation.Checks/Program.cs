@@ -2142,10 +2142,23 @@ public static class Program
         await host.ProvisionTenantAsync("TEN_PERF", "Perf Corp", "perfadmin", "perf@corp.test", "StrongPass#123");
         var tok = (await host.LoginAsync("TEN_PERF", "perfadmin", "StrongPass#123", "dev-perf-1", "Perf Client")).AccessToken;
 
-        // Warmup request to eliminate cold JIT jitter
+        // Warmup both benchmarked endpoints to eliminate cold JIT/JSON serialization jitter
         using (var warm = await host.Client.SendAsync(host.AuthGet("/api/v1/system/info", tok)))
         {
             AssertTrue(warm.StatusCode == HttpStatusCode.OK, "Warmup request failed.");
+        }
+        using (var warmBi = await host.Client.SendAsync(host.AuthPost("/api/v1/bi/reports/executive-snapshot", tok, new
+        {
+            branchId = (Guid?)null,
+            salesRevenue = 100_000_000m,
+            costOfGoodsSold = 70_000_000m,
+            stockAging = new { bucket0To30 = 10_000_000m, bucket31To60 = 0m, bucket61To90 = 0m, bucketOver90 = 0m },
+            arAging = new { bucket0To30 = 5_000_000m, bucket31To60 = 0m, bucket61To90 = 0m, bucketOver90 = 0m },
+            apAging = new { bucket0To30 = 3_000_000m, bucket31To60 = 0m, bucket61To90 = 0m, bucketOver90 = 0m },
+            sourceRowCount = 50
+        })))
+        {
+            AssertTrue(warmBi.StatusCode == HttpStatusCode.OK, "Warmup BI request failed.");
         }
 
         const int totalRequests = 100;
