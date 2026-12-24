@@ -1,115 +1,51 @@
-# NERP Enterprise V3 — Project Audit (`PROJECT_AUDIT.md`)
+# NERP Enterprise V3 — Forensic Project Audit (`PROJECT_AUDIT.md`)
 
-- **Audit Date**: 2026-12-22
-- **Repository Root**: `/home/antigravity/nerp` (branch `main`, HEAD `710de30`)
-- **Scope**: Read-only repository discovery & baseline audit per `prompts/00-project-initialization.md`, `.agents/skills/nerp-enterprise-v3-full-production/SKILL.md`, and `.agents/rules/nerp-architecture.md`.
-- **Evidence Policy**: Every finding is labeled `Verified`, `Suspected`, or `Unknown` with concrete repository evidence. No production data, migrations, or source code were altered during this audit.
-
----
-
-## 1. Executive Summary
-
-- **[Verified]** Repository `/home/antigravity/nerp` is an active, mature **Kotlin 2.1 + Compose Multiplatform Desktop + Ktor + jOOQ + Flyway + PostgreSQL 16** modular monolith (`id.nerp:nerp:1.0.0`), containing **5 Gradle subprojects**, **10 Flyway migrations (84 tables)**, **21 application services**, **139 REST route handlers**, **12 test suites**, **GitHub Actions CI/CD**, and **Docker Compose deployment profiles**.
-- **[Verified — CRITICAL BLOCKER]** There is a **fundamental stack mismatch** between the existing codebase (Kotlin/JVM/Compose/Ktor/jOOQ) and the locked NERP Enterprise V3 rules in `.agents/rules/nerp-architecture.md` and `SKILL.md` (ADR-002 C# WPF, ADR-003 ASP.NET Core, ADR-005 EF Core + Npgsql). Zero `.sln`, `.csproj`, or `.cs` files exist in the repository.
-- **[Verified]** No build/test command was re-executed during this read-only audit turn; test execution status in this turn is therefore **Unknown (Not Re-Run)** (historical CI workflow `.github/workflows/ci-cd.yml` defines `./gradlew check --no-daemon`).
+- **Audit Date**: 2026-12-24
+- **Repository Root**: `/home/antigravity/nerp` (baseline `main` @ `b650847` / `30059e8`)
+- **Audit Skill**: `.agents/skills/nerp-enterprise-v3-application-audit/SKILL.md`
+- **Evidence Policy**: Every finding is labeled `Verified`, `Suspected`, or `Unknown` with concrete `file:line` references or literal executed command outputs. Zero fabricated test claims.
 
 ---
 
-## 2. Repository & Build Inventory
+## 1. Executive Release Verdict
 
-### 2.1 Subprojects & Solution Structure (`Verified`)
-Evidence: `settings.gradle.kts`, `build.gradle.kts`, `gradle/libs.versions.toml`
-
-| Subproject | Role | Stack / Key Libraries |
-|---|---|---|
-| `:nerp-shared` | Shared DTOs, domain value types (`Money`), RBAC `Permission` enum | Kotlin 2.1.0, `kotlinx-serialization-json` 1.7.3, `kotlinx-datetime` 0.6.1 |
-| `:nerp-license` | Commercial Ed25519 offline license signing/verification & hardware fingerprint | Kotlin JVM 21, `oshi-core` 6.6.6 |
-| `:nerp-server` | REST API backend, business services, persistence, exports, CLI utilities | Ktor 3.0.3 (Netty), Koin 4.0.1, jOOQ 3.19.16, HikariCP 6.2.1, Flyway 10.22.0, PostgreSQL 42.7.5, Argon2-JVM 2.11, Quartz 2.5.0, Apache POI 5.3.0, PDFBox 3.0.3 |
-| `:nerp-desktop` | Cross-platform desktop UI client & local cache/Docker manager | Compose Multiplatform 1.7.3, Decompose 3.2.2, Ktor Client CIO 3.0.3, SQLDelight 2.0.2 (SQLite) |
-| `:nerp-testing` | End-to-end & integration test suites against real PostgreSQL 16 | JUnit 5.11.4, Kotest 5.9.1, MockK 1.13.16, Testcontainers PostgreSQL 1.20.4 |
-
-### 2.2 C# / .NET Artifacts (`Verified`)
-- `.sln` / `.csproj` / `.cs` files: **0 files found** in `/home/antigravity/nerp`.
+- **Production Readiness Status**: **`BLOCKED` (42 P0 groups open across Security/PG16/Domain/Desktop/SFA/CI/Deploy)**
+- **Architecture Stack Alignment**: **`Verified — ALIGNED`** with locked NERP Enterprise V3 rules (`.agents/rules/nerp-architecture.md`):
+  - **20 .NET 8 C# projects** (`NERP.sln`): `NERP.Api`, 12 strictly decoupled `NERP.Modules.*`, `NERP.Persistence.Postgres`, `NERP.Desktop.Core`, `NERP.Desktop.Wpf`, `NERP.Worker`, `NERP.Domain.Shared`, `NERP.BuildingBlocks.Application`, `NERP.Foundation.Checks`.
+  - **Native Android Kotlin SFA**: `mobile/nerp-sfa-android/` (Wave 1 Jetpack Compose + Room + WorkManager + OWASP MASVS v2 baseline).
+  - **Legacy Kotlin V1/V2**: Cleanly archived under `legacy-kotlin/` (isolated from V3 runtime).
+- **Critical Finding (Anti-False-Confidence)**: While InMemory domain checks (`85/85` at baseline) are green, **0 of 85 automated checks execute against live PostgreSQL 16**, hiding **5 P0 PostgreSQL runtime failures**, **7 Desktop↔API DTO contract mismatches**, **2 Android SFA P0 crashes/Non-LWW bugs**, and a **broken `.github/workflows/ci-cd.yml`** referencing a deleted root `./gradlew`.
 
 ---
 
-## 3. Architecture & Module Boundaries (`Verified`)
+## 2. Verified Repository Inventory (`Verified`)
 
-Evidence: `nerp-server/src/main/kotlin/id/nerp/server/` and `nerp-desktop/src/jvmMain/kotlin/id/nerp/desktop/`
-
-- **Backend Layout**: Layered single-module monolith (`domain/`, `application/`, `infrastructure/`, `presentation/`) rather than isolated per-domain Gradle subprojects.
-  - **21 Application Services**: `AccountingService`, `AdminService`, `AuthService`, `BackupRestoreService`, `BulkImportService`, `DashboardKpiService`, `DeskProductivityService`, `FinanceTreasuryReportService`, `HardeningAdminService`, `HrmService`, `IdempotencyService`, `InventoryService`, `MasterCatalogService`, `MasterPartnerOrgService`, `OfflineSyncService`, `PurchasingService`, `ReceivablePayableService`, `ReportingBiService`, `SalesService`, `ServiceSupport`, `SystemService`.
-  - **7 Route Files (139 route handlers)** under `/api/v1/`:
-    - `Routes.kt` (14): health, compatibility, auth, sequences, license verify, branches, users, roles, audit-logs
-    - `MasterRoutes.kt` (35): products, categories, brands, UOMs, warehouses, customers, suppliers, org/price lists
-    - `OperationalRoutes.kt` (27): inventory, stock movements, purchasing (PO/GRN), sales (SO/DO/Invoice), AR/AP
-    - `FinanceRoutes.kt` (24): COA, journals, fiscal periods, treasury/cash/bank, financial reports
-    - `AnalyticsRoutes.kt` (12): KPI dashboard, BI reports, exports, alerts
-    - `HrmHardeningRoutes.kt` (19): employees, attendance, leave, payroll, offline sync, backup/restore, system config
-    - `DeskRoutes.kt` (8): global search, print profiles, PDF print formats, timeline comments, bulk import
-- **Desktop Layout**: Compose Desktop using `RootComponent.kt` (Decompose state holder) + `NerpApiClient.kt` (HTTP client) + `LocalCacheStore.kt` (SQLite cache) + `DockerStackManager.kt` + 10 screen files. Desktop does **not** connect directly to PostgreSQL (`Verified`).
+| Layer | Projects / Paths | Current State (`Verified`) |
+| :--- | :--- | :--- |
+| **Shared & Building Blocks** | `src/NERP.Domain.Shared/`, `src/NERP.BuildingBlocks.Application/` | Zero AspNetCore/EFCore/WPF refs; `decimal`-only `Money` & `Quantity`. |
+| **Backend API & 12 Domain Modules** | `src/NERP.Api/`, `src/NERP.Modules.{Platform,Identity,MasterData,Inventory,Procurement,Sales,Finance,Warehouse,Distribution,SfaSync,ComplianceAndPromotions,IntegrationsAndBi}/` | 126 REST endpoints, zero cross-module compile refs (`ARCH-001..012`), PBKDF2-HMAC-SHA512 (210k), rotating refresh tokens, `AuditRedactor`. |
+| **PostgreSQL 16 Persistence** | `src/NERP.Persistence.Postgres/`, 14 SQL migrations, `deploy/nerp-v3-portable-bootstrap.sql` | 4/12 modules direct relational EF Core (`Platform`, `MasterData`, `Inventory`, `ComplianceAndPromotions`); 8/12 still in JSONB `platform.module_documents`; 5 P0 live runtime bugs open. |
+| **Background Worker** | `src/NERP.Worker/` | **No-op stub** (`Task.Delay(10s)`) + Dockerfile base image mismatch (`dotnet/runtime:8.0` vs `Microsoft.AspNetCore.App`). |
+| **Windows Desktop Client** | `src/NERP.Desktop.Core/` (`net8.0`), `src/NERP.Desktop.Wpf/` (`net8.0-windows`) | Clean API-client MVVM split, DPAPI store, USB HID scanner buffer, First-Run Wizard, new `AuditDiagnosticsView.xaml` (Wave 0). 5/10 operational tabs still stub/read-only and 7 DTO mismatches tracked for Wave 3. |
+| **Mobile Android SFA** | `mobile/nerp-sfa-android/` | Wave 1 implemented (17 files, 5 offline commands incl. NOO); 2 P0 runtime bugs & missing Gradle wrapper/CI build tracked for Wave 4. |
+| **Windows Installer & Deployment** | `installer/windows/`, `docker-compose.{prod,cloud}.yml`, `deploy/`, `scripts/` | Inno Setup `win-x64` pipeline builds `.exe` in GitHub Actions; upgrade `NERP.Api.exe` stop, PG16 setup UX, WAL archive ownership, and legacy `deploy/overrides/` cleanup tracked for Waves 3–4. |
+| **Governance & Skills** | `.agents/skills/` (5 skills), `.agents/rules/` (4 rules) | Full Production, Database Engineering, Desktop WPF UI, Android SFA Kotlin, and new Application Audit skill + `run-nerp-audit.sh`. |
 
 ---
 
-## 4. Database Schema, Migrations & Persistence (`Verified`)
+## 3. Defect Census Summary (`HEAD 30059e8` Baseline)
 
-Evidence: `nerp-server/src/main/resources/db/migration/`
+Full line-by-line register is maintained in [`.agents/skills/nerp-enterprise-v3-application-audit/references/master-bug-register-p0-to-p3.md`](../../.agents/skills/nerp-enterprise-v3-application-audit/references/master-bug-register-p0-to-p3.md).
 
-- **Migration Engine**: Flyway 10.22.0 (`V001` through `V010`), **84 tables total**:
-  - `V001__core_org_and_security.sql` (15 tables)
-  - `V002__master_data_core.sql` (17 tables)
-  - `V003__inventory_and_purchasing.sql` (14 tables)
-  - `V004__sales_ar_ap.sql` (13 tables)
-  - `V005__finance_and_accounting.sql` (9 tables)
-  - `V006__kpi_reporting_and_alerts.sql` (4 tables)
-  - `V007__hrm_and_hardening.sql` (10 tables)
-  - `V008__seed_default_category_brand.sql` (seed data)
-  - `V009__seed_operational_defaults.sql` (seed data)
-  - `V010__desk_productivity_timeline_print.sql` (2 tables)
-- **Data Types & Concurrency**:
-  - Zero `FLOAT`/`DOUBLE`/`REAL` SQL columns (`Verified`: grep hits were SQL comments only).
-  - `TIMESTAMPTZ` used across migrations (`Verified`).
-  - Optimistic concurrency column `version BIGINT NOT NULL DEFAULT 0` present on mutable core/master/operational tables (`Verified`).
-  - `IdempotencyService.kt` exists (`Verified`: 12 references across code/migrations).
-- **Persistence Pattern**: jOOQ `DSLContext` with explicit transactions (`JooqRepositories.kt`, `JooqMasterCatalogRepository.kt`, `JooqMasterPartnerOrgRepository.kt`, and raw jOOQ SQL in newer services).
-- **Gaps Verified**:
-  - `tenant_id` column: **0 occurrences** across all migrations and server Kotlin code.
-  - PostgreSQL `ROW LEVEL SECURITY` policies: **0 occurrences**.
-  - Transactional `outbox` / `inbox` tables: **0 occurrences**.
+| Severity | Baseline Open | Primary Risk Areas |
+| :--- | :-: | :--- |
+| **P0 — Critical** | **42** | RBAC cross-role/null-scope escalation (`BUG-P0-01..02`), PG16 RLS auth outage + 4 EF/SQL crashes (`BUG-P0-03,08..12`), in-memory `FirstRunSetupGate` (`BUG-P0-06`), webhook SSRF (`BUG-P0-07`), FX 16,000x / COGS / 3-way match / FEFO / PPh 22 / BuyXGetY / GL atomicity (`BUG-P0-13..30`), 7 Desktop DTO & runtime bugs (`BUG-P0-31..35`), 2 Android P0 bugs (`BUG-P0-36..37`), Worker/CI/WAL/5432/Overrides (`BUG-P0-38..42`). |
+| **P1 — High** | **45** | Unhandled NRE/ArgumentException 500s, missing SoD, `AuditRedactor` `TaxId` leak & `"nik"` over-redaction, password-change session revocation, `/ready` shallow probe, `UseForwardedHeaders`, 8/12 JSONB repos, Desktop Admin screens & keyboard bindings, Installer PG16 UX & upgrade locking. |
+| **P2 — Medium** | **28** | `Guid.Empty`/duplicate/parent FK checks, missing audit logs/`beforeJson`, `X-Correlation-Id` & derived idempotency length overflow, RFC 4180 CSV parser, memory leak caches, sequence burn, timing side-channel, CWD-dependent scripts. |
+| **P3 — Low** | **20** | Dead methods/branches, N+1/O(N) queries, minor version/rounding/tie-breaker drift, hardcoded XAML hex colors, stale script counters & `deploy/README.md`. |
 
 ---
 
-## 5. Security, Auth, Audit & Secrets (`Verified`)
+## 4. Remediation Governance
 
-Evidence: `ServerConfig.kt`, `JwtService.kt`, `PasswordHasher.kt`, `RouteHelpers.kt`, `.gitignore`, `git ls-files`
-
-- **Password Hashing**: Argon2id via `de.mkammerer:argon2-jvm` (`PasswordHasher.kt:20`, wipes char arrays in `finally`).
-- **Authentication**: JWT via `com.auth0.jwt` (`JwtService.kt:21-28`), access + refresh token endpoints in `Routes.kt`.
-- **Authorization**: Fine-grained RBAC via `call.requirePermission(Permission.X)` across routes (`Verified` in `MasterRoutes`, `OperationalRoutes`, `FinanceRoutes`, `HrmHardeningRoutes`, `DeskRoutes`).
-- **Proxy IP Handling**: `NERP_TRUST_PROXY_HEADERS` opt-in (`ServerConfig.kt:103`) and `resolveClientIp` in `RouteHelpers.kt`.
-- **Secrets Hygiene**:
-  - `.gitignore` excludes `.env`, `.env.*` (except `.env.example`), `client-server.env`, `vendor-keys/`, `*.key`, `*.lic`, `*.db`, `*.sqlite`, `data/`, `deploy/secrets/` (`Verified`).
-  - `git ls-files` shows **0 tracked secret files** (`deploy/overrides/compose.secrets.yaml` is only a Docker Compose override template) (`Verified`).
-  - Docker Secrets `*_FILE` pattern supported in `ServerConfig.kt` (`Verified`).
-- **Audit Trail**: `appendAudit` / `audit-logs` route exists (`Routes.kt:185`).
-- **Suspected / Unverified Security Areas**:
-  - `[Suspected]` Branch-level / resource-level IDOR checks need per-endpoint verification across all 139 routes.
-  - `[Unknown]` Desktop token storage encryption at rest in `LocalCacheStore.kt` (SQLite) was not inspected in depth during this pass.
-
----
-
-## 6. Testing, CI/CD, Observability & Deployment (`Verified`)
-
-- **Test Suites (12 files)**:
-  - Unit/Config: `SharedDomainTest`, `LicenseCryptoTest`, `ServerConfigTest`, `DesktopFoundationTest`
-  - Integration (PostgreSQL 16 Testcontainers): `AuditWave1RegressionTest`, `Phase2FoundationIntegrationTest`, `Phase3MasterDataIntegrationTest`, `Phase4OperationalIntegrationTest`, `Phase5FinanceIntegrationTest`, `Phase6AnalyticsReportingIntegrationTest`, `Phase7HrmHardeningIntegrationTest`, `Phase8ReleaseReadinessTest`, `PhaseBDeskProductivityIntegrationTest`
-  - **Execution in this audit turn**: Not re-run (`Unknown` for current working tree; last known CI definition runs `./gradlew check --no-daemon`).
-- **CI/CD (`.github/workflows/ci-cd.yml`)**:
-  - Runs `./gradlew check --no-daemon` on push/PR to `main` and `v*` tags.
-  - Builds server TAR/ZIP with SHA-256 checksums and native desktop installers (`.msi`, `.deb`, `.dmg`).
-- **Observability**:
-  - `/api/v1/system/health` exists (`Routes.kt:76`); separate `/ready` and `/live` probes **not found** (`Verified`).
-  - Structured logging via Logback + `kotlin-logging`; OpenTelemetry / distributed tracing **not found** (`Verified`).
-- **Deployment**:
-  - `compose.yaml`, `pwd.yml`, `docker-compose.yml`, `deploy/overrides/{compose.noproxy,compose.https,compose.backup-cron,compose.bind-mount-data,compose.secrets,compose.migrator}.yaml`, `deploy/scripts/nerp-up.{sh,ps1}`.
-  - No separate worker container/service for async outbox/inbox processing (`Verified`).
+Every open defect is assigned to a sequential, verifiable PR wave (**Wave 0 → Wave 5**) documented in [`docs/audit/IMPLEMENTATION_ROADMAP.md`](./IMPLEMENTATION_ROADMAP.md). No release may be declared production-ready until **P0 = 0** and live PostgreSQL 16 + Windows XAML + Android Gradle verification gates pass.

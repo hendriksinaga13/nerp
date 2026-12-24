@@ -127,6 +127,9 @@ public static class Program
         await RunAsyncCheck("SFA-001: Live GET /sfa/policy + 5-command sync (incl. OUTLET_REGISTRATION NOO) + Kotlin Android SFA OWASP contract", CheckSfaAndroidKotlinWave1Async);
         await RunAsyncCheck("DESK-013: Zero-Dummy PT/Branch org hydration after First-Run Setup + Full MasterData CRUD GUI (1-Click Defaults, Product, Customer, Supplier, PriceList)", CheckDesktopZeroDummyAndMasterDataCrudAsync);
         RunCheck("DB-003: Database Engineering Skill synced + Composite Tenant FKs + IEntityTypeConfiguration + Relational MasterData/Inventory + FOR UPDATE", CheckWaveDb1RelationalAndSkillSync);
+        RunCheck("AUD-001: Hardcore Application Audit Skill MD, Rule, Script, Master Bug Register (P0-P3) & refreshed docs/audit/", CheckHardcoreAuditSkillAndGovernance);
+        await RunAsyncCheck("AUD-002: Filtered append-only Audit Logs (/platform/audit-logs) + Redaction + Cross-Tenant Isolation + RBAC 403", CheckFilteredAuditLogsAndRbacAsync);
+        await RunAsyncCheck("AUD-003: Live System Diagnostics (/system/diagnostics) + Desktop AuditDiagnosticsTabViewModel + DB Mode Badge + Zero Secret Leak", CheckSystemDiagnosticsAndDesktopAuditViewAsync);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -2650,7 +2653,7 @@ public static class Program
         shell.Login.Password = "StrongPass#123";
         AssertTrue(await shell.Login.LoginAsync(), "Extended login failed.");
 
-        AssertTrue(shell.NavigationItems.Count == 10 && shell.NavigationItems.All(n => n.IsVisible), "All 10 module nav items should be visible to TenantAdmin.");
+        AssertTrue(shell.NavigationItems.Count >= 11 && shell.NavigationItems.All(n => n.IsVisible), "All module nav items (incl. Audit & Diagnostik) should be visible to TenantAdmin.");
 
         var sfaTab = (SfaConflictsTabViewModel)shell.OpenOrFocusTab("sfa")!;
         await sfaTab.RefreshAsync();
@@ -2669,7 +2672,7 @@ public static class Program
         var repoRoot = FindRepoRoot();
         var viewsDir = Path.Combine(repoRoot, "src", "NERP.Desktop.Wpf", "Views");
         var xamlViews = Directory.GetFiles(viewsDir, "*View.xaml");
-        AssertTrue(xamlViews.Length == 10, $"Expected 10 WPF XAML module views, found {xamlViews.Length}.");
+        AssertTrue(xamlViews.Length >= 11, $"Expected >= 11 WPF XAML module views (10 ERP + AuditDiagnosticsView), found {xamlViews.Length}.");
 
         var init0 = Path.Combine(repoRoot, "scripts", "postgres-init", "00_create_nerp_app_role.sh");
         var init1 = Path.Combine(repoRoot, "scripts", "postgres-init", "01_apply_all_migrations.sh");
@@ -2997,6 +3000,151 @@ public static class Program
             "PostgresInventoryRepository must use direct relational tables with FOR UPDATE row locking.");
         AssertTrue(docStore.Contains("ON CONFLICT (tenant_id, sequence_key)", StringComparison.Ordinal),
             "PostgresDocumentStore.NextSequenceAsync must use atomic PostgreSQL ON CONFLICT DO UPDATE RETURNING.");
+    }
+
+    private static void CheckHardcoreAuditSkillAndGovernance()
+    {
+        var repoRoot = FindRepoRoot();
+        var skillDir = Path.Combine(repoRoot, ".agents", "skills", "nerp-enterprise-v3-application-audit");
+        var requiredFiles = new[]
+        {
+            Path.Combine(skillDir, "SKILL.md"),
+            Path.Combine(skillDir, "references", "audit-domains-and-severity.md"),
+            Path.Combine(skillDir, "references", "anti-false-confidence-checklist.md"),
+            Path.Combine(skillDir, "references", "master-bug-register-p0-to-p3.md"),
+            Path.Combine(skillDir, "templates", "audit-report-template.md"),
+            Path.Combine(skillDir, "scripts", "run-nerp-audit.sh"),
+            Path.Combine(repoRoot, ".agents", "rules", "nerp-audit.md"),
+            Path.Combine(repoRoot, "src", "NERP.Desktop.Wpf", "Views", "AuditDiagnosticsView.xaml"),
+            Path.Combine(repoRoot, "src", "NERP.Api", "Endpoints", "SystemDiagnosticsEndpoints.cs")
+        };
+
+        foreach (var f in requiredFiles)
+            AssertTrue(File.Exists(f), $"Missing required Wave 0 audit artifact: {f}");
+
+        var projectAudit = File.ReadAllText(Path.Combine(repoRoot, "docs", "audit", "PROJECT_AUDIT.md"));
+        AssertTrue(!projectAudit.Contains("Zero .sln, .csproj, or .cs files exist", StringComparison.OrdinalIgnoreCase),
+            "docs/audit/PROJECT_AUDIT.md is still stale from Phase 0.");
+        AssertTrue(projectAudit.Contains("NERP Enterprise V3", StringComparison.Ordinal)
+                   && projectAudit.Contains("P0", StringComparison.Ordinal)
+                   && projectAudit.Contains("P3", StringComparison.Ordinal),
+            "docs/audit/PROJECT_AUDIT.md must document NERP V3 forensic audit P0-P3 baseline.");
+
+        var register = File.ReadAllText(Path.Combine(skillDir, "references", "master-bug-register-p0-to-p3.md"));
+        AssertTrue(register.Contains("BUG-P0-01", StringComparison.Ordinal)
+                   && register.Contains("BUG-P0-42", StringComparison.Ordinal)
+                   && register.Contains("BUG-P1-", StringComparison.Ordinal)
+                   && register.Contains("BUG-P2-", StringComparison.Ordinal)
+                   && register.Contains("BUG-P3-", StringComparison.Ordinal),
+            "master-bug-register-p0-to-p3.md must track full P0 through P3 register.");
+
+        var auditView = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Desktop.Wpf", "Views", "AuditDiagnosticsView.xaml"));
+        AssertTrue(auditView.Contains("DiagnosticChecks", StringComparison.Ordinal)
+                   && auditView.Contains("AuditLogs", StringComparison.Ordinal)
+                   && !auditView.Contains("=\"#", StringComparison.Ordinal),
+            "AuditDiagnosticsView.xaml must bind DiagnosticChecks & AuditLogs and use DynamicResource only (zero hardcoded hex).");
+    }
+
+    private static async Task CheckFilteredAuditLogsAndRbacAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+
+        await host.ProvisionTenantAsync("AUD-A", "PT Audit Alpha", "admin_a", "a@audit.test", "StrongAudit#2026!");
+        await host.ProvisionTenantAsync("AUD-B", "PT Audit Beta", "admin_b", "b@audit.test", "StrongAudit#2026!");
+
+        var tokA = await host.LoginAsync("AUD-A", "admin_a", "StrongAudit#2026!", "dev-aud-a", "Admin A PC");
+        var tokB = await host.LoginAsync("AUD-B", "admin_b", "StrongAudit#2026!", "dev-aud-b", "Admin B PC");
+
+        var leIdA = await host.PostAndGetIdAsync("/api/v1/platform/legal-entities", tokA.AccessToken, new { code = "LEA", name = "PT Alpha Utama", taxId = "01.111.222.3-444.000", baseCurrency = "IDR" });
+        var brIdA = await host.PostAndGetIdAsync("/api/v1/platform/branches", tokA.AccessToken, new { legalEntityId = leIdA, code = "BR-AUD", name = "Cabang Audit Alpha", timezoneIana = "Asia/Jakarta" });
+
+        // Filter by action + entityType + search
+        using var filteredResp = await host.Client.SendAsync(host.AuthGet($"/api/v1/platform/audit-logs?action=platform.branch&entityType=Branch&search={brIdA}&limit=20", tokA.AccessToken));
+        AssertTrue(filteredResp.StatusCode == HttpStatusCode.OK, $"Filtered audit-logs returned {(int)filteredResp.StatusCode}");
+        var filteredLogs = await filteredResp.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(filteredLogs.ValueKind == JsonValueKind.Array && filteredLogs.GetArrayLength() == 1,
+            $"Expected exactly 1 filtered branch audit log, got {(filteredLogs.ValueKind == JsonValueKind.Array ? filteredLogs.GetArrayLength() : -1)}");
+        AssertTrue(filteredLogs[0].GetProperty("action").GetString() == "platform.branch.created", "Filtered audit log action mismatch.");
+
+        // Tenant B must NEVER see Tenant A's branch audit log
+        using var crossTenantResp = await host.Client.SendAsync(host.AuthGet($"/api/v1/platform/audit-logs?search={brIdA}&limit=50", tokB.AccessToken));
+        AssertTrue(crossTenantResp.StatusCode == HttpStatusCode.OK, "Tenant B audit-logs request failed.");
+        var crossLogs = await crossTenantResp.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(crossLogs.ValueKind == JsonValueKind.Array && crossLogs.GetArrayLength() == 0,
+            "Cross-tenant leak detected: Tenant B observed Tenant A audit log!");
+
+        // Create a non-audit user and verify 403 on both /platform/audit-logs and /system/diagnostics
+        using var createUserResp = await host.Client.SendAsync(host.AuthPost("/api/v1/iam/users", tokA.AccessToken, new
+        {
+            username = "staff_no_audit",
+            email = "staff@audit.test",
+            password = "StaffPassword#2026!",
+            roleCode = "STAFF_MD_ONLY",
+            permissions = new[] { "masterdata:read" }
+        }));
+        AssertTrue(createUserResp.StatusCode == HttpStatusCode.Created, $"Create limited user failed: {(int)createUserResp.StatusCode}");
+        var tokStaff = await host.LoginAsync("AUD-A", "staff_no_audit", "StaffPassword#2026!", "dev-staff-1", "Staff PC");
+
+        using var deniedAudit = await host.Client.SendAsync(host.AuthGet("/api/v1/platform/audit-logs", tokStaff.AccessToken));
+        AssertTrue(deniedAudit.StatusCode == HttpStatusCode.Forbidden, $"Expected 403 on audit-logs for limited user, got {(int)deniedAudit.StatusCode}");
+
+        using var deniedDiag = await host.Client.SendAsync(host.AuthGet("/api/v1/system/diagnostics", tokStaff.AccessToken));
+        AssertTrue(deniedDiag.StatusCode == HttpStatusCode.Forbidden, $"Expected 403 on system/diagnostics for limited user, got {(int)deniedDiag.StatusCode}");
+    }
+
+    private static async Task CheckSystemDiagnosticsAndDesktopAuditViewAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+
+        var serverUrl = host.Client.BaseAddress!.ToString();
+        var tokenStore = new InMemoryTokenStore();
+        var cfgStore = new InMemoryClientConfigStore(new DesktopClientConfig(serverUrl, "", "AllInOne"));
+        var apiClient = new NerpDesktopApiClient(new HttpClient { BaseAddress = host.Client.BaseAddress }, tokenStore);
+        var shell = new ShellViewModel(apiClient, tokenStore, cfgStore);
+
+        // Complete First-Run Setup so Tenant + LegalEntity + Branch + Warehouse are auto-created
+        shell.FirstRunSetup.CompanyCode = "PTDIAG";
+        shell.FirstRunSetup.CompanyName = "PT Diagnostik Nusantara";
+        shell.FirstRunSetup.AdminUsername = "admin_diag";
+        shell.FirstRunSetup.AdminEmail = "admin@diag.test";
+        shell.FirstRunSetup.AdminPassword = "StrongDiag#2026!";
+        shell.FirstRunSetup.ConfirmPassword = "StrongDiag#2026!";
+        AssertTrue(await shell.FirstRunSetup.CompleteSetupAsync(), $"First-run setup failed: {shell.FirstRunSetup.StatusMessage}");
+
+        shell.Login.Password = "StrongDiag#2026!";
+        AssertTrue(await shell.Login.LoginAsync(), $"Desktop login failed: {shell.Login.ValidationError}");
+
+        await shell.LoadOrganizationContextAsync();
+        AssertTrue(shell.DatabaseModeBadge.Contains("InMemory", StringComparison.OrdinalIgnoreCase),
+            $"Expected DatabaseModeBadge to indicate InMemory mode, got '{shell.DatabaseModeBadge}'");
+
+        // Verify raw /api/v1/system/diagnostics leaks zero secrets
+        var stored = tokenStore.Load();
+        AssertTrue(stored is not null, "Expected stored desktop access token.");
+        using var rawDiagResp = await host.Client.SendAsync(host.AuthGet("/api/v1/system/diagnostics", stored!.AccessToken));
+        AssertTrue(rawDiagResp.StatusCode == HttpStatusCode.OK, $"GET /api/v1/system/diagnostics returned {(int)rawDiagResp.StatusCode}");
+        var rawDiagText = await rawDiagResp.Content.ReadAsStringAsync();
+        AssertTrue(!rawDiagText.Contains("Password=", StringComparison.OrdinalIgnoreCase)
+                   && !rawDiagText.Contains("JwtSecret", StringComparison.OrdinalIgnoreCase)
+                   && !rawDiagText.Contains("NERP_JWT_SECRET", StringComparison.OrdinalIgnoreCase)
+                   && !rawDiagText.Contains("Host=", StringComparison.OrdinalIgnoreCase),
+            "Security violation: /api/v1/system/diagnostics leaked sensitive configuration text!");
+
+        // Open Audit & Diagnostik tab via ShellViewModel and verify ViewModel hydration
+        var auditTab = shell.OpenOrFocusTab("audit") as AuditDiagnosticsTabViewModel;
+        AssertTrue(auditTab is not null, "Failed to open AuditDiagnosticsTabViewModel from ShellViewModel.");
+        AssertTrue(await auditTab!.RefreshAllAsync(), $"AuditDiagnosticsTabViewModel.RefreshAllAsync failed: {auditTab.StatusMessage}");
+
+        AssertTrue(auditTab.OrganizationSummary == "1 PT / 1 Cabang / 1 Gudang",
+            $"Unexpected OrganizationSummary: '{auditTab.OrganizationSummary}'");
+        AssertTrue(auditTab.DiagnosticChecks.Any(c => c.Code == "DIAG-DB-MODE" && c.Status == "WARN"),
+            "Expected DIAG-DB-MODE WARN check in InMemory mode.");
+        AssertTrue(auditTab.DiagnosticChecks.Any(c => c.Code == "DIAG-ORG-HIERARCHY" && c.Status == "PASS"),
+            "Expected DIAG-ORG-HIERARCHY PASS check after first-run setup.");
+        AssertTrue(auditTab.AuditLogs.Count >= 4,
+            $"Expected >= 4 append-only audit logs (LE/Branch/Warehouse/FirstRun), got {auditTab.AuditLogs.Count}");
+        AssertTrue(auditTab.AuditLogs.Any(a => a.AfterJson.Contains("[REDACTED]", StringComparison.Ordinal)),
+            "Expected redacted password snapshot in first-run audit log.");
     }
 
     private static void RunCheck(string name, Action action)

@@ -358,7 +358,16 @@ public static class PlatformIdentityEndpoints
                 : Problem(http, StatusCodes.Status400BadRequest, result.Error!.Code, result.Error.Message);
         });
 
-        v1.MapGet("/platform/audit-logs", async (HttpContext http, int? limit, PlatformService platform, CancellationToken ct) =>
+        v1.MapGet("/platform/audit-logs", async (
+            HttpContext http,
+            int? limit,
+            string? action,
+            string? entityType,
+            string? search,
+            DateTimeOffset? fromUtc,
+            DateTimeOffset? toUtc,
+            PlatformService platform,
+            CancellationToken ct) =>
         {
             var principal = http.GetNerpPrincipal();
             if (principal is null)
@@ -371,7 +380,8 @@ public static class PlatformIdentityEndpoints
                 return Problem(http, StatusCodes.Status403Forbidden, "FORBIDDEN", "Missing platform:audit:read permission.");
             }
 
-            var items = await platform.ListAuditLogsAsync(principal.TenantId, limit ?? 100, ct);
+            var query = new AuditLogQuery(action, entityType, search, fromUtc, toUtc, limit ?? 100);
+            var items = await platform.QueryAuditLogsAsync(principal.TenantId, query, ct);
             return Results.Ok(items);
         });
     }

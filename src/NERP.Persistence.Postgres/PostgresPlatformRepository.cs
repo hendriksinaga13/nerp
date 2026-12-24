@@ -87,13 +87,55 @@ public sealed class PostgresPlatformRepository(IDbContextFactory<NerpPostgresDbC
         await db.SaveChangesAsync(cancellationToken);
     }
 
-    public async Task<IReadOnlyList<AuditLogEntry>> ListAuditLogsAsync(Guid tenantId, int limit, CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<AuditLogEntry>> ListAuditLogsAsync(Guid tenantId, int limit, CancellationToken cancellationToken = default) =>
+        QueryAuditLogsAsync(tenantId, new AuditLogQuery(Limit: limit), cancellationToken);
+
+    public async Task<IReadOnlyList<AuditLogEntry>> QueryAuditLogsAsync(Guid tenantId, AuditLogQuery query, CancellationToken cancellationToken = default)
     {
+        if (tenantId == Guid.Empty)
+        {
+            return [];
+        }
+
         await using var db = await factory.CreateDbContextAsync(cancellationToken);
-        return await db.AuditLogs.AsNoTracking()
-            .Where(x => x.TenantId == tenantId)
+        var q = db.AuditLogs.AsNoTracking().Where(x => x.TenantId == tenantId);
+
+        if (query.FromUtc.HasValue)
+        {
+            q = q.Where(x => x.OccurredAtUtc >= query.FromUtc.Value);
+        }
+
+        if (query.ToUtc.HasValue)
+        {
+            q = q.Where(x => x.OccurredAtUtc <= query.ToUtc.Value);
+        }
+
+        if (!string.IsNullOrWhiteSpace(query.Action))
+        {
+            var actionFilter = query.Action.Trim().ToLowerInvariant();
+            q = q.Where(x => x.Action.ToLower().Contains(actionFilter));
+        }
+
+        if (!string.IsNullOrWhiteSpace(query.EntityType))
+        {
+            var entityFilter = query.EntityType.Trim().ToLowerInvariant();
+            q = q.Where(x => x.EntityType.ToLower() == entityFilter);
+        }
+
+        if (!string.IsNullOrWhiteSpace(query.Search))
+        {
+            var search = query.Search.Trim().ToLowerInvariant();
+            q = q.Where(x =>
+                x.Action.ToLower().Contains(search)
+                || x.EntityType.ToLower().Contains(search)
+                || x.EntityId.ToLower().Contains(search)
+                || (x.Reason != null && x.Reason.ToLower().Contains(search))
+                || x.CorrelationId.ToLower().Contains(search));
+        }
+
+        return await q
             .OrderByDescending(x => x.OccurredAtUtc)
-            .Take(Math.Clamp(limit, 1, 500))
+            .Take(Math.Clamp(query.Limit, 1, 500))
             .ToListAsync(cancellationToken);
     }
 }

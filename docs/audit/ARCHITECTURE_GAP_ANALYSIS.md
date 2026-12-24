@@ -1,60 +1,40 @@
-# NERP Enterprise V3 — Architecture Gap Analysis (`ARCHITECTURE_GAP_ANALYSIS.md`)
+# NERP Enterprise V3 — Architecture & Implementation Gap Analysis
 
-- **Audit Date**: 2026-12-22
-- **Baseline Compared**: Current `/home/antigravity/nerp` repository vs. NERP Enterprise V3 Blueprint (`docs/00`–`docs/12`, `SKILL.md`, `.agents/rules/nerp-architecture.md`, `references/decision-register.md`).
-
----
-
-## 1. Critical Architectural & Stack Gaps
-
-| Area | V3 Blueprint Target (Locked / Proposed) | Current Repository State | Status | Gap Severity |
-|---|---|---|---|---|
-| **Technology Stack** (ADR-002, ADR-003, ADR-005) | C# WPF (MVVM) + ASP.NET Core + EF Core + Npgsql | Kotlin 2.1 + Compose Multiplatform Desktop + Ktor 3.0.3 + jOOQ 3.19 + Flyway 10 | `Verified` | **CRITICAL (Blocker)** |
-| **Database** (ADR-004) | PostgreSQL | PostgreSQL 16 (via Flyway + jOOQ + Testcontainers) | `Verified` | Aligned |
-| **Architecture Style** (ADR-001) | Modular Monolith with strict module boundaries & architecture tests | Single backend Gradle module (`:nerp-server`) with layered packages (`domain`/`application`/`infrastructure`/`presentation`); no architecture boundary tests | `Verified` | **High** |
-| **Multi-Tenancy & RLS** (ADR-009, ADR-017) | Strict `tenant_id` scoping in queries, constraints, indexes, auth, plus PostgreSQL RLS evaluation | `tenant_id` = 0 occurrences; PostgreSQL RLS = 0 occurrences (currently single-company, multi-branch) | `Verified` | **Critical** |
-| **API Contract / OpenAPI** (`docs/04`) | Versioned REST + published OpenAPI + Problem Details + contract tests | `/api/v1/...` REST with custom `ApiResponse` envelope; OpenAPI/Swagger = 0 occurrences; no contract test project | `Verified` | **High** |
-| **Reliability / Outbox-Inbox** (`docs/01`, `docs/04`) | Transactional Outbox, Inbox deduplication, Worker service, DLQ & replay | `outbox` = 0 occurrences; no dedicated worker process or DLQ/replay; `IdempotencyService` exists | `Verified` | **High** |
-| **Hybrid / Offline Sync** (ADR-006, ADR-012, ADR-013) | Scoped offline commands, device revocation, encrypted local DB, explicit conflict resolution (no LWW for stock/payment/GL) | `OfflineSyncService.kt` + SQLite `LocalCacheStore.kt` exist; conflict policy, device revocation, and local encryption at rest require full verification & policy sign-off | `Verified` / `Unknown` | **High** |
-| **Observability** (`docs/10`) | Structured logs, metrics, distributed tracing, `/health`, `/ready`, `/live`, alerting | Logback + `/api/v1/system/health`; no `/ready`, `/live`, metrics endpoint, or OpenTelemetry tracing | `Verified` | **Medium** |
-| **Testing & Quality Gates** (`docs/09`) | Unit, Integration, Contract, Architecture, E2E, Security, Performance, Migration, Backup/Restore, Sync/Recovery | Unit + PostgreSQL 16 Integration tests exist (12 suites); missing Contract, Architecture, Performance/Load, and automated DR restore drill tests | `Verified` | **Medium** |
+- **Baseline Date**: 2026-12-24 (`HEAD b650847` / `30059e8` + Wave 0 Audit Foundation)
+- **Previous Gap Closed**: The legacy Phase 0 Kotlin-vs-.NET stack conflict is **CLOSED** (`legacy-kotlin/` archived, 20 C# .NET 8 projects live on `main`).
 
 ---
 
-## 2. Domain Coverage Gap Matrix (vs. `references/domain-catalog.md`)
+## 1. Current Cross-Layer Gap Matrix (`Verified`)
 
-| V3 Bounded Context | Current Implementation Status | Evidence | Gap Summary |
-|---|---|---|---|
-| **Platform & Tenant Admin** | Partial (`Verified`) | `V001`, `AdminService.kt`, `SystemService.kt` | Has company/branch/system config, but **no tenant lifecycle, tenant isolation, or feature flags**. |
-| **Identity & Access Management (IAM)** | Strong baseline (`Verified`) | `AuthService.kt`, `JwtService.kt`, `PasswordHasher.kt`, `Permission` enum | Has Argon2id, JWT refresh, RBAC; missing device trust/revocation, step-up auth, and tenant-scoped claims. |
-| **Organization & Master Data** | Strong baseline (`Verified`) | `V002`, `MasterPartnerOrgService.kt`, `MasterRoutes.kt` | Customers, suppliers, branches, warehouses exist; missing territory hierarchy and effective-dated duplicate resolution. |
-| **Product & Catalog** | Strong baseline (`Verified`) | `V002`, `MasterCatalogService.kt` | SKU, category, brand, UOM, barcode exist; lot/serial/expiry/warranty tracking policies need owner decision (ADR-020). |
-| **Sales / Order-to-Cash** | Partial-Strong (`Verified`) | `V004`, `SalesService.kt`, `OperationalRoutes.kt` | Has SO, DO, Invoice, Returns; missing **Sales Quotations**, advanced credit hold workflows, and allocation concurrency stress tests. |
-| **Pricing & Trade Promotion** | Partial (`Verified`) | `V002` price lists | Basic price lists exist; missing **trade promotion engine, discount precedence rules, and approval workflows**. |
-| **Procurement / Procure-to-Pay** | Partial-Strong (`Verified`) | `V003`, `PurchasingService.kt` | Has PO, GRN, AP handoff; missing **Requisitions, RFQ, Supplier Quotations, and strict 3-way match variance workflow**. |
-| **Warehouse Management (WMS)** | Missing / Minimal (`Verified`) | `V002`/`V003` warehouses | Warehouses exist, but **no bins/locations, putaway, picking, packing, or cycle count workflows**. |
-| **Inventory & Costing** | Partial-Strong (`Verified`) | `V003`, `InventoryService.kt` | Stock ledger/movements/transfers exist; **costing policy (ADR-010) and negative stock policy (ADR-011) are still Open**. |
-| **Distribution & Logistics** | Missing (`Verified`) | No route/fleet/POD tables in `V001`–`V010` | **No routes, vehicles, dispatch planning, or Proof of Delivery (POD)**. |
-| **Sales Force Automation (SFA)** | Missing (`Verified`) | No visit/van-sales tables in `V001`–`V010` | **No sales visits, van sales, stock-on-van, or territory field collection**. |
-| **CRM & Customer Service** | Missing (`Verified`) | No CRM tables in `V001`–`V010` | **No leads, opportunities, cases, or customer service history**. |
-| **AR / AP / Treasury / GL** | Strong baseline (`Verified`) | `V004`, `V005`, `ReceivablePayableService.kt`, `AccountingService.kt`, `FinanceTreasuryReportService.kt` | Double-entry GL, COA, periods, AR/AP allocations, treasury exist; missing **Cost Centers, Budgets, formal posting matrix doc, and bank reconciliation automation**. |
-| **Tax & Compliance (Indonesia)** | Partial / Unverified (`Suspected`) | Tax fields in sales/purchasing/finance | **No verified Indonesia e-Faktur / statutory tax compliance engine** (ADR-015 Open). |
-| **HR & Payroll** | Baseline exists (`Verified`) | `V007`, `HrmService.kt` | Employees, attendance, leave, payroll exist; requires local Indonesian labor/BPJS/PPh21 compliance verification. |
-| **BI & Analytics** | Baseline exists (`Verified`) | `V006`, `DashboardKpiService.kt`, `ReportingBiService.kt` | Dashboards and exports exist; missing semantic layer and read-replica isolation for enterprise load. |
-| **Integration & Automation** | Minimal (`Verified`) | `BulkImportService.kt`, `DeskRoutes.kt` | Excel/CSV bulk import exists; **no webhooks, connector hub, transactional outbox/inbox, or DLQ**. |
+| Architecture Dimension | Target Standard (Locked ADRs & Skills) | Actual Current State (`Verified`) | Severity | Target Wave |
+| :--- | :--- | :--- | :-: | :-: |
+| **IAM & Scoped RBAC** | Per-assignment `(Role, Permissions, Scope)` enforcement + mandatory `MustChangePassword` + atomic refresh rotation | Flattened permissions detached from scopes (`SecurityPrimitives.cs:222-236`), null-scope bypass, unenforced `MustChangePassword`, refresh TOCTOU | **P0** | Wave 1 |
+| **PostgreSQL 16 Live Runtime** | Clean startup, auth, CRUD, outbox, and fail-closed RLS under `nerp_app` (`NOBYPASSRLS`) | 5 P0 runtime defects: pre-auth/auth RLS outage, missing `platform.outbox_messages`, retry+tx conflict, detached `Version` concurrency error, missing `jsonb` column mapping | **P0** | Wave 1 |
+| **Database Relational Parity** | 12/12 modules in direct relational tables with composite `(tenant_id, id)` FKs & immutable triggers (`ADR-DB-001..023`) | 4/12 modules relational (`Platform`, `MasterData`, `Inventory`, `ComplianceAndPromotions`); **8/12 modules still in JSONB `platform.module_documents`** (bypassing GL triggers & constraints); composite FKs on 2/12 schemas only | **P1** | Wave 4 |
+| **Domain Accounting, Tax & Inventory Invariants** | Atomic ledger+balance+FIFO+GL+subledger, exact Indonesia PPN/PPh 22/23, COGS return valuation, 3-way match `Received - Returned`, strict SoD | 17 P0 domain/financial bugs & 15 P1 validation/SoD/costing bugs verified across 12 services | **P0** | Wave 2 |
+| **Desktop WPF Coverage & API Contracts** | 100% Zero-GUID, Full CRUD, Zero-Crash, exact DTO parity across all modules & Admin screens | 42/126 API endpoints wired; **7 silent DTO mismatches**; `LoadLookupsAsync()` never called in live WPF; 4 tabs need raw GUIDs; 5/10 tabs stub/read-only; `AuditDiagnosticsView` added in Wave 0; Org/IAM/Approval screens missing | **P0** | Wave 3 |
+| **Mobile Android Kotlin SFA** | Offline Room + WorkManager, 5 commands (incl. NOO), strict Non-LWW, OWASP MASVS v2, CI Gradle build | Wave 1 exists (17 files) but crashes on `Customer.creditLimit` `JsonObject` and maps integer `SyncEventOutcome.Status` to `APPLIED` (Non-LWW violation); no Gradle wrapper/CI compile; Waves 2–3 unimplemented | **P0** | Wave 4 |
+| **Background Worker (`NERP.Worker`)** | Reliable transactional outbox dispatcher & dead-letter monitor | No-op `Task.Delay(10s)` stub; Dockerfile uses `dotnet/runtime:8.0` lacking `Microsoft.AspNetCore.App` | **P0** | Wave 4 |
+| **Windows Installer & Upgrade Lifecycle** | Zero-code install + clean `NERP.Api.exe` stop on upgrade/uninstall + optional PG16 connection setup | Silent fallback to volatile InMemory; stale `NERP.Api.exe` process stays alive across upgrades; `LocalServerBootstrapper` binds `0.0.0.0` | **P1** | Wave 3 |
+| **CI/CD & Test Truthfulness** | 100% green workflows + real PG16 integration tests + Android compile + Docker build checks | `.github/workflows/ci-cd.yml` fails every push calling deleted `./gradlew`; 0/85 tests hit live PostgreSQL 16; `verify-postgres-and-dr-drill.sh` omits migrations 002 & 003 | **P0** | Wave 1 |
+| **Audit & Self-Diagnostics** | Repeatable audit skill, fresh `docs/audit/`, filtered append-only Audit Trail & live System Diagnostics UI | **Wave 0 closes this gap**: Skill MD + Rule + Script + `docs/audit/` refresh + `GET /api/v1/system/diagnostics` + `AuditDiagnosticsView.xaml` + `AUD-001..003` | **Closing (Wave 0)** | Wave 0 |
 
 ---
 
-## 3. Architectural Decision Gate (Must Resolve Before Any Code Changes)
+## 2. 12-Module PostgreSQL Relational Parity Breakdown
 
-Per `.agents/rules/nerp-architecture.md` Rule #1 ("Jangan mengganti stack atau arsitektur tanpa persetujuan eksplisit pemilik produk") and `SKILL.md` Section 2:
-
-There are only **two valid paths forward**, and **implementation MUST NOT begin** until the product owner approves one:
-
-1. **Option A — Rebuild / New Solution on Locked V3 Stack (C# WPF + ASP.NET Core + EF Core + Npgsql + PostgreSQL)**
-   - Follows ADR-002, ADR-003, ADR-005 strictly.
-   - Means starting a new `.NET` solution (`src/NERP.*`, `tests/NERP.*`) — either in a fresh repository/branch or alongside the legacy Kotlin codebase while migrating domain concepts cleanly.
-   - **Trade-off**: Rebuilds 84 tables, 139 endpoints, and desktop UI from scratch; preserves strict compliance with V3 locked rules.
-2. **Option B — Supersede ADR-002 / ADR-003 / ADR-005 via Approved ADR to Keep Existing Kotlin Stack**
-   - Keeps the existing working Kotlin 2.1 + Compose Desktop + Ktor + jOOQ + Flyway + PostgreSQL 16 codebase and closes the V3 enterprise gaps (multi-tenancy/RLS, OpenAPI, outbox/worker, modular boundaries, WMS/Distribution/CRM/Quotations/Tax) incrementally.
-   - **Trade-off**: Requires formal Product Owner approval to supersede ADR-002, ADR-003, and ADR-005 and update `.agents/rules/nerp-architecture.md`.
+| # | Module | Current Postgres Implementation | Relational Gap |
+| :-: | :--- | :--- | :--- |
+| 1 | `Platform` | Direct EF Core (`5` tables) | Add `platform.outbox_messages` (Wave 1); fix `jsonb` column types |
+| 2 | `MasterData` | Direct EF Core (`10` tables) | Fix detached `Version` concurrency update (Wave 1); add remaining composite FKs |
+| 3 | `Inventory` | Direct EF Core (`4` tables) | Fix `EnableRetryOnFailure` + tx & `Version` update (Wave 1); atomic unit-of-work |
+| 4 | `ComplianceAndPromotions` | Direct EF Core (`3` tables) | Convert synchronous methods to async; add audit logs & tax/promo math fixes |
+| 5 | `Identity` | JSONB `platform.module_documents` | Migrate 6 `iam.*` tables to direct EF Core (Wave 4) |
+| 6 | `Procurement` | JSONB `platform.module_documents` | Migrate 9 `procurement.*` tables to direct EF Core (Wave 4) |
+| 7 | `Sales` | JSONB `platform.module_documents` | Migrate 9 `sales.*` tables to direct EF Core (Wave 4) |
+| 8 | `Finance` | JSONB `platform.module_documents` | Migrate 8 `finance.*` tables to restore DB-level GL immutability triggers (Wave 4; add `module_documents` GL guard in Wave 1) |
+| 9 | `Warehouse` | JSONB `platform.module_documents` | Migrate 6 `wms.*` tables to direct EF Core (Wave 4) |
+| 10 | `Distribution` | JSONB `platform.module_documents` | Migrate 5 `distribution.*` tables to direct EF Core (Wave 4) |
+| 11 | `SfaSync` | JSONB `platform.module_documents` | Migrate 4 `sfa.*` tables to enforce DB-level `uq_sfa_inbox_dedup` (Wave 4) |
+| 12 | `IntegrationsAndBi` | JSONB `platform.module_documents` (sync-over-async) | Migrate 4 `integrations_bi.*` tables + true async (Wave 4) |

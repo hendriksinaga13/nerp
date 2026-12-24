@@ -1,0 +1,105 @@
+<UserControl x:Class="NERP.Desktop.Wpf.Views.AuditDiagnosticsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <DockPanel Margin="12">
+        <!-- Top Header & Live Summary Cards -->
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+            <DockPanel Margin="0,0,0,8">
+                <Button DockPanel.Dock="Right" Content="Refresh Semua (F5)" Command="{Binding RefreshAllCommand}" Padding="12,6" FontWeight="Bold" />
+                <StackPanel>
+                    <TextBlock Text="Audit &amp; Diagnostik Sistem (Append-Only &amp; Self-Check)" FontSize="18" FontWeight="Bold" />
+                    <TextBlock Text="{Binding StatusMessage}" Foreground="{DynamicResource AccentBrush}" Margin="0,2,0,0" />
+                </StackPanel>
+            </DockPanel>
+
+            <UniformGrid Columns="4" Margin="0,4,0,4">
+                <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="0,0,6,0">
+                    <StackPanel>
+                        <TextBlock Text="Mode Database" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                        <TextBlock Text="{Binding PersistenceModeLabel}" FontSize="13" FontWeight="Bold" TextWrapping="Wrap" Margin="0,2,0,0" />
+                    </StackPanel>
+                </Border>
+                <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="3,0,3,0">
+                    <StackPanel>
+                        <TextBlock Text="Status Kesehatan" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                        <TextBlock Text="{Binding OverallStatusLabel}" FontSize="13" FontWeight="Bold" TextWrapping="Wrap" Margin="0,2,0,0" />
+                    </StackPanel>
+                </Border>
+                <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="3,0,3,0">
+                    <StackPanel>
+                        <TextBlock Text="Struktur Organisasi" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                        <TextBlock Text="{Binding OrganizationSummary}" FontSize="13" FontWeight="Bold" TextWrapping="Wrap" Margin="0,2,0,0" />
+                    </StackPanel>
+                </Border>
+                <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="6" Padding="10" Margin="6,0,0,0">
+                    <StackPanel>
+                        <TextBlock Text="Konflik SFA Terbuka / Cek Terakhir" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                        <TextBlock Text="{Binding OpenSfaConflictsLabel, StringFormat='Konflik: {0}'}" FontSize="13" FontWeight="Bold" Margin="0,2,0,0" />
+                        <TextBlock Text="{Binding LastCheckedText}" FontSize="10" Foreground="{DynamicResource MutedTextBrush}" />
+                    </StackPanel>
+                </Border>
+            </UniformGrid>
+        </StackPanel>
+
+        <!-- Two Sub-Tabs: Live System Diagnostics & Append-Only Audit Trail -->
+        <TabControl Background="{DynamicResource SurfaceBrush}">
+            <TabItem Header="Diagnostik &amp; Kesiapan Sistem">
+                <DockPanel Margin="8">
+                    <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
+                        <Button Content="Jalankan Self-Check Ulang" Command="{Binding RefreshDiagnosticsCommand}" Padding="10,5" />
+                    </StackPanel>
+                    <DataGrid ItemsSource="{Binding DiagnosticChecks}" AutoGenerateColumns="False" IsReadOnly="True"
+                              Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Kode" Binding="{Binding Code}" Width="160" />
+                            <DataGridTextColumn Header="Kategori" Binding="{Binding Category}" Width="110" />
+                            <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="75" />
+                            <DataGridTextColumn Header="Ringkasan" Binding="{Binding Summary}" Width="*" />
+                            <DataGridTextColumn Header="Rekomendasi Aksi" Binding="{Binding Recommendation}" Width="*" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+
+            <TabItem Header="Jejak Audit (Append-Only)">
+                <DockPanel Margin="8">
+                    <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                        <StackPanel Margin="0,0,8,4">
+                            <TextBlock Text="Filter Aksi (mis. platform.)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                            <TextBox Text="{Binding ActionFilter, UpdateSourceTrigger=PropertyChanged}" Width="180" Padding="5" />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,8,4">
+                            <TextBlock Text="Filter Entitas (mis. Branch)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                            <TextBox Text="{Binding EntityTypeFilter, UpdateSourceTrigger=PropertyChanged}" Width="150" Padding="5" />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,8,4">
+                            <TextBlock Text="Kata Kunci / CorrelationId" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                            <TextBox Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" Width="210" Padding="5" />
+                        </StackPanel>
+                        <Button Content="Cari Jejak Audit" Command="{Binding RefreshAuditLogsCommand}" Padding="12,6" VerticalAlignment="Bottom" Margin="0,0,0,4" />
+                    </WrapPanel>
+
+                    <Border DockPanel.Dock="Bottom" Background="{DynamicResource AppBackgroundBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="4" Padding="8" Margin="0,8,0,0">
+                        <StackPanel>
+                            <TextBlock Text="Snapshot JSON (Ter-Redact Otomatis oleh AuditRedactor — Read-Only)" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,0,4" />
+                            <TextBox Text="{Binding SelectedAuditAfterJson, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" Height="78" VerticalScrollBarVisibility="Auto"
+                                     Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource PrimaryTextBrush}" BorderBrush="{DynamicResource BorderBrush}" />
+                        </StackPanel>
+                    </Border>
+
+                    <DataGrid ItemsSource="{Binding AuditLogs}" SelectedItem="{Binding SelectedAuditLog}" AutoGenerateColumns="False" IsReadOnly="True"
+                              Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Waktu (UTC)" Binding="{Binding OccurredAtUtc, StringFormat='yyyy-MM-dd HH:mm:ss'}" Width="145" />
+                            <DataGridTextColumn Header="Aksi" Binding="{Binding Action}" Width="210" />
+                            <DataGridTextColumn Header="Entitas" Binding="{Binding EntityType}" Width="120" />
+                            <DataGridTextColumn Header="ID Entitas" Binding="{Binding EntityId}" Width="220" />
+                            <DataGridTextColumn Header="Alasan" Binding="{Binding Reason}" Width="*" />
+                            <DataGridTextColumn Header="CorrelationId" Binding="{Binding CorrelationId}" Width="160" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+        </TabControl>
+    </DockPanel>
+</UserControl>
