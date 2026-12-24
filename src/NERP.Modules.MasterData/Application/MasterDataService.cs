@@ -33,6 +33,7 @@ public interface IMasterDataRepository
     Task SaveBarcodeAsync(ProductBarcode barcode, CancellationToken ct = default);
 
     Task<CustomerRecord?> GetCustomerByCodeAsync(Guid tenantId, string code, CancellationToken ct = default);
+    Task<CustomerRecord?> GetCustomerByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default);
     Task<IReadOnlyList<CustomerRecord>> ListCustomersAsync(Guid tenantId, CancellationToken ct = default);
     Task SaveCustomerAsync(CustomerRecord customer, CancellationToken ct = default);
 
@@ -63,6 +64,11 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
 {
     public async Task<Result<UnitOfMeasure>> CreateUomAsync(Guid tenantId, string code, string name, string actor, CancellationToken ct = default)
     {
+        if (tenantId == Guid.Empty)
+        {
+            return Result<UnitOfMeasure>.Failure("TENANT_REQUIRED", "Tenant ID is required.");
+        }
+
         if (string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(name))
         {
             return Result<UnitOfMeasure>.Failure("MD_INVALID_UOM", "UOM code and name are required.");
@@ -81,9 +87,33 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
 
     public async Task<Result<ProductCategory>> CreateCategoryAsync(Guid tenantId, string code, string name, Guid? parentId, string actor, CancellationToken ct = default)
     {
+        if (tenantId == Guid.Empty)
+        {
+            return Result<ProductCategory>.Failure("TENANT_REQUIRED", "Tenant ID is required.");
+        }
+
         if (string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(name))
         {
             return Result<ProductCategory>.Failure("MD_INVALID_CATEGORY", "Category code and name are required.");
+        }
+
+        if (parentId.HasValue)
+        {
+            if (parentId.Value == Guid.Empty)
+            {
+                return Result<ProductCategory>.Failure("MD_INVALID_CATEGORY", "Parent category ID cannot be empty GUID.");
+            }
+
+            var parent = await repository.GetCategoryByIdAsync(tenantId, parentId.Value, ct);
+            if (parent is null)
+            {
+                return Result<ProductCategory>.Failure("MD_PARENT_CATEGORY_NOT_FOUND", "Parent category not found in tenant scope.");
+            }
+
+            if (!parent.IsActive)
+            {
+                return Result<ProductCategory>.Failure("MD_PARENT_CATEGORY_INACTIVE", "Parent category is inactive.");
+            }
         }
 
         var normalized = code.Trim().ToUpperInvariant();
@@ -99,6 +129,11 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
 
     public async Task<Result<ProductBrand>> CreateBrandAsync(Guid tenantId, string code, string name, string actor, CancellationToken ct = default)
     {
+        if (tenantId == Guid.Empty)
+        {
+            return Result<ProductBrand>.Failure("TENANT_REQUIRED", "Tenant ID is required.");
+        }
+
         if (string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(name))
         {
             return Result<ProductBrand>.Failure("MD_INVALID_BRAND", "Brand code and name are required.");
@@ -128,9 +163,19 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
         CancellationToken ct = default,
         string? primaryBarcode = null)
     {
+        if (tenantId == Guid.Empty)
+        {
+            return Result<ProductRecord>.Failure("TENANT_REQUIRED", "Tenant ID is required.");
+        }
+
         if (string.IsNullOrWhiteSpace(sku) || string.IsNullOrWhiteSpace(name))
         {
             return Result<ProductRecord>.Failure("MD_INVALID_PRODUCT", "SKU and product name are required.");
+        }
+
+        if (categoryId == Guid.Empty || brandId == Guid.Empty || baseUomId == Guid.Empty)
+        {
+            return Result<ProductRecord>.Failure("MD_INVALID_PRODUCT", "CategoryId, BrandId, and BaseUomId must be valid non-empty IDs.");
         }
 
         var normalizedSku = sku.Trim().ToUpperInvariant();
@@ -139,19 +184,37 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
             return Result<ProductRecord>.Failure("MD_DUPLICATE_SKU", $"SKU '{normalizedSku}' already exists in this tenant.");
         }
 
-        if (await repository.GetCategoryByIdAsync(tenantId, categoryId, ct) is null)
+        var category = await repository.GetCategoryByIdAsync(tenantId, categoryId, ct);
+        if (category is null)
         {
             return Result<ProductRecord>.Failure("MD_CATEGORY_NOT_FOUND", "Category not found in tenant scope.");
         }
 
-        if (await repository.GetBrandByIdAsync(tenantId, brandId, ct) is null)
+        if (!category.IsActive)
+        {
+            return Result<ProductRecord>.Failure("MD_CATEGORY_INACTIVE", "Category is inactive.");
+        }
+
+        var brand = await repository.GetBrandByIdAsync(tenantId, brandId, ct);
+        if (brand is null)
         {
             return Result<ProductRecord>.Failure("MD_BRAND_NOT_FOUND", "Brand not found in tenant scope.");
         }
 
-        if (await repository.GetUomByIdAsync(tenantId, baseUomId, ct) is null)
+        if (!brand.IsActive)
+        {
+            return Result<ProductRecord>.Failure("MD_BRAND_INACTIVE", "Brand is inactive.");
+        }
+
+        var baseUom = await repository.GetUomByIdAsync(tenantId, baseUomId, ct);
+        if (baseUom is null)
         {
             return Result<ProductRecord>.Failure("MD_UOM_NOT_FOUND", "Base UOM not found in tenant scope.");
+        }
+
+        if (!baseUom.IsActive)
+        {
+            return Result<ProductRecord>.Failure("MD_UOM_INACTIVE", "Base UOM is inactive.");
         }
 
         var normalizedBarcode = string.IsNullOrWhiteSpace(primaryBarcode) ? null : primaryBarcode.Trim();
@@ -192,6 +255,11 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
         string actor,
         CancellationToken ct = default)
     {
+        if (tenantId == Guid.Empty || productId == Guid.Empty)
+        {
+            return Result<ProductRecord>.Failure("MD_INVALID_PRODUCT", "TenantId and ProductId are required.");
+        }
+
         if (string.IsNullOrWhiteSpace(name))
         {
             return Result<ProductRecord>.Failure("MD_INVALID_PRODUCT", "Product name is required.");
@@ -229,6 +297,11 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
         decimal factor,
         CancellationToken ct = default)
     {
+        if (tenantId == Guid.Empty || productId == Guid.Empty || fromUomId == Guid.Empty || toUomId == Guid.Empty)
+        {
+            return Result<ProductUomConversion>.Failure("MD_INVALID_CONVERSION", "TenantId, ProductId, FromUomId, and ToUomId must be valid non-empty IDs.");
+        }
+
         if (factor <= 0m)
         {
             return Result<ProductUomConversion>.Failure("MD_INVALID_CONVERSION", "Conversion factor must be strictly positive.");
@@ -244,6 +317,11 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
             return Result<ProductUomConversion>.Failure("MD_PRODUCT_NOT_FOUND", "Product not found.");
         }
 
+        if (await repository.GetUomByIdAsync(tenantId, fromUomId, ct) is null || await repository.GetUomByIdAsync(tenantId, toUomId, ct) is null)
+        {
+            return Result<ProductUomConversion>.Failure("MD_UOM_NOT_FOUND", "Both FromUomId and ToUomId must exist in tenant scope.");
+        }
+
         var conv = new ProductUomConversion(Guid.NewGuid(), tenantId, productId, fromUomId, toUomId, factor);
         await repository.SaveConversionAsync(conv, ct);
         return Result<ProductUomConversion>.Success(conv);
@@ -251,6 +329,11 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
 
     public async Task<Result<decimal>> ConvertQuantityAsync(Guid tenantId, Guid productId, decimal qty, Guid fromUomId, Guid toUomId, CancellationToken ct = default)
     {
+        if (tenantId == Guid.Empty || productId == Guid.Empty || fromUomId == Guid.Empty || toUomId == Guid.Empty)
+        {
+            return Result<decimal>.Failure("MD_INVALID_CONVERSION", "TenantId, ProductId, FromUomId, and ToUomId are required.");
+        }
+
         if (fromUomId == toUomId)
         {
             return Result<decimal>.Success(qty);
@@ -274,6 +357,11 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
 
     public async Task<Result<ProductBarcode>> AddBarcodeAsync(Guid tenantId, Guid productId, Guid uomId, string barcode, bool isPrimary, CancellationToken ct = default)
     {
+        if (tenantId == Guid.Empty || productId == Guid.Empty || uomId == Guid.Empty)
+        {
+            return Result<ProductBarcode>.Failure("MD_INVALID_BARCODE", "TenantId, ProductId, and UomId must be valid non-empty IDs.");
+        }
+
         if (string.IsNullOrWhiteSpace(barcode))
         {
             return Result<ProductBarcode>.Failure("MD_INVALID_BARCODE", "Barcode is required.");
@@ -288,6 +376,11 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
         if (await repository.GetProductByIdAsync(tenantId, productId, ct) is null)
         {
             return Result<ProductBarcode>.Failure("MD_PRODUCT_NOT_FOUND", "Product not found.");
+        }
+
+        if (await repository.GetUomByIdAsync(tenantId, uomId, ct) is null)
+        {
+            return Result<ProductBarcode>.Failure("MD_UOM_NOT_FOUND", "UOM not found in tenant scope.");
         }
 
         var record = new ProductBarcode(Guid.NewGuid(), tenantId, productId, uomId, normalized, isPrimary);
@@ -307,6 +400,11 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
         string actor,
         CancellationToken ct = default)
     {
+        if (tenantId == Guid.Empty)
+        {
+            return Result<CustomerRecord>.Failure("TENANT_REQUIRED", "Tenant ID is required.");
+        }
+
         if (string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(name))
         {
             return Result<CustomerRecord>.Failure("MD_INVALID_CUSTOMER", "Customer code and name are required.");
@@ -356,6 +454,11 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
         string actor,
         CancellationToken ct = default)
     {
+        if (tenantId == Guid.Empty)
+        {
+            return Result<SupplierRecord>.Failure("TENANT_REQUIRED", "Tenant ID is required.");
+        }
+
         if (string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(name))
         {
             return Result<SupplierRecord>.Failure("MD_INVALID_SUPPLIER", "Supplier code and name are required.");
@@ -396,6 +499,11 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
 
     public async Task<Result<PriceListRecord>> CreatePriceListAsync(Guid tenantId, string code, string name, string currencyCode, bool isDefault, string actor, CancellationToken ct = default)
     {
+        if (tenantId == Guid.Empty)
+        {
+            return Result<PriceListRecord>.Failure("TENANT_REQUIRED", "Tenant ID is required.");
+        }
+
         if (string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(name))
         {
             return Result<PriceListRecord>.Failure("MD_INVALID_PRICELIST", "Price list code and name are required.");
@@ -438,6 +546,11 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
         DateTimeOffset? validToUtc,
         CancellationToken ct = default)
     {
+        if (tenantId == Guid.Empty || priceListId == Guid.Empty || productId == Guid.Empty)
+        {
+            return Result<PriceListItemRecord>.Failure("MD_INVALID_PRICE", "TenantId, PriceListId, and ProductId must be valid non-empty IDs.");
+        }
+
         if (unitPrice < 0m)
         {
             return Result<PriceListItemRecord>.Failure("MD_INVALID_PRICE", "Unit price cannot be negative.");
@@ -459,14 +572,22 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
             return Result<PriceListItemRecord>.Failure("MD_PRICELIST_INACTIVE", "Price list is inactive.");
         }
 
-        var effectiveUomId = uomId;
-        if (effectiveUomId == Guid.Empty)
+        var product = await repository.GetProductByIdAsync(tenantId, productId, ct);
+        if (product is null)
         {
-            var prod = await repository.GetProductByIdAsync(tenantId, productId, ct);
-            if (prod is not null)
-            {
-                effectiveUomId = prod.BaseUomId;
-            }
+            return Result<PriceListItemRecord>.Failure("MD_PRODUCT_NOT_FOUND", "Product not found in tenant scope.");
+        }
+
+        if (!product.IsActive)
+        {
+            return Result<PriceListItemRecord>.Failure("MD_PRODUCT_INACTIVE", "Cannot price an inactive product.");
+        }
+
+        var effectiveUomId = uomId == Guid.Empty ? product.BaseUomId : uomId;
+        var uom = await repository.GetUomByIdAsync(tenantId, effectiveUomId, ct);
+        if (uom is null)
+        {
+            return Result<PriceListItemRecord>.Failure("MD_UOM_NOT_FOUND", "UOM not found in tenant scope.");
         }
 
         var item = new PriceListItemRecord(
@@ -534,6 +655,7 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
 
         var active = effective
             .OrderByDescending(i => i.ValidFromUtc)
+            .ThenBy(i => i.Id)
             .FirstOrDefault();
 
         return active is not null
@@ -542,23 +664,33 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
     }
 
     /// <summary>
-    /// Bulk imports products from CSV with header: sku,name,category_code,brand_code,base_uom_code,barcode
-    /// Validates every row, enforces tenant scope, skips duplicates cleanly, and reports exact row errors.
+    /// Bulk imports products from RFC 4180 CSV with header: sku,name,category_code,brand_code,base_uom_code[,barcode]
+    /// Supports quoted commas, escaped double quotes (""), preserves exact 1-based physical line numbers on errors,
+    /// enforces tenant scope, and skips duplicate SKUs cleanly.
     /// </summary>
     public async Task<ProductCsvImportResult> ImportProductsCsvAsync(Guid tenantId, string? csvContent, string actor, CancellationToken ct = default)
     {
+        if (tenantId == Guid.Empty)
+        {
+            return new ProductCsvImportResult(0, 0, 0, 1, [new CsvImportRowError(1, "TENANT_REQUIRED", "Tenant ID is required.")]);
+        }
+
         if (string.IsNullOrWhiteSpace(csvContent))
         {
             return new ProductCsvImportResult(0, 0, 0, 1, [new CsvImportRowError(1, "CSV_EMPTY", "CSV content is required.")]);
         }
 
-        var lines = csvContent
-            .Split(["\r\n", "\n"], StringSplitOptions.RemoveEmptyEntries)
-            .Select(l => l.Trim())
-            .Where(l => !string.IsNullOrWhiteSpace(l))
-            .ToArray();
+        var rawLines = csvContent.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        var nonEmptyLines = new List<(int LineNumber, string Text)>();
+        for (var idx = 0; idx < rawLines.Length; idx++)
+        {
+            if (!string.IsNullOrWhiteSpace(rawLines[idx]))
+            {
+                nonEmptyLines.Add((idx + 1, rawLines[idx]));
+            }
+        }
 
-        if (lines.Length <= 1)
+        if (nonEmptyLines.Count <= 1)
         {
             return new ProductCsvImportResult(0, 0, 0, 1, [new CsvImportRowError(1, "CSV_EMPTY", "CSV must contain header and at least one data row.")]);
         }
@@ -567,10 +699,15 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
         var imported = 0;
         var skippedDuplicates = 0;
 
-        for (var i = 1; i < lines.Length; i++)
+        for (var i = 1; i < nonEmptyLines.Count; i++)
         {
-            var rowNum = i + 1;
-            var cols = lines[i].Split(',').Select(c => c.Trim()).ToArray();
+            var (rowNum, lineText) = nonEmptyLines[i];
+            if (!TryParseRfc4180Line(lineText, out var cols, out var parseError))
+            {
+                errors.Add(new CsvImportRowError(rowNum, "CSV_MALFORMED_ROW", parseError));
+                continue;
+            }
+
             if (cols.Length < 5)
             {
                 errors.Add(new CsvImportRowError(rowNum, "CSV_BAD_COLUMNS", "Expected at least 5 columns: sku,name,category_code,brand_code,base_uom_code[,barcode]."));
@@ -621,10 +758,78 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
             imported++;
         }
 
-        return new ProductCsvImportResult(lines.Length - 1, imported, skippedDuplicates, errors.Count, errors);
+        return new ProductCsvImportResult(nonEmptyLines.Count - 1, imported, skippedDuplicates, errors.Count, errors);
+    }
+
+    public static bool TryParseRfc4180Line(string line, out string[] columns, out string error)
+    {
+        var result = new List<string>();
+        var current = new System.Text.StringBuilder();
+        var inQuotes = false;
+        var fieldStart = true;
+
+        for (var i = 0; i < line.Length; i++)
+        {
+            var ch = line[i];
+            if (inQuotes)
+            {
+                if (ch == '"')
+                {
+                    if (i + 1 < line.Length && line[i + 1] == '"')
+                    {
+                        current.Append('"');
+                        i++;
+                    }
+                    else
+                    {
+                        inQuotes = false;
+                    }
+                }
+                else
+                {
+                    current.Append(ch);
+                }
+            }
+            else
+            {
+                if (ch == ',' )
+                {
+                    result.Add(current.ToString().Trim());
+                    current.Clear();
+                    fieldStart = true;
+                }
+                else if (ch == '"' && fieldStart)
+                {
+                    inQuotes = true;
+                    fieldStart = false;
+                }
+                else if (char.IsWhiteSpace(ch) && fieldStart)
+                {
+                    // Skip leading whitespace before an opening quote or value
+                }
+                else
+                {
+                    current.Append(ch);
+                    fieldStart = false;
+                }
+            }
+        }
+
+        if (inQuotes)
+        {
+            columns = [];
+            error = "Unterminated quoted CSV field.";
+            return false;
+        }
+
+        result.Add(current.ToString().Trim());
+        columns = result.ToArray();
+        error = string.Empty;
+        return true;
     }
 
     public Task<ProductRecord?> GetProductByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default) => repository.GetProductByIdAsync(tenantId, id, ct);
+    public Task<CustomerRecord?> GetCustomerByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default) => repository.GetCustomerByIdAsync(tenantId, id, ct);
     public Task<IReadOnlyList<UnitOfMeasure>> ListUomsAsync(Guid tenantId, CancellationToken ct = default) => repository.ListUomsAsync(tenantId, ct);
     public Task<IReadOnlyList<ProductCategory>> ListCategoriesAsync(Guid tenantId, CancellationToken ct = default) => repository.ListCategoriesAsync(tenantId, ct);
     public Task<IReadOnlyList<ProductBrand>> ListBrandsAsync(Guid tenantId, CancellationToken ct = default) => repository.ListBrandsAsync(tenantId, ct);

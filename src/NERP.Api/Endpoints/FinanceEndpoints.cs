@@ -16,7 +16,7 @@ public sealed record ReverseJournalRequest(DateTimeOffset ReversalDateUtc, strin
 public sealed record CreateCashBankRequest(Guid LegalEntityId, Guid GlAccountId, string Code, string Name, string CurrencyCode = "IDR");
 public sealed record RecordArInvoiceRequest(Guid LegalEntityId, Guid CustomerId, Guid ArControlAccountId, Guid RevenueAccountId, string SourceDocNo, decimal TotalAmount, string CurrencyCode, DateTimeOffset PostingDateUtc, string? IdempotencyKey = null);
 public sealed record RecordApBillRequest(Guid LegalEntityId, Guid SupplierId, Guid ApControlAccountId, Guid ExpenseOrClearingAccountId, string SourceDocNo, decimal TotalAmount, string CurrencyCode, DateTimeOffset PostingDateUtc, string? IdempotencyKey = null);
-public sealed record PostSettlementRequest(Guid SubledgerDocumentId, Guid CashBankAccountId, decimal Amount, DateTimeOffset PostingDateUtc, string? IdempotencyKey = null);
+public sealed record PostSettlementRequest(Guid SubledgerDocumentId, Guid CashBankAccountId, decimal Amount, DateTimeOffset PostingDateUtc, string? IdempotencyKey = null, bool AllowOverdraft = false);
 
 public static class FinanceEndpoints
 {
@@ -37,39 +37,59 @@ public static class FinanceEndpoints
                 return Results.Created($"/api/v1/finance/accounts/{res.Value.Id}", res.Value);
             }));
 
-        fin.MapPost("/cost-centers", async (HttpContext http, CreateCostCenterRequest req, FinanceService service, CancellationToken ct) =>
+        fin.MapGet("/cost-centers", async (HttpContext http, Guid legalEntityId, FinanceService service, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.FinanceRead, legalEntityId, async p =>
+                Results.Ok(await service.ListCostCentersAsync(p.TenantId, legalEntityId, ct))));
+
+        fin.MapPost("/cost-centers", async (HttpContext http, CreateCostCenterRequest req, FinanceService service, PlatformService platform, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.FinanceCoaWrite, req.LegalEntityId, async p =>
             {
                 var res = await service.CreateCostCenterAsync(p.TenantId, req.LegalEntityId, req.Code, req.Name, ct);
-                return res.IsSuccess ? Results.Created($"/api/v1/finance/cost-centers/{res.Value!.Id}", res.Value) : MapError(http, res.Error!.Code, res.Error.Message);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "finance.cost_center.created", "CostCenter", res.Value!.Id.ToString(), res.Value, null, ct);
+                return Results.Created($"/api/v1/finance/cost-centers/{res.Value.Id}", res.Value);
             }));
 
         fin.MapGet("/periods", async (HttpContext http, Guid legalEntityId, FinanceService service, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.FinanceRead, legalEntityId, async p =>
                 Results.Ok(await service.ListPeriodsAsync(p.TenantId, legalEntityId, ct))));
 
-        fin.MapPost("/periods", async (HttpContext http, CreateFiscalPeriodRequest req, FinanceService service, CancellationToken ct) =>
+        fin.MapPost("/periods", async (HttpContext http, CreateFiscalPeriodRequest req, FinanceService service, PlatformService platform, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.FinancePeriodManage, req.LegalEntityId, async p =>
             {
                 var res = await service.CreateFiscalPeriodAsync(p.TenantId, req.LegalEntityId, req.Code, req.StartDateUtc, req.EndDateUtc, ct);
-                return res.IsSuccess ? Results.Created($"/api/v1/finance/periods/{res.Value!.Id}", res.Value) : MapError(http, res.Error!.Code, res.Error.Message);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "finance.period.created", "FiscalPeriod", res.Value!.Id.ToString(), res.Value, null, ct);
+                return Results.Created($"/api/v1/finance/periods/{res.Value.Id}", res.Value);
             }));
 
         fin.MapPost("/periods/{periodId:guid}/close", async (HttpContext http, Guid periodId, FinanceService service, PlatformService platform, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.FinancePeriodManage, null, async p =>
             {
+                var before = await service.GetPeriodByIdAsync(p.TenantId, periodId, ct);
                 var res = await service.ClosePeriodAsync(p.TenantId, periodId, ct);
                 if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
-                await AuditAsync(http, p, platform, "finance.period.closed", "FiscalPeriod", res.Value!.Id.ToString(), res.Value, null, ct);
+                await AuditAsync(http, p, platform, "finance.period.closed", "FiscalPeriod", res.Value!.Id.ToString(), res.Value, null, ct, beforePayload: before);
                 return Results.Ok(res.Value);
             }));
 
         fin.MapPost("/periods/{periodId:guid}/reopen", async (HttpContext http, Guid periodId, ReopenPeriodRequest req, FinanceService service, PlatformService platform, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.FinancePeriodReopen, null, async p =>
             {
+                var before = await service.GetPeriodByIdAsync(p.TenantId, periodId, ct);
                 var res = await service.ReopenPeriodAsync(p.TenantId, periodId, req.Reason, ct);
                 if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
-                await AuditAsync(http, p, platform, "finance.period.reopened", "FiscalPeriod", res.Value!.Id.ToString(), res.Value, req.Reason, ct);
+                await AuditAsync(http, p, platform, "finance.period.reopened", "FiscalPeriod", res.Value!.Id.ToString(), res.Value, req.Reason, ct, beforePayload: before);
+                return Results.Ok(res.Value);
+            }));
+
+        fin.MapPost("/periods/{periodId:guid}/lock", async (HttpContext http, Guid periodId, ReopenPeriodRequest req, FinanceService service, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.FinancePeriodManage, null, async p =>
+            {
+                var before = await service.GetPeriodByIdAsync(p.TenantId, periodId, ct);
+                var res = await service.LockPeriodAsync(p.TenantId, periodId, req.Reason, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "finance.period.locked", "FiscalPeriod", res.Value!.Id.ToString(), res.Value, req.Reason, ct, beforePayload: before);
                 return Results.Ok(res.Value);
             }));
 
@@ -97,11 +117,13 @@ public static class FinanceEndpoints
                 return Results.Created($"/api/v1/finance/journals/{res.Value.Id}", res.Value);
             }));
 
-        fin.MapPost("/cash-bank", async (HttpContext http, CreateCashBankRequest req, FinanceService service, CancellationToken ct) =>
+        fin.MapPost("/cash-bank", async (HttpContext http, CreateCashBankRequest req, FinanceService service, PlatformService platform, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.FinanceCoaWrite, req.LegalEntityId, async p =>
             {
                 var res = await service.CreateCashBankAccountAsync(p.TenantId, req.LegalEntityId, req.GlAccountId, req.Code, req.Name, req.CurrencyCode, ct);
-                return res.IsSuccess ? Results.Created($"/api/v1/finance/cash-bank/{res.Value!.Id}", res.Value) : MapError(http, res.Error!.Code, res.Error.Message);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "finance.cash_bank.created", "CashBankAccount", res.Value!.Id.ToString(), res.Value, null, ct);
+                return Results.Created($"/api/v1/finance/cash-bank/{res.Value.Id}", res.Value);
             }));
 
         fin.MapPost("/ar/invoices", async (HttpContext http, RecordArInvoiceRequest req, FinanceService service, PlatformService platform, CancellationToken ct) =>
@@ -148,7 +170,7 @@ public static class FinanceEndpoints
             }
 
             var idem = ResolveIdem(http, req.IdempotencyKey);
-            var res = await service.PostSettlementAsync(principal.TenantId, req.SubledgerDocumentId, req.CashBankAccountId, req.Amount, req.PostingDateUtc, idem, http.TraceIdentifier, principal.Username, ct);
+            var res = await service.PostSettlementAsync(principal.TenantId, req.SubledgerDocumentId, req.CashBankAccountId, req.Amount, req.PostingDateUtc, idem, http.TraceIdentifier, principal.Username, ct, req.AllowOverdraft);
             if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
             await AuditAsync(http, principal, platform, "finance.subledger.settled", "SubledgerSettlement", res.Value!.Id.ToString(), res.Value, null, ct);
             return Results.Created($"/api/v1/finance/settlements/{res.Value.Id}", res.Value);
@@ -187,18 +209,26 @@ public static class FinanceEndpoints
         return await action(principal);
     }
 
-    private static Task AuditAsync<T>(HttpContext http, AuthenticatedPrincipal p, PlatformService platform, string action, string entityType, string entityId, T payload, string? reason, CancellationToken ct) =>
+    private static Task AuditAsync<T>(HttpContext http, AuthenticatedPrincipal p, PlatformService platform, string action, string entityType, string entityId, T payload, string? reason, CancellationToken ct, object? beforePayload = null) =>
         platform.RecordAuditAsync(
             new AuditContext(p.TenantId, p.UserId, p.DeviceId.ToString(), http.TraceIdentifier, http.Connection.RemoteIpAddress?.ToString()),
-            action, entityType, entityId, null, AuditRedactor.RedactObject(payload), reason, ct);
+            action,
+            entityType,
+            entityId,
+            beforePayload is null ? null : System.Text.Json.JsonSerializer.Serialize(beforePayload),
+            System.Text.Json.JsonSerializer.Serialize(payload),
+            reason,
+            ct);
 
     private static IResult MapError(HttpContext http, string code, string detail)
     {
         var status = code is "FIN_PERIOD_CLOSED"
             or "FIN_PERIOD_LOCKED"
+            or "FIN_PERIOD_MUST_BE_CLOSED"
             or "FIN_PERIOD_OVERLAP"
             or "FIN_DUPLICATE_PERIOD"
             or "FIN_OVER_ALLOCATION"
+            or "FIN_CASH_OVERDRAFT"
             or "FIN_DUPLICATE_ACCOUNT"
             or "FIN_ALREADY_REVERSED"
             or "FIN_CANNOT_REVERSE_REVERSAL"

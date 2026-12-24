@@ -97,3 +97,45 @@ public sealed record OutboxMessage(
     int AttemptCount = 0,
     DateTimeOffset? ProcessedAtUtc = null,
     string? LastError = null);
+
+/// <summary>
+/// Deterministic derivation helper for child/line/reversal idempotency keys bounded to PostgreSQL VARCHAR(128).
+/// Preserves human-readable keys when within limit and hashes deterministically with SHA-256 on overflow.
+/// </summary>
+public static class IdempotencyKeyHelper
+{
+    public const int DefaultMaxLength = 128;
+
+    public static string Derive(string baseKey, string suffix, int maxLength = DefaultMaxLength)
+    {
+        if (maxLength < 64)
+        {
+            throw new ArgumentOutOfRangeException(nameof(maxLength), "Max length must be at least 64 characters.");
+        }
+
+        var normalizedBase = (baseKey ?? string.Empty).Trim();
+        var normalizedSuffix = (suffix ?? string.Empty).Trim();
+        var raw = string.IsNullOrEmpty(normalizedSuffix)
+            ? normalizedBase
+            : string.IsNullOrEmpty(normalizedBase)
+                ? normalizedSuffix
+                : $"{normalizedBase}:{normalizedSuffix}";
+
+        if (raw.Length <= maxLength)
+        {
+            return raw;
+        }
+
+        var hash = Convert.ToHexString(
+            System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(raw)))
+            .ToLowerInvariant();
+        var prefixBudget = maxLength - hash.Length - 1;
+        if (prefixBudget <= 0)
+        {
+            return hash[..maxLength];
+        }
+
+        var safePrefix = raw[..Math.Min(prefixBudget, raw.Length)];
+        return $"{safePrefix}:{hash}";
+    }
+}

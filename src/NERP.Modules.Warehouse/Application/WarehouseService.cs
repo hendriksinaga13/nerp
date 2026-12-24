@@ -30,17 +30,22 @@ public interface IWarehouseRepository
 
 public sealed class WarehouseService(IWarehouseRepository repository, IClock clock)
 {
-    private readonly ConcurrentDictionary<(Guid TenantId, Guid TaskId), SemaphoreSlim> _taskLocks = new();
-    private readonly ConcurrentDictionary<(Guid TenantId, Guid WarehouseId), SemaphoreSlim> _warehouseLocks = new();
+    private readonly SemaphoreSlim[] _taskStripes = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+    private readonly SemaphoreSlim[] _warehouseStripes = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
 
     private SemaphoreSlim GetTaskLock(Guid tenantId, Guid taskId) =>
-        _taskLocks.GetOrAdd((tenantId, taskId), _ => new SemaphoreSlim(1, 1));
+        _taskStripes[(int)((uint)HashCode.Combine(tenantId, taskId) % (uint)_taskStripes.Length)];
 
     private SemaphoreSlim GetWarehouseLock(Guid tenantId, Guid warehouseId) =>
-        _warehouseLocks.GetOrAdd((tenantId, warehouseId), _ => new SemaphoreSlim(1, 1));
+        _warehouseStripes[(int)((uint)HashCode.Combine(tenantId, warehouseId) % (uint)_warehouseStripes.Length)];
 
     public async Task<Result<WarehouseBin>> CreateBinAsync(Guid tenantId, Guid warehouseId, string zoneCode, string binCode, BinType binType, CancellationToken ct = default)
     {
+        if (tenantId == Guid.Empty || warehouseId == Guid.Empty)
+        {
+            return Result<WarehouseBin>.Failure("WMS_INVALID_BIN", "TenantId and WarehouseId must be non-empty GUIDs.");
+        }
+
         if (string.IsNullOrWhiteSpace(zoneCode) || string.IsNullOrWhiteSpace(binCode))
         {
             return Result<WarehouseBin>.Failure("WMS_INVALID_BIN", "Zone code and bin code are required.");
@@ -59,6 +64,11 @@ public sealed class WarehouseService(IWarehouseRepository repository, IClock clo
 
     public async Task<Result<PutawayTaskRecord>> CreatePutawayTaskAsync(Guid tenantId, Guid warehouseId, Guid targetBinId, Guid productId, string? lotNo, DateOnly? expiryDate, decimal qty, CancellationToken ct = default)
     {
+        if (tenantId == Guid.Empty || warehouseId == Guid.Empty || targetBinId == Guid.Empty || productId == Guid.Empty)
+        {
+            return Result<PutawayTaskRecord>.Failure("WMS_INVALID_REFERENCE", "TenantId, WarehouseId, TargetBinId, and ProductId must be non-empty GUIDs.");
+        }
+
         if (qty <= 0m) return Result<PutawayTaskRecord>.Failure("WMS_INVALID_QTY", "Putaway qty must be > 0.");
         var bin = await repository.GetBinByIdAsync(tenantId, targetBinId, ct);
         if (bin is null || bin.WarehouseId != warehouseId) return Result<PutawayTaskRecord>.Failure("WMS_BIN_NOT_FOUND", "Target bin not found.");
@@ -71,6 +81,11 @@ public sealed class WarehouseService(IWarehouseRepository repository, IClock clo
 
     public async Task<Result<PutawayTaskRecord>> ConfirmPutawayAsync(Guid tenantId, Guid taskId, string scannedBinCode, string actor, CancellationToken ct = default)
     {
+        if (tenantId == Guid.Empty || taskId == Guid.Empty)
+        {
+            return Result<PutawayTaskRecord>.Failure("WMS_INVALID_REFERENCE", "TenantId and TaskId must be non-empty GUIDs.");
+        }
+
         if (string.IsNullOrWhiteSpace(scannedBinCode))
         {
             return Result<PutawayTaskRecord>.Failure("WMS_BIN_SCAN_MISMATCH", "Scanned bin code is required.");
@@ -145,10 +160,15 @@ public sealed class WarehouseService(IWarehouseRepository repository, IClock clo
 
     /// <summary>
     /// Creates a Pick Task strictly allocating eligible (unexpired, active Storage/Picking) bins in FEFO order
-    /// (earliest ExpiryDate first) then FIFO (earliest ReceivedAtUtc) with deterministic tie-breakers.
+    /// (earliest ExpiryDate first) then FIFO (earliest ReceivedAtUtc) with deterministic BinCode/LotNo/Id tie-breakers.
     /// </summary>
     public async Task<Result<PickTaskRecord>> CreateFefoPickTaskAsync(Guid tenantId, Guid warehouseId, string sourceDocId, Guid productId, decimal requestedQty, CancellationToken ct = default)
     {
+        if (tenantId == Guid.Empty || warehouseId == Guid.Empty || productId == Guid.Empty)
+        {
+            return Result<PickTaskRecord>.Failure("WMS_INVALID_REFERENCE", "TenantId, WarehouseId, and ProductId must be non-empty GUIDs.");
+        }
+
         if (requestedQty <= 0m) return Result<PickTaskRecord>.Failure("WMS_INVALID_QTY", "Requested pick qty must be > 0.");
         if (string.IsNullOrWhiteSpace(sourceDocId)) return Result<PickTaskRecord>.Failure("WMS_INVALID_SOURCE_DOC", "Source document ID is required.");
 
@@ -181,6 +201,7 @@ public sealed class WarehouseService(IWarehouseRepository repository, IClock clo
                 .OrderBy(s => s.ExpiryDate ?? DateOnly.MaxValue)
                 .ThenBy(s => s.ReceivedAtUtc)
                 .ThenBy(s => s.BinCode, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(s => s.LotNo, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(s => s.Id)
                 .ToList();
 

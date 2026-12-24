@@ -175,18 +175,26 @@ public sealed class AdminApprovalTabViewModel : WorkspaceTabViewModel
             var soTask = _api.ListSalesOrdersAsync();
             await Task.WhenAll(leTask, brTask, whTask, usrTask, devTask, poTask, soTask);
 
+            var errors = new List<string>();
+            if (!leTask.Result.IsSuccess) errors.Add($"PT: {leTask.Result.Problem?.Detail ?? "gagal"}");
             MasterDataTabViewModel.ReplaceCollection(LegalEntities, leTask.Result.Value);
             SelectedLegalEntity = LegalEntities.FirstOrDefault(x => x.Id == SelectedLegalEntity?.Id) ?? LegalEntities.FirstOrDefault();
 
+            if (!brTask.Result.IsSuccess) errors.Add($"Cabang: {brTask.Result.Problem?.Detail ?? "gagal"}");
             MasterDataTabViewModel.ReplaceCollection(Branches, brTask.Result.Value);
             SelectedBranch = Branches.FirstOrDefault(x => x.Id == SelectedBranch?.Id) ?? Branches.FirstOrDefault();
 
+            if (!whTask.Result.IsSuccess) errors.Add($"Gudang: {whTask.Result.Problem?.Detail ?? "gagal"}");
             MasterDataTabViewModel.ReplaceCollection(Warehouses, whTask.Result.Value);
 
             if (usrTask.Result.IsSuccess && usrTask.Result.Value is not null)
             {
                 Users.Clear();
                 foreach (var u in usrTask.Result.Value) Users.Add(u);
+            }
+            else if (!usrTask.Result.IsSuccess)
+            {
+                errors.Add($"Users: {usrTask.Result.Problem?.Detail ?? "gagal"}");
             }
 
             if (devTask.Result.IsSuccess && devTask.Result.Value is not null)
@@ -195,6 +203,10 @@ public sealed class AdminApprovalTabViewModel : WorkspaceTabViewModel
                 foreach (var d in devTask.Result.Value) Devices.Add(d);
                 SelectedDevice = Devices.FirstOrDefault(d => !d.IsRevoked) ?? Devices.FirstOrDefault();
             }
+            else if (!devTask.Result.IsSuccess)
+            {
+                errors.Add($"Devices: {devTask.Result.Problem?.Detail ?? "gagal"}");
+            }
 
             if (poTask.Result.IsSuccess && poTask.Result.Value is not null)
             {
@@ -202,6 +214,10 @@ public sealed class AdminApprovalTabViewModel : WorkspaceTabViewModel
                 foreach (var po in poTask.Result.Value.Where(p => p.Status.Equals("PendingApproval", StringComparison.OrdinalIgnoreCase)))
                     PendingPurchaseOrders.Add(po);
                 SelectedPendingPo = PendingPurchaseOrders.FirstOrDefault();
+            }
+            else if (!poTask.Result.IsSuccess)
+            {
+                errors.Add($"PO: {poTask.Result.Problem?.Detail ?? "gagal"}");
             }
 
             if (soTask.Result.IsSuccess && soTask.Result.Value is not null)
@@ -215,8 +231,14 @@ public sealed class AdminApprovalTabViewModel : WorkspaceTabViewModel
                 }
                 SelectedPendingSales = PendingSalesOrders.FirstOrDefault();
             }
+            else if (!soTask.Result.IsSuccess)
+            {
+                errors.Add($"SO: {soTask.Result.Problem?.Detail ?? "gagal"}");
+            }
 
-            StatusMessage = $"Admin dimuat: {LegalEntities.Count} PT, {Branches.Count} Cabang, {Warehouses.Count} Gudang | {Users.Count} user, {Devices.Count} device | {PendingPurchaseOrders.Count} PO & {PendingSalesOrders.Count} SO menunggu approval.";
+            StatusMessage = errors.Count > 0
+                ? $"Admin dimuat sebagian (error: {string.Join("; ", errors)})"
+                : $"Admin dimuat: {LegalEntities.Count} PT, {Branches.Count} Cabang, {Warehouses.Count} Gudang | {Users.Count} user, {Devices.Count} device | {PendingPurchaseOrders.Count} PO & {PendingSalesOrders.Count} SO menunggu approval.";
         }
         finally
         {

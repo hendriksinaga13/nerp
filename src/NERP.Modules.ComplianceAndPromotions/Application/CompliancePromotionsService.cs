@@ -71,8 +71,8 @@ public sealed class InMemoryCompliancePromotionsRepository : ICompliancePromotio
 public sealed class CompliancePromotionsService
 {
     private readonly ICompliancePromotionsRepository _repo;
-    private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _tenantPromoLocks = new();
-    private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _tenantTaxLocks = new();
+    private readonly SemaphoreSlim[] _promoStripes = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+    private readonly SemaphoreSlim[] _taxStripes = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
 
     public CompliancePromotionsService(ICompliancePromotionsRepository repo)
     {
@@ -80,10 +80,10 @@ public sealed class CompliancePromotionsService
     }
 
     private SemaphoreSlim GetPromoLock(Guid tenantId) =>
-        _tenantPromoLocks.GetOrAdd(tenantId, _ => new SemaphoreSlim(1, 1));
+        _promoStripes[(int)((uint)tenantId.GetHashCode() % (uint)_promoStripes.Length)];
 
     private SemaphoreSlim GetTaxLock(Guid tenantId) =>
-        _tenantTaxLocks.GetOrAdd(tenantId, _ => new SemaphoreSlim(1, 1));
+        _taxStripes[(int)((uint)tenantId.GetHashCode() % (uint)_taxStripes.Length)];
 
     public async Task<Result<TaxRule>> CreateTaxRuleAsync(
         Guid tenantId,
@@ -97,6 +97,8 @@ public sealed class CompliancePromotionsService
         DateTimeOffset? effectiveToUtc,
         CancellationToken ct = default)
     {
+        if (tenantId == Guid.Empty)
+            return Result<TaxRule>.Failure("tax.tenant_required", "Tenant ID is required.");
         if (string.IsNullOrWhiteSpace(code))
             return Result<TaxRule>.Failure("tax.code_required", "Tax rule code is required.");
         if (string.IsNullOrWhiteSpace(name))
@@ -145,6 +147,7 @@ public sealed class CompliancePromotionsService
         var ppnRule = activeRules
             .Where(r => r.TaxType is TaxRuleType.PpnStandard or TaxRuleType.PpnDppNilaiLain)
             .OrderByDescending(r => r.EffectiveFromUtc)
+            .ThenBy(r => r.Id)
             .FirstOrDefault();
 
         if (ppnRule is null)
@@ -167,6 +170,7 @@ public sealed class CompliancePromotionsService
                 .Where(r => r.Code.Equals(trimmedPphCode, StringComparison.OrdinalIgnoreCase)
                             && r.TaxType is TaxRuleType.Pph22 or TaxRuleType.Pph23)
                 .OrderByDescending(r => r.EffectiveFromUtc)
+                .ThenBy(r => r.Id)
                 .FirstOrDefault();
 
             if (pphRule is null)
@@ -206,6 +210,10 @@ public sealed class CompliancePromotionsService
         string? pphRuleCode = null,
         CancellationToken ct = default)
     {
+        if (tenantId == Guid.Empty)
+            return Result<TaxInvoice>.Failure("tax.tenant_required", "Tenant ID is required.");
+        if (taxBaseAmount <= 0m)
+            return Result<TaxInvoice>.Failure("tax.invalid_base", "Faktur Pajak tax base amount must be greater than zero.");
         if (string.IsNullOrWhiteSpace(nsfpNumber))
             return Result<TaxInvoice>.Failure("tax.nsfp_required", "NSFP number is required.");
         if (string.IsNullOrWhiteSpace(sourceInvoiceNumber)
@@ -482,6 +490,7 @@ public sealed class CompliancePromotionsService
                 .OrderBy(e => e.Rule.Priority)
                 .ThenByDescending(e => e.Discount)
                 .ThenBy(e => e.Rule.Code, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(e => e.Rule.Id)
                 .ToList();
 
             if (nonStackable.Count > 0)
@@ -503,7 +512,8 @@ public sealed class CompliancePromotionsService
 
             foreach (var stackable in eligible.Where(e => e.Rule.IsStackable)
                          .OrderBy(e => e.Rule.Priority)
-                         .ThenBy(e => e.Rule.Code, StringComparer.OrdinalIgnoreCase))
+                         .ThenBy(e => e.Rule.Code, StringComparer.OrdinalIgnoreCase)
+                         .ThenBy(e => e.Rule.Id))
             {
                 selected.Add((stackable.Rule, stackable.Discount, stackable.FreeUnits));
             }
@@ -585,6 +595,8 @@ public sealed class CompliancePromotionsService
     }
 
     public Task<IReadOnlyList<TaxRule>> ListTaxRulesAsync(Guid tenantId, CancellationToken ct = default) => _repo.ListTaxRulesAsync(tenantId, ct);
+    public Task<TaxInvoice?> FindTaxInvoiceAsync(Guid tenantId, Guid invoiceId, CancellationToken ct = default) =>
+        tenantId == Guid.Empty || invoiceId == Guid.Empty ? Task.FromResult<TaxInvoice?>(null) : _repo.FindTaxInvoiceAsync(tenantId, invoiceId, ct);
     public Task<IReadOnlyList<TaxInvoice>> ListTaxInvoicesAsync(Guid tenantId, CancellationToken ct = default) => _repo.ListTaxInvoicesAsync(tenantId, ct);
     public Task<IReadOnlyList<PromotionRule>> ListPromotionsAsync(Guid tenantId, CancellationToken ct = default) => _repo.ListPromotionsAsync(tenantId, ct);
 

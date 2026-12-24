@@ -84,7 +84,7 @@ public sealed class ProcurementService(
     IInventoryProcurementPort inventoryPort,
     IClock clock)
 {
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> _docLocks = new();
+    private readonly SemaphoreSlim[] _docStripes = Enumerable.Range(0, 128).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
 
     public Task<ProcurementPolicy> GetPolicyAsync(Guid tenantId, Guid legalEntityId, CancellationToken ct = default) =>
         repository.GetPolicyAsync(tenantId, legalEntityId, ct);
@@ -97,6 +97,11 @@ public sealed class ProcurementService(
         string currencyCode,
         CancellationToken ct = default)
     {
+        if (tenantId == Guid.Empty || legalEntityId == Guid.Empty)
+        {
+            return Result<ProcurementPolicy>.Failure("PROC_INVALID_POLICY", "TenantId and LegalEntityId must be non-empty GUIDs.");
+        }
+
         if (approvalThresholdAmount < 0m || priceVarianceTolerancePercent < 0m)
         {
             return Result<ProcurementPolicy>.Failure("PROC_INVALID_POLICY", "Threshold and tolerance cannot be negative.");
@@ -126,7 +131,12 @@ public sealed class ProcurementService(
         string actor,
         CancellationToken ct = default)
     {
-        if (lines is null || lines.Count == 0 || lines.Any(l => l is null || l.Qty <= 0m || l.EstimatedUnitPrice < 0m))
+        if (tenantId == Guid.Empty || legalEntityId == Guid.Empty || branchId == Guid.Empty)
+        {
+            return Result<PurchaseRequisition>.Failure("PROC_INVALID_PR", "TenantId, LegalEntityId, and BranchId must be non-empty GUIDs.");
+        }
+
+        if (lines is null || lines.Count == 0 || lines.Any(l => l is null || l.ProductId == Guid.Empty || l.Qty <= 0m || l.EstimatedUnitPrice < 0m))
         {
             return Result<PurchaseRequisition>.Failure("PROC_INVALID_PR", "Requisition must have at least one valid line.");
         }
@@ -150,7 +160,12 @@ public sealed class ProcurementService(
         string actor,
         CancellationToken ct = default)
     {
-        if (lineInputs is null || lineInputs.Count == 0 || lineInputs.Any(l => l is null || l.OrderedQty <= 0m || l.UnitPrice < 0m) || exchangeRate <= 0m)
+        if (tenantId == Guid.Empty || legalEntityId == Guid.Empty || branchId == Guid.Empty || warehouseId == Guid.Empty || supplierId == Guid.Empty)
+        {
+            return Result<PurchaseOrder>.Failure("PROC_INVALID_PO", "TenantId, LegalEntityId, BranchId, WarehouseId, and SupplierId must be non-empty GUIDs.");
+        }
+
+        if (lineInputs is null || lineInputs.Count == 0 || lineInputs.Any(l => l is null || l.ProductId == Guid.Empty || l.OrderedQty <= 0m || l.UnitPrice < 0m) || exchangeRate <= 0m)
         {
             return Result<PurchaseOrder>.Failure("PROC_INVALID_PO", "PO requires valid lines and positive exchange rate.");
         }
@@ -395,7 +410,7 @@ public sealed class ProcurementService(
                 var invRes = await inventoryPort.PostStockReceiptAsync(
                     tenantId, po.WarehouseId, line.ProductId, line.ReceivedQty, line.UnitCost,
                     baseCurrency, line.LotNo, "GRN", grnNo,
-                    $"grn:{idemKey}:line:{i}", correlationId, actor, ct);
+                    IdempotencyKeyHelper.Derive($"grn:{idemKey}", $"line:{i}"), correlationId, actor, ct);
                 if (!invRes.IsSuccess)
                 {
                     await CompensateInventoryEntriesAsync(tenantId, postedLedgerIds, $"grn-rollback:{idemKey}", correlationId, actor, ct);
@@ -601,7 +616,7 @@ public sealed class ProcurementService(
             return Result<PurchaseReturn>.Failure("PROC_INVALID_RETURN_QTY", "Return line quantities must be positive.");
         }
 
-        var idemKey = idempotencyKey.Trim();
+        var idemKey = IdempotencyKeyHelper.Derive(idempotencyKey, string.Empty);
         var sem = GetLock($"PO:{tenantId}:{poId}");
         await sem.WaitAsync(ct);
         try
@@ -654,7 +669,7 @@ public sealed class ProcurementService(
                 var line = domainLines[i];
                 var invRes = await inventoryPort.PostStockReturnIssueAsync(
                     tenantId, po.WarehouseId, line.ProductId, line.ReturnedQty, baseCurrency, line.LotNo,
-                    "PURCHASE_RETURN", docNo, reason.Trim(), $"pret:{idemKey}:line:{i}", correlationId, actor, ct);
+                    "PURCHASE_RETURN", docNo, reason.Trim(), IdempotencyKeyHelper.Derive($"pret:{idemKey}", $"line:{i}"), correlationId, actor, ct);
                 if (!invRes.IsSuccess)
                 {
                     await CompensateInventoryEntriesAsync(tenantId, postedLedgerIds, $"pret-rollback:{idemKey}", correlationId, actor, ct);
@@ -698,7 +713,7 @@ public sealed class ProcurementService(
         {
             await inventoryPort.ReverseStockEntryAsync(
                 tenantId, ledgerEntryIds[i], "Compensating rollback after multi-line failure",
-                $"{keyPrefix}:{i}", correlationId, actor, ct);
+                IdempotencyKeyHelper.Derive(keyPrefix, i.ToString()), correlationId, actor, ct);
         }
     }
 
@@ -727,7 +742,8 @@ public sealed class ProcurementService(
         return repository.EnqueueOutboxAsync(msg, ct);
     }
 
-    private SemaphoreSlim GetLock(string key) => _docLocks.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
+    private SemaphoreSlim GetLock(string key) =>
+        _docStripes[(int)((uint)StringComparer.Ordinal.GetHashCode(key) % (uint)_docStripes.Length)];
 
     private static bool TryNormalizeCurrencyCode(string? currencyCode, out string normalized)
     {

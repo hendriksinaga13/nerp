@@ -160,7 +160,7 @@ public static class FirstRunSetupEndpoints
                     "Tenant",
                     tenantResult.Value.Id.ToString(),
                     null,
-                    AuditRedactor.RedactObject(new
+                    System.Text.Json.JsonSerializer.Serialize(new
                     {
                         tenantResult.Value.Id,
                         tenantResult.Value.Code,

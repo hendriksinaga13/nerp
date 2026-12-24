@@ -23,6 +23,10 @@ public abstract class WorkspaceTabViewModel : ViewModelBase
         protected set => SetProperty(ref _isDirty, value);
     }
 
+    public void MarkDirty() => IsDirty = true;
+
+    public void ClearDirty() => IsDirty = false;
+
     public virtual void OnBarcodeScanned(string barcode) { }
 
     public virtual void ApplyOrganizationContext(Guid? legalEntityId, Guid? branchId, Guid? warehouseId) { }
@@ -64,6 +68,8 @@ public sealed class SensitiveActionModalState : ViewModelBase
     private string _validationMessage = string.Empty;
     private Func<string, Task>? _onConfirm;
 
+    public event EventHandler? Cancelled;
+
     public bool IsOpen { get => _isOpen; private set => SetProperty(ref _isOpen, value); }
     public string ActionTitle { get => _actionTitle; private set => SetProperty(ref _actionTitle, value); }
     public string Reason { get => _reason; set => SetProperty(ref _reason, value); }
@@ -100,6 +106,7 @@ public sealed class SensitiveActionModalState : ViewModelBase
         IsOpen = false;
         ValidationMessage = string.Empty;
         _onConfirm = null;
+        Cancelled?.Invoke(this, EventArgs.Empty);
     }
 }
 
@@ -120,6 +127,7 @@ public sealed class ShellViewModel : ViewModelBase
     private LookupItemDto? _selectedBranchItem;
     private LookupItemDto? _selectedWarehouseItem;
     private WorkspaceTabViewModel? _activeTab;
+    private WorkspaceTabViewModel? _pendingDirtyCloseTab;
     private ProblemBannerState _problemBanner = ProblemBannerState.Hidden;
 
     public ShellViewModel(NerpDesktopApiClient api, ITokenStore tokenStore, IClientConfigStore? configStore = null)
@@ -128,6 +136,10 @@ public sealed class ShellViewModel : ViewModelBase
         _tokenStore = tokenStore;
         var cfgStore = configStore ?? new InMemoryClientConfigStore();
         var savedCfg = cfgStore.Load();
+        if (!string.IsNullOrWhiteSpace(cfgStore.LastError))
+            _problemBanner = new ProblemBannerState(true, 0, "CLIENT_CONFIG_WARNING", cfgStore.LastError, string.Empty);
+
+        SensitiveActionModal.Cancelled += (_, _) => PendingDirtyCloseTab = null;
 
         Login = new LoginViewModel(api);
         if (!string.IsNullOrWhiteSpace(savedCfg.DefaultServerUrl))
@@ -171,7 +183,7 @@ public sealed class ShellViewModel : ViewModelBase
         ];
 
         OpenModuleCommand = new RelayCommand(p => { if (p is string key) OpenOrFocusTab(key); });
-        CloseTabCommand = new RelayCommand(p => { if (p is WorkspaceTabViewModel tab) CloseTab(tab); });
+        CloseTabCommand = new RelayCommand(p => { if (p is WorkspaceTabViewModel tab) TryCloseTab(tab); });
         ToggleThemeCommand = new RelayCommand(() => IsDarkTheme = !IsDarkTheme);
         DismissProblemBannerCommand = new RelayCommand(() => ProblemBanner = ProblemBannerState.Hidden);
         LogoutCommand = new RelayCommand(Logout);
@@ -296,6 +308,7 @@ public sealed class ShellViewModel : ViewModelBase
     }
 
     public WorkspaceTabViewModel? ActiveTab { get => _activeTab; set => SetProperty(ref _activeTab, value); }
+    public WorkspaceTabViewModel? PendingDirtyCloseTab { get => _pendingDirtyCloseTab; private set => SetProperty(ref _pendingDirtyCloseTab, value); }
     public ProblemBannerState ProblemBanner { get => _problemBanner; private set => SetProperty(ref _problemBanner, value); }
 
     public bool HasPermission(string permission) => _permissions.Contains(permission);
@@ -377,8 +390,50 @@ public sealed class ShellViewModel : ViewModelBase
         return tab;
     }
 
-    public void CloseTab(WorkspaceTabViewModel tab)
+    public bool TryCloseTab(WorkspaceTabViewModel tab, bool force = false)
     {
+        var idx = OpenTabs.IndexOf(tab);
+        if (idx < 0) return false;
+
+        if (tab.IsDirty && !force)
+        {
+            PendingDirtyCloseTab = tab;
+            SensitiveActionModal.Open(
+                $"Tutup tab '{tab.Title}' tanpa menyimpan perubahan?",
+                _ =>
+                {
+                    ForceRemoveTab(tab);
+                    return Task.CompletedTask;
+                });
+            return false;
+        }
+
+        ForceRemoveTab(tab);
+        return true;
+    }
+
+    public void CloseTab(WorkspaceTabViewModel tab) => TryCloseTab(tab, force: false);
+
+    public bool ConfirmCloseDirtyTab()
+    {
+        var tab = PendingDirtyCloseTab;
+        if (tab is null) return false;
+        SensitiveActionModal.Cancel();
+        ForceRemoveTab(tab);
+        return true;
+    }
+
+    public void CancelCloseDirtyTab()
+    {
+        PendingDirtyCloseTab = null;
+        SensitiveActionModal.Cancel();
+    }
+
+    private void ForceRemoveTab(WorkspaceTabViewModel tab)
+    {
+        if (PendingDirtyCloseTab == tab)
+            PendingDirtyCloseTab = null;
+
         var idx = OpenTabs.IndexOf(tab);
         if (idx < 0) return;
 
@@ -406,6 +461,8 @@ public sealed class ShellViewModel : ViewModelBase
         _tokenStore.Clear();
         _permissions.Clear();
         OpenTabs.Clear();
+        PendingDirtyCloseTab = null;
+        SensitiveActionModal.Cancel();
         LegalEntities.Clear();
         Branches.Clear();
         LegalEntityLookups.Clear();

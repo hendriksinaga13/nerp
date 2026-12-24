@@ -4,7 +4,7 @@
 ;   2) Server + Client (All-in-One Kantor) — Desktop WPF + Local NERP.Api (127.0.0.1) + Optional PostgreSQL 16 + Auto JWT Secret
 
 #ifndef MyAppVersion
-  #define MyAppVersion "3.0.5"
+  #define MyAppVersion "3.1.1"
 #endif
 
 #ifndef PublishDir

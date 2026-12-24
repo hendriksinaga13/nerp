@@ -1,8 +1,9 @@
 $ErrorActionPreference = "Stop"
 
-$root = (Get-Location).Path
+$root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $required = @(
   ".agents\skills\nerp-enterprise-v3-full-production\references",
+  ".agents\skills\nerp-enterprise-v3-application-audit\references",
   ".agents\rules",
   "docs",
   "prompts",

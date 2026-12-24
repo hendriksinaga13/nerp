@@ -148,24 +148,30 @@ public sealed class WmsTabViewModel : WorkspaceTabViewModel
             var pickTask = _api.ListWmsPickTasksAsync(filterWh);
             await Task.WhenAll(binTask, putTask, pickTask);
 
+            var errors = new List<string>();
             if (binTask.Result.IsSuccess && binTask.Result.Value is not null)
             {
                 Bins.Clear();
                 foreach (var b in binTask.Result.Value) Bins.Add(b);
                 SelectedBin = Bins.FirstOrDefault(b => b.Id == SelectedBin?.Id) ?? Bins.FirstOrDefault();
             }
+            else if (!binTask.Result.IsSuccess) errors.Add($"Bin: {binTask.Result.Problem?.Detail ?? "gagal"}");
+
             if (putTask.Result.IsSuccess && putTask.Result.Value is not null)
             {
                 PutawayTasks.Clear();
                 foreach (var t in putTask.Result.Value) PutawayTasks.Add(t);
                 SelectedPutawayTask = PutawayTasks.FirstOrDefault(t => t.Status == "Open") ?? PutawayTasks.FirstOrDefault();
             }
+            else if (!putTask.Result.IsSuccess) errors.Add($"Putaway: {putTask.Result.Problem?.Detail ?? "gagal"}");
+
             if (pickTask.Result.IsSuccess && pickTask.Result.Value is not null)
             {
                 PickTasks.Clear();
                 foreach (var p in pickTask.Result.Value) PickTasks.Add(p);
                 SelectedPickTask = PickTasks.FirstOrDefault(p => p.Status == "Open") ?? PickTasks.FirstOrDefault();
             }
+            else if (!pickTask.Result.IsSuccess) errors.Add($"Pick: {pickTask.Result.Problem?.Detail ?? "gagal"}");
 
             if (WarehouseId != Guid.Empty && SelectedProduct is not null)
             {
@@ -175,9 +181,12 @@ public sealed class WmsTabViewModel : WorkspaceTabViewModel
                     BinStocks.Clear();
                     foreach (var s in stockRes.Value) BinStocks.Add(s);
                 }
+                else if (!stockRes.IsSuccess) errors.Add($"Saldo Bin: {stockRes.Problem?.Detail ?? "gagal"}");
             }
 
-            StatusMessage = $"WMS dimuat: {Bins.Count} bin, {PutawayTasks.Count} putaway, {PickTasks.Count} FEFO pick, {BinStocks.Count} saldo bin.";
+            StatusMessage = errors.Count > 0
+                ? $"WMS dimuat sebagian (error: {string.Join("; ", errors)})"
+                : $"WMS dimuat: {Bins.Count} bin, {PutawayTasks.Count} putaway, {PickTasks.Count} FEFO pick, {BinStocks.Count} saldo bin.";
         }
         finally
         {
@@ -423,6 +432,7 @@ public sealed class DistributionTabViewModel : WorkspaceTabViewModel
             var manTask = _api.ListManifestsAsync();
             await Task.WhenAll(whTask, vehTask, rtTask, manTask);
 
+            var errors = new List<string>();
             if (whTask.Result.IsSuccess && whTask.Result.Value is not null)
             {
                 MasterDataTabViewModel.ReplaceCollection(WarehouseLookups, whTask.Result.Value);
@@ -436,20 +446,27 @@ public sealed class DistributionTabViewModel : WorkspaceTabViewModel
                 foreach (var v in vehTask.Result.Value) Vehicles.Add(v);
                 SelectedVehicle = Vehicles.FirstOrDefault(v => v.Id == SelectedVehicle?.Id) ?? Vehicles.FirstOrDefault();
             }
+            else if (!vehTask.Result.IsSuccess) errors.Add($"Armada: {vehTask.Result.Problem?.Detail ?? "gagal"}");
+
             if (rtTask.Result.IsSuccess && rtTask.Result.Value is not null)
             {
                 Routes.Clear();
                 foreach (var r in rtTask.Result.Value) Routes.Add(r);
                 SelectedRoute = Routes.FirstOrDefault(r => r.Id == SelectedRoute?.Id) ?? Routes.FirstOrDefault();
             }
+            else if (!rtTask.Result.IsSuccess) errors.Add($"Rute: {rtTask.Result.Problem?.Detail ?? "gagal"}");
+
             if (manTask.Result.IsSuccess && manTask.Result.Value is not null)
             {
                 Manifests.Clear();
                 foreach (var m in manTask.Result.Value) Manifests.Add(m);
                 SelectedManifest = Manifests.FirstOrDefault(m => m.Id == SelectedManifest?.Id) ?? Manifests.FirstOrDefault();
             }
+            else if (!manTask.Result.IsSuccess) errors.Add($"Manifest: {manTask.Result.Problem?.Detail ?? "gagal"}");
 
-            StatusMessage = $"Distribution dimuat: {Vehicles.Count} armada, {Routes.Count} rute, {Manifests.Count} dispatch manifest.";
+            StatusMessage = errors.Count > 0
+                ? $"Distribution dimuat sebagian (error: {string.Join("; ", errors)})"
+                : $"Distribution dimuat: {Vehicles.Count} armada, {Routes.Count} rute, {Manifests.Count} dispatch manifest.";
         }
         finally
         {
@@ -607,7 +624,11 @@ public sealed class SfaConflictsTabViewModel : WorkspaceTabViewModel
         try
         {
             var res = await _api.ListOpenSfaConflictsAsync();
-            if (!res.IsSuccess || res.Value is null) return;
+            if (!res.IsSuccess || res.Value is null)
+            {
+                StatusMessage = $"Gagal memuat antrean konflik SFA: {res.Problem?.Detail ?? "Unknown error"}";
+                return;
+            }
 
             OpenConflicts.Clear();
             foreach (var c in res.Value)
@@ -716,7 +737,11 @@ public sealed class ExecutiveBiTabViewModel : WorkspaceTabViewModel
         try
         {
             var res = await _api.ListBiReportLineagesAsync();
-            if (!res.IsSuccess || res.Value is null) return;
+            if (!res.IsSuccess || res.Value is null)
+            {
+                StatusMessage = $"Gagal memuat BI Report Lineage: {res.Problem?.Detail ?? "Unknown error"}";
+                return;
+            }
 
             ReportLineages.Clear();
             foreach (var l in res.Value) ReportLineages.Add(l);

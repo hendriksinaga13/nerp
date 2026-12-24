@@ -7,7 +7,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = "3.0.0-rc.1",
+    [string]$Version = "3.1.1",
     [string]$DefaultServerUrl = "http://localhost:8080"
 )
 

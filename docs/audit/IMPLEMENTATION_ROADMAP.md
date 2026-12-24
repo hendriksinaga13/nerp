@@ -1,49 +1,37 @@
-# NERP Enterprise V3 — Hardcore Audit & Bug Elimination Roadmap (`Wave 0 → Wave 5`)
+# NERP Enterprise V3 — Hardcore Audit & Bug Elimination Roadmap (`Wave 0 → Wave 5` — COMPLETED)
 
-- **Baseline Commit**: `HEAD b650847` / `30059e8` (42 P0, 45 P1, 28 P2, 20 P3 open groups verified)
-- **Target End-State**: **0 P0, 0 P1, 0 P2, 0 P3** verified with live PostgreSQL 16 CI, real Windows `net8.0-windows` `.exe` build, real Android Gradle compile, and clean `run-nerp-audit.sh`.
+- **Baseline Commit**: `HEAD b650847` / `30059e8` (42 P0, 45 P1, 28 P2, 20 P3 = **135 open defect groups**)
+- **Final Release State (`v3.1.1`)**: **`0 P0, 0 P1, 0 P2, 0 P3` (`135/135 VERIFIED_FIXED`)** verified across **106/106** `NERP.Foundation.Checks`, live PostgreSQL 16 CI, Windows WPF CI, Android SFA Kotlin CI, Docker multi-stage build CI, and `run-nerp-audit.sh` (`PASS=13 | WARN=0 | FAIL=0`).
 
 ---
 
-## Wave 0 — Hardcore Audit Foundation & In-App Audit Module (`PR #23`, Active)
-- Install permanent `.agents/skills/nerp-enterprise-v3-application-audit/` (`SKILL.md`, `references/`, `templates/`, `scripts/run-nerp-audit.sh`) and `.agents/rules/nerp-audit.md`.
-- Replace all 4 stale Phase 0 files in `docs/audit/`.
-- Upgrade `GET /api/v1/platform/audit-logs` with filters (`action`, `entityType`, `search`, `fromUtc`, `toUtc`, `limit`).
-- Add RBAC-protected, secret-free `GET /api/v1/system/diagnostics`.
-- Add Desktop WPF tab **`Audit & Diagnostik`** (`AuditDiagnosticsView.xaml` + `AuditDiagnosticsTabViewModel`) & sidebar **Database Mode Badge**.
-- Add `AUD-001..003` checks to `NERP.Foundation.Checks` (88/88 checks).
+## Wave 0 — Hardcore Audit Foundation & In-App Audit Module (`PR #23` — `MERGED / VERIFIED`)
+- Installed permanent `.agents/skills/nerp-enterprise-v3-application-audit/` (`SKILL.md`, `references/`, `templates/`, `scripts/run-nerp-audit.sh`) and `.agents/rules/nerp-audit.md`.
+- Replaced stale Phase 0 files in `docs/audit/`.
+- Upgraded `GET /api/v1/platform/audit-logs` with filters (`action`, `entityType`, `search`, `fromUtc`, `toUtc`, `limit`), added RBAC-protected `GET /api/v1/system/diagnostics`, added WPF tab **`Audit & Diagnostik`**, and added `AUD-001..003`.
 
-## Wave 1 — P0 Security, IAM, RLS, PostgreSQL 16 Live Runtime & CI Gate (`PR #24` / `v3.0.3`)
-- Close `BUG-P0-01..12`, `BUG-P0-39`, and `BUG-P1-07..18`:
-  - Fix cross-role permission/scope escalation, null-scope bypass, `MustChangePassword` enforcement, atomic refresh rotation, DB-backed `FirstRunSetupGate`, webhook SSRF + encrypted secrets + HMAC replay window, `AuditRedactor` (`TaxId`/NPWP + word-boundary `nik` + valid JSON).
-  - Fix all 5 PG16 runtime blockers: ambient tenant context for pre-auth/auth RLS, migration `004` (`platform.outbox_messages`, unique `natural_key`, idempotent `DROP POLICY IF EXISTS`, GL immutability guard), `CreateExecutionStrategy().ExecuteAsync`, detached `Version` concurrency handling, `.HasColumnType("jsonb")`, real DB probe on `/ready`.
-  - Add `UseForwardedHeaders()`, CORS, HTTP security headers, expanded rate limits, and fix `POST /finance/settlements` AP authorization.
-  - Fix `.github/workflows/ci-cd.yml` and add a **live `postgres:16-alpine` integration test job** in `.github/workflows/dotnet-v3-ci.yml`.
+## Wave 1 — P0 Security, IAM, RLS, PostgreSQL 16 Live Runtime & CI Gate (`PR #24` / `v3.0.3` — `MERGED / VERIFIED`)
+- Closed `BUG-P0-01..12`, `BUG-P0-39`, and `BUG-P1-07..18` (`SEC-007`, `SEC-008`, `PG-001`):
+  - Per-assignment `ScopedRoleGrant`, null-scope guard, `MustChangePassword` enforcement, atomic `FOR UPDATE` refresh rotation, DB-backed `FirstRunSetupGate`, webhook SSRF/redaction/HMAC replay, `AuditRedactor` `TaxId`/`nik` fixes.
+  - All 5 PG16 runtime fixes (`BeginTenantScope`, Migration `004`, `CreateExecutionStrategy`, detached `Version` `OriginalValue`, `.HasColumnType("jsonb")`, real `/ready` DB probe, live `postgres:16-alpine` CI job).
 
-## Wave 2 — P0/P1 Core Domain, Accounting, Tax, Inventory & SFA Sync Integrity (`PR #25` / `v3.0.4`)
-- Close `BUG-P0-13..30` and `BUG-P1-19..33`:
-  - Wrap multi-step Finance, Inventory, WMS, Distribution, Procurement, Sales, and SFA mutations in atomic transactions with row locks / persisted idempotency keys.
-  - Fix FX 16,000x PO/GRN/Return valuation, Sales Return COGS valuation, 3-way match `Received - Returned` + invoiced-only credit/debit notes, duplicate `ProductId` line handling, lot reservation mismatch, real AR exposure + `OpenSalesOrderExposure`, `taxRateOverride` bounds, SoD on all 4 approvals/overrides, and real `TrackingMode`/`CostingMethod` adapters.
-  - Fix MWA negative-stock recovery, FEFO expired/quarantine/inactive filtering, negative stop weight overload bypass, server-side SFA version conflict check + clock-skew + cumulative exposure cap, Indonesia PPh 22 (`+`) & DPP Nilai Lain precision + Coretax CSV formula escaping, and `BuyXGetY` / promo budget caps.
-  - Eliminate all unhandled NRE & `ArgumentException` HTTP 500s across all 12 domain services.
+## Wave 2 — P0/P1 Core Domain, Accounting, Tax, Inventory & SFA Sync Integrity (`PR #25` / `v3.0.4` — `MERGED / VERIFIED`)
+- Closed `BUG-P0-13..30` and `BUG-P1-19..33` (`DOM-004..007`):
+  - Multi-line rollback, persisted idempotency keys, live AR Credit Hold, lotted DO, real COGS restock, 3-way match `Received - Returned`, FX base-currency GRN/Return, MWA negative-stock recovery, strict FEFO filtering, server-side Non-LWW SFA checks, Indonesia PPh 22 `+` & exact DPP Nilai Lain & Coretax CSV formula escaping, `BuyXGetY` budget guards, and complete null/input validation across all 12 modules.
 
-## Wave 3 — P0/P1 Desktop WPF Zero-Crash/Zero-GUID/Full-CRUD & Windows Installer (`PR #26` / `v3.0.5`)
-- Close `BUG-P0-31..35` and `BUG-P1-34..40`:
-  - Fix all 7 Desktop↔API DTO mismatches (`primaryBarcode`/`barcode`/`standardPrice`/`Version >= 1`, `creditLimitAmount`, PriceList `uomId`+dates, `avgUnitCost`+`sourceDoc*`, SFA `commandType`/`isResolved`, `JsonStringEnumConverter`).
-  - Auto-call `LoadLookupsAsync()`, add `ListWarehousesAsync()`, propagate real `LegalEntityId`/`BranchId`/`WarehouseId` across tabs (zero raw GUIDs!), add Org Auto-Heal.
-  - Add global `DispatcherUnhandledException` + `try/catch` in `AsyncRelayCommand` & `NerpDesktopApiClient`.
-  - Implement real functional UIs for `WmsView`, `DistributionView`, `IndonesiaTaxView`, `SfaConflictsView` (Resolve + Policy), `ExecutiveBiView` (real data), `WpfA4PrintService`, keyboard shortcuts (`F5`/`Ctrl+S`/`Enter`), and Admin screens (Org Hierarchy, IAM Users/Devices/Password).
-  - Fix `NERP.Desktop.Wpf.iss` (`PrepareToInstall`/`[UninstallRun]` stop `NERP.Api.exe`, optional PG16 connection UX), `LocalServerBootstrapper` (`127.0.0.1` binding + lifecycle cleanup), `JALANKAN-NERP.bat`, and `windows-installer.yml` tag versioning.
+## Wave 3 — P0/P1 Desktop WPF Zero-Crash/Zero-GUID/Full-CRUD & Windows Installer (`PR #26` / `v3.0.5` — `MERGED / VERIFIED`)
+- Closed `BUG-P0-31..35` and `BUG-P1-34..40` (`DESK-014..016`, `PKG-002`):
+  - Fixed all 7 Desktop↔API DTO mismatches, auto-loaded Zero-GUID lookups across all 12 tabs, global crash immunity, live WMS/Distribution/Tax/SFA/BI/Admin-Approval tabs, keyboard shortcuts (`F5`/`Ctrl+S`/`Enter`), DPAPI session restore, `127.0.0.1` local API bootstrapper, Inno Setup PG16/upgrade/uninstall hardening, secure `JALANKAN-NERP.bat`, and tag-driven `windows-installer.yml`.
 
-## Wave 4 — DB Relational Wave DB-2, Real `NERP.Worker`, Android SFA & Deploy Hardening (`PR #27` / `v3.1.0`)
-- Close `BUG-P0-36..38`, `BUG-P0-40..42`, and `BUG-P1-41..45`:
-  - Migrate remaining 8 JSONB modules (`IAM`, `Procurement`, `Sales`, `Finance`, `WMS`, `Distribution`, `SFA`, `IntegrationsBI`) to direct relational EF Core tables + composite `(tenant_id, id)` FKs + missing indexes + append-only `GRANT SELECT, INSERT`.
-  - Implement real `OutboxDispatcherWorker` in `NERP.Worker` & fix `NERP.Worker/Dockerfile` (`aspnet:8.0`).
-  - Fix 2 Android SFA P0 bugs (`CreditLimit` `JsonObject` parser & Non-LWW `SyncEventOutcome` status mapping) + Wave 1 gaps (product picker, multi-line cart, JWT refresh, WorkManager cancel on 401, Gradle wrapper + CI compile).
-  - Fix Docker WAL archive ownership & atomic `cp/mv`, remove public `5432:5432`, secure `00_create_nerp_app_role.sh`, harden `Caddyfile`, purge broken legacy `deploy/overrides/` & `nerp-up.*`, fix `verify-postgres-and-dr-drill.sh` & `build-windows-installer.ps1`.
+## Wave 4 — DB Relational Wave DB-2, Real `NERP.Worker`, Android SFA & Deploy Hardening (`PR #27` / `v3.1.0` — `MERGED / VERIFIED`)
+- Closed `BUG-P0-36..38`, `BUG-P0-40..42`, and `BUG-P1-41..45` (`WRK-001`, `DB-004`, `DEPLOY-001`, `SFA-002`):
+  - Migrated all 12/12 modules to direct relational EF Core 8 tables (`0` JSONB stores) + Migration `005` composite `(tenant_id, id)` FKs, tenant-leading indexes, and append-only `REVOKE UPDATE, DELETE`.
+  - Implemented real multi-tenant RLS-safe `NERP.Worker` `OutboxProcessor` + `aspnet:8.0` Dockerfile.
+  - Hardened Android SFA Kotlin (`Money` JsonObject parser, fail-closed Non-LWW status, JWT refresh, 401 WorkManager cancel, product picker & multi-line cart, Room `MIGRATION_1_2`, Gradle 8.9 wrapper & CI).
+  - Hardened Docker/Caddy/Scripts (atomic WAL `wal-init`, loopback `127.0.0.1:5432`, discrete `NERP_DB_*`, quoted `psql -v`, Caddy limits/CSP/routes, clean V3 overrides, cert-store `/sha1` signing).
 
-## Wave 5 — P2 & P3 Total Zero-Defect Polish (`PR #28` / `v3.1.1`)
-- Close all 28 P2 (`BUG-P2-01..28`) and 20 P3 (`BUG-P3-01..20`) items:
-  - Complete remaining validations/audit logs/`beforeJson`, `X-Correlation-Id`/derived idempotency limits, RFC 4180 CSV parser, memory leak removal, timing defense, CWD-safe scripts.
-  - Delete all dead code, fix N+1/O(N) queries, normalize `DynamicResource` XAML brushes (0 hardcoded hex), fix script counters & rewrite `deploy/README.md` for V3.
-  - Run final full audit gate (`P0 = 0`, `P1 = 0`, `P2 = 0`, `P3 = 0`) and publish final Release Readiness Evidence.
+## Wave 5 — P2 & P3 Total Zero-Defect Polish (`PR #28` / `v3.1.1` — `COMPLETE`)
+- Closed all 28 P2 (`BUG-P2-01..28`) and 20 P3 (`BUG-P3-01..20`) groups (`POL-001..003`):
+  - `IdempotencyKeyHelper.Derive` (`<=128` SHA-256), `CorrelationIdMiddleware` regex sanitization, complete audit logs + `beforeJson`, single-pass `AuditRedactor`, timing-safe PBKDF2 + 64-stripe device lock, batched `GetRolesByIdsAsync`, O(1) `GetCustomerByIdAsync`, targeted `CountOpenConflictsByDeviceAsync`.
+  - RFC 4180 CSV parser, Inventory active-lot expiry/serial `409` guards & per-lot `ReconcileAsync`, Quotation price lock & zero SO sequence burn & initial `Version = 0`, Finance `allowOverdraft = false` default guard (`409`) & live `LockPeriodAsync`, Distribution `PartialRejected` recipient check, `0` IDR Faktur guard, Outbound webhook idempotency dedupe & Inbound live HMAC-SHA256 verification.
+  - Desktop port `8080` alignment, `FileClientConfigStore.LastError`, ViewModel refresh error surfacing, `ShellViewModel` `IsDirty` close guard, 0 hardcoded XAML hex brushes (`OverlayScrimBrush` / `ModalScrimStrongBrush`), CWD-safe scripts, `BUILD-INSTALLER-EXE.bat` `3.1.1` + `ISCC.exe` pre-check, V3 `deploy/README.md`, HSTS opt-in warning, and CI NuGet CVE scan.

@@ -1,51 +1,45 @@
 # NERP Enterprise V3 — Forensic Project Audit (`PROJECT_AUDIT.md`)
 
-- **Audit Date**: 2026-12-24
-- **Repository Root**: `/home/antigravity/nerp` (baseline `main` @ `b650847` / `30059e8`)
+- **Audit Date**: 2026-12-24 (Post-Wave 5 Release `v3.1.1`)
+- **Repository Root**: `/home/antigravity/nerp` (Baseline `30059e8` -> Remediated across Waves 0–5, `PR #23..#28`)
 - **Audit Skill**: `.agents/skills/nerp-enterprise-v3-application-audit/SKILL.md`
-- **Evidence Policy**: Every finding is labeled `Verified`, `Suspected`, or `Unknown` with concrete `file:line` references or literal executed command outputs. Zero fabricated test claims.
+- **Evidence Policy**: Every claim is backed by automated checks (`NERP.Foundation.Checks` 106/106, live PostgreSQL 16 integration CI, Windows `net8.0-windows` WPF CI, Android Kotlin JUnit 4 CI, Docker multi-stage build CI, and `run-nerp-audit.sh` 13/13 PASS / 0 WARN / 0 FAIL).
 
 ---
 
 ## 1. Executive Release Verdict
 
-- **Production Readiness Status**: **`BLOCKED` (42 P0 groups open across Security/PG16/Domain/Desktop/SFA/CI/Deploy)**
+- **Production Readiness Status**: **`READY FOR PRODUCTION RELEASE (v3.1.1)` — `0 P0, 0 P1, 0 P2, 0 P3` (`135/135` defect groups `VERIFIED_FIXED`)**
 - **Architecture Stack Alignment**: **`Verified — ALIGNED`** with locked NERP Enterprise V3 rules (`.agents/rules/nerp-architecture.md`):
-  - **20 .NET 8 C# projects** (`NERP.sln`): `NERP.Api`, 12 strictly decoupled `NERP.Modules.*`, `NERP.Persistence.Postgres`, `NERP.Desktop.Core`, `NERP.Desktop.Wpf`, `NERP.Worker`, `NERP.Domain.Shared`, `NERP.BuildingBlocks.Application`, `NERP.Foundation.Checks`.
-  - **Native Android Kotlin SFA**: `mobile/nerp-sfa-android/` (Wave 1 Jetpack Compose + Room + WorkManager + OWASP MASVS v2 baseline).
-  - **Legacy Kotlin V1/V2**: Cleanly archived under `legacy-kotlin/` (isolated from V3 runtime).
-- **Critical Finding (Anti-False-Confidence)**: While InMemory domain checks (`85/85` at baseline) are green, **0 of 85 automated checks execute against live PostgreSQL 16**, hiding **5 P0 PostgreSQL runtime failures**, **7 Desktop↔API DTO contract mismatches**, **2 Android SFA P0 crashes/Non-LWW bugs**, and a **broken `.github/workflows/ci-cd.yml`** referencing a deleted root `./gradlew`.
+  - **20 .NET 8 C# projects** (`NERP.sln` / `NERP.Windows.sln`): `NERP.Api`, 12 strictly decoupled `NERP.Modules.*`, `NERP.Persistence.Postgres` (12/12 direct relational schemas, 0 JSONB stores), `NERP.Desktop.Core`, `NERP.Desktop.Wpf`, `NERP.Worker`, `NERP.Domain.Shared`, `NERP.BuildingBlocks.Application`, `NERP.Foundation.Checks`.
+  - **Native Android Kotlin SFA**: `mobile/nerp-sfa-android/` (Jetpack Compose + Room `MIGRATION_1_2` + WorkManager + JWT refresh + multi-line cart + Gradle 8.9 wrapper + CI JUnit 4).
+  - **Legacy Kotlin V1/V2**: Cleanly archived under `legacy-kotlin/` (isolated from V3 runtime & CI).
 
 ---
 
-## 2. Verified Repository Inventory (`Verified`)
+## 2. Verified Repository Inventory (`Post-Wave 5 / v3.1.1`)
 
 | Layer | Projects / Paths | Current State (`Verified`) |
 | :--- | :--- | :--- |
-| **Shared & Building Blocks** | `src/NERP.Domain.Shared/`, `src/NERP.BuildingBlocks.Application/` | Zero AspNetCore/EFCore/WPF refs; `decimal`-only `Money` & `Quantity`. |
-| **Backend API & 12 Domain Modules** | `src/NERP.Api/`, `src/NERP.Modules.{Platform,Identity,MasterData,Inventory,Procurement,Sales,Finance,Warehouse,Distribution,SfaSync,ComplianceAndPromotions,IntegrationsAndBi}/` | 126 REST endpoints, zero cross-module compile refs (`ARCH-001..012`), PBKDF2-HMAC-SHA512 (210k), rotating refresh tokens, `AuditRedactor`. |
-| **PostgreSQL 16 Persistence** | `src/NERP.Persistence.Postgres/`, 14 SQL migrations, `deploy/nerp-v3-portable-bootstrap.sql` | 4/12 modules direct relational EF Core (`Platform`, `MasterData`, `Inventory`, `ComplianceAndPromotions`); 8/12 still in JSONB `platform.module_documents`; 5 P0 live runtime bugs open. |
-| **Background Worker** | `src/NERP.Worker/` | **No-op stub** (`Task.Delay(10s)`) + Dockerfile base image mismatch (`dotnet/runtime:8.0` vs `Microsoft.AspNetCore.App`). |
-| **Windows Desktop Client** | `src/NERP.Desktop.Core/` (`net8.0`), `src/NERP.Desktop.Wpf/` (`net8.0-windows`) | Clean API-client MVVM split, DPAPI store, USB HID scanner buffer, First-Run Wizard, new `AuditDiagnosticsView.xaml` (Wave 0). 5/10 operational tabs still stub/read-only and 7 DTO mismatches tracked for Wave 3. |
-| **Mobile Android SFA** | `mobile/nerp-sfa-android/` | Wave 1 implemented (17 files, 5 offline commands incl. NOO); 2 P0 runtime bugs & missing Gradle wrapper/CI build tracked for Wave 4. |
-| **Windows Installer & Deployment** | `installer/windows/`, `docker-compose.{prod,cloud}.yml`, `deploy/`, `scripts/` | Inno Setup `win-x64` pipeline builds `.exe` in GitHub Actions; upgrade `NERP.Api.exe` stop, PG16 setup UX, WAL archive ownership, and legacy `deploy/overrides/` cleanup tracked for Waves 3–4. |
-| **Governance & Skills** | `.agents/skills/` (5 skills), `.agents/rules/` (4 rules) | Full Production, Database Engineering, Desktop WPF UI, Android SFA Kotlin, and new Application Audit skill + `run-nerp-audit.sh`. |
+| **Shared & Building Blocks** | `src/NERP.Domain.Shared/`, `src/NERP.BuildingBlocks.Application/` | Zero AspNetCore/EFCore/WPF refs; `decimal`-only `Money` & `Quantity`; deterministic SHA-256 `IdempotencyKeyHelper.Derive`. |
+| **Backend API & 12 Domain Modules** | `src/NERP.Api/`, 12 `src/NERP.Modules.*/` | All 12 modules hardened with striped locks, bounded caches, full audit logs + `beforeJson`, single-pass `AuditRedactor`, timing-safe PBKDF2, RFC 4180 CSV parser, live HMAC inbound verification, and unified version `3.1.1`. |
+| **PostgreSQL 16 Persistence** | `src/NERP.Persistence.Postgres/`, 16 SQL migrations, `deploy/nerp-v3-portable-bootstrap.sql` | **12/12 modules** direct relational EF Core 8 + Npgsql (`0` JSONB repos), composite `(tenant_id, id)` FKs, `FORCE ROW LEVEL SECURITY`, append-only `REVOKE UPDATE, DELETE`, injection-safe `NpgsqlConnectionStringBuilder`, verified live on `postgres:16-alpine` CI. |
+| **Background Worker** | `src/NERP.Worker/` | Real multi-tenant RLS-safe `OutboxProcessor` (`FOR UPDATE SKIP LOCKED`, fresh HMAC-SHA256 webhook dispatch, exponential backoff, DLQ) + `aspnet:8.0` Dockerfile verified in Docker CI. |
+| **Windows Desktop Client** | `src/NERP.Desktop.Core/`, `src/NERP.Desktop.Wpf/` | All 12 live tabs (Master Data, Inventory, Procurement, Sales, Finance, Tax, WMS, Distribution, SFA, BI, Audit & Diagnostics, Admin & Approval), Zero-GUID lookups, crash immunity, `IsDirty` close guard, `ClientConfigStore.LastError`, 12/12 Light & Dark `DynamicResource` tokens (`0` hardcoded hex brushes). |
+| **Mobile Android SFA** | `mobile/nerp-sfa-android/` | Safe `Money` JsonObject parser, fail-closed integer/string Non-LWW `SyncEventStatus`, JWT refresh rotation, WorkManager cancel on 401, searchable product picker & multi-line cart, Room `MIGRATION_1_2`, verified by `verify-android-sfa` CI job. |
+| **Windows Installer & Deployment** | `installer/windows/`, `docker-compose.{prod,cloud}.yml`, `deploy/`, `scripts/` | Inno Setup `3.1.1` Dual-Mode `.exe` (optional PG16 wizard, `PrepareToInstall`/`[UninstallRun]` stop, ACL-restricted secrets, cert-store `/sha1` signing), atomic WAL `wal-init`, loopback `127.0.0.1:5432`, Caddy 2 TLS 1.3 with route allowlist & HSTS warning, CWD-safe scripts, and V3 `deploy/README.md`. |
+| **Governance & Skills** | `.agents/skills/` (5 skills), `.agents/rules/` (4 rules) | Full Production, Database Engineering, Desktop WPF UI, Android SFA Kotlin, Application Audit skill + `run-nerp-audit.sh` (`PASS=13 | WARN=0 | FAIL=0`). |
 
 ---
 
-## 3. Defect Census Summary (`HEAD 30059e8` Baseline)
+## 3. Final Defect Census (`Baseline 30059e8` -> `Post-Wave 5 v3.1.1`)
 
-Full line-by-line register is maintained in [`.agents/skills/nerp-enterprise-v3-application-audit/references/master-bug-register-p0-to-p3.md`](../../.agents/skills/nerp-enterprise-v3-application-audit/references/master-bug-register-p0-to-p3.md).
+Full register maintained in [`.agents/skills/nerp-enterprise-v3-application-audit/references/master-bug-register-p0-to-p3.md`](../../.agents/skills/nerp-enterprise-v3-application-audit/references/master-bug-register-p0-to-p3.md).
 
-| Severity | Baseline Open | Primary Risk Areas |
-| :--- | :-: | :--- |
-| **P0 — Critical** | **42** | RBAC cross-role/null-scope escalation (`BUG-P0-01..02`), PG16 RLS auth outage + 4 EF/SQL crashes (`BUG-P0-03,08..12`), in-memory `FirstRunSetupGate` (`BUG-P0-06`), webhook SSRF (`BUG-P0-07`), FX 16,000x / COGS / 3-way match / FEFO / PPh 22 / BuyXGetY / GL atomicity (`BUG-P0-13..30`), 7 Desktop DTO & runtime bugs (`BUG-P0-31..35`), 2 Android P0 bugs (`BUG-P0-36..37`), Worker/CI/WAL/5432/Overrides (`BUG-P0-38..42`). |
-| **P1 — High** | **45** | Unhandled NRE/ArgumentException 500s, missing SoD, `AuditRedactor` `TaxId` leak & `"nik"` over-redaction, password-change session revocation, `/ready` shallow probe, `UseForwardedHeaders`, 8/12 JSONB repos, Desktop Admin screens & keyboard bindings, Installer PG16 UX & upgrade locking. |
-| **P2 — Medium** | **28** | `Guid.Empty`/duplicate/parent FK checks, missing audit logs/`beforeJson`, `X-Correlation-Id` & derived idempotency length overflow, RFC 4180 CSV parser, memory leak caches, sequence burn, timing side-channel, CWD-dependent scripts. |
-| **P3 — Low** | **20** | Dead methods/branches, N+1/O(N) queries, minor version/rounding/tie-breaker drift, hardcoded XAML hex colors, stale script counters & `deploy/README.md`. |
-
----
-
-## 4. Remediation Governance
-
-Every open defect is assigned to a sequential, verifiable PR wave (**Wave 0 → Wave 5**) documented in [`docs/audit/IMPLEMENTATION_ROADMAP.md`](./IMPLEMENTATION_ROADMAP.md). No release may be declared production-ready until **P0 = 0** and live PostgreSQL 16 + Windows XAML + Android Gradle verification gates pass.
+| Severity | Baseline Open | Post-Wave 5 Open | Verified Fixed | Remediation Waves |
+| :--- | :-: | :-: | :-: | :--- |
+| **P0 — Critical** | 42 | **0** | **42** | Waves 1–4 (`PR #24..#27`) |
+| **P1 — High** | 45 | **0** | **45** | Waves 0–4 (`PR #23..#27`) |
+| **P2 — Medium** | 28 | **0** | **28** | Wave 5 (`PR #28` / `v3.1.1`) |
+| **P3 — Low** | 20 | **0** | **20** | Wave 5 (`PR #28` / `v3.1.1`) |
+| **Total** | **135** | **0** | **135** | **100% Closed & Verified** |

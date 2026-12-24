@@ -32,11 +32,19 @@ public static class SfaSyncEndpoints
             return Results.Ok(await service.GetPolicyAsync(principal.TenantId, ct));
         });
 
-        sfa.MapPut("/policy", async (HttpContext http, SetSyncPolicyRequest req, SfaSyncService service, CancellationToken ct) =>
+        sfa.MapPut("/policy", async (HttpContext http, SetSyncPolicyRequest req, SfaSyncService service, PlatformService platform, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.SfaPolicyManage, async p =>
             {
+                var before = await service.GetPolicyAsync(p.TenantId, ct);
                 var res = await service.SetPolicyAsync(p.TenantId, req.MaxOfflineGraceHours, req.MaxOfflineOrderExposure, ct);
-                return res.IsSuccess ? Results.Ok(res.Value) : Problem(http, StatusCodes.Status400BadRequest, res.Error!.Code, res.Error.Message);
+                if (!res.IsSuccess) return Problem(http, StatusCodes.Status400BadRequest, res.Error!.Code, res.Error.Message);
+                await platform.RecordAuditAsync(
+                    new AuditContext(p.TenantId, p.UserId, p.DeviceId.ToString(), http.TraceIdentifier, http.Connection.RemoteIpAddress?.ToString()),
+                    "sfa.policy.updated", "OfflineSyncPolicy", p.TenantId.ToString(),
+                    System.Text.Json.JsonSerializer.Serialize(before),
+                    System.Text.Json.JsonSerializer.Serialize(res.Value),
+                    null, ct);
+                return Results.Ok(res.Value);
             }));
 
         sfa.MapPost("/sync/batch", async (HttpContext http, SubmitSyncBatchRequest req, SfaSyncService service, PlatformService platform, CancellationToken ct) =>
@@ -46,7 +54,7 @@ public static class SfaSyncEndpoints
                 await platform.RecordAuditAsync(
                     new AuditContext(p.TenantId, p.UserId, p.DeviceId.ToString(), http.TraceIdentifier, http.Connection.RemoteIpAddress?.ToString()),
                     "sfa.sync.batch_processed", "DeviceSync", p.DeviceId.ToString(), null,
-                    AuditRedactor.RedactObject(new { batchResult.TotalReceived, batchResult.AppliedCount, batchResult.DuplicateCount, batchResult.ConflictCount, batchResult.RejectedCount }),
+                    System.Text.Json.JsonSerializer.Serialize(new { batchResult.TotalReceived, batchResult.AppliedCount, batchResult.DuplicateCount, batchResult.ConflictCount, batchResult.RejectedCount }),
                     null, ct);
                 return Results.Ok(batchResult);
             }));
@@ -58,6 +66,7 @@ public static class SfaSyncEndpoints
         sfa.MapPost("/conflicts/{ticketId:guid}/resolve", async (HttpContext http, Guid ticketId, ResolveConflictRequest req, SfaSyncService service, PlatformService platform, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.SfaConflictResolve, async p =>
             {
+                var beforeTicket = await service.GetConflictByIdAsync(p.TenantId, ticketId, ct);
                 var res = await service.ResolveConflictAsync(p.TenantId, ticketId, req.Action, req.Reason, p.Username, ct);
                 if (!res.IsSuccess)
                 {
@@ -71,8 +80,9 @@ public static class SfaSyncEndpoints
 
                 await platform.RecordAuditAsync(
                     new AuditContext(p.TenantId, p.UserId, p.DeviceId.ToString(), http.TraceIdentifier, http.Connection.RemoteIpAddress?.ToString()),
-                    "sfa.conflict.resolved", "SyncConflictTicket", ticketId.ToString(), null,
-                    AuditRedactor.RedactObject(res.Value), req.Reason, ct);
+                    "sfa.conflict.resolved", "SyncConflictTicket", ticketId.ToString(),
+                    beforeTicket is null ? null : System.Text.Json.JsonSerializer.Serialize(beforeTicket),
+                    System.Text.Json.JsonSerializer.Serialize(res.Value), req.Reason, ct);
                 return Results.Ok(res.Value);
             }));
 

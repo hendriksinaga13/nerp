@@ -153,7 +153,7 @@ public static class Program
             postgresActive,
             postgresActive ? "PostgreSQL 16 (Permanen)" : "InMemory (Sementara)",
             postgresActive ? "EF Core 8 + Npgsql (PostgreSQL 16 — 12/12 Relational)" : "InMemory (Set NERP_DB_HOST/NERP_DB_PASSWORD or NERP_DB_CONNECTION_STRING to activate EF Core/Npgsql)",
-            "3.1.0");
+            "3.1.1");
         builder.Services.AddSingleton(runtimePersistence);
 
         builder.Services.AddProblemDetails(options =>
@@ -282,14 +282,14 @@ public static class Program
             }, statusCode: report.Status == HealthStatus.Healthy ? StatusCodes.Status200OK : StatusCodes.Status503ServiceUnavailable);
         });
 
-        app.MapGet("/health", async (HealthCheckService checks, CancellationToken ct) =>
+        app.MapGet("/health", async (HealthCheckService checks, RuntimePersistenceInfo persistence, CancellationToken ct) =>
         {
             var report = await checks.CheckHealthAsync(ct);
             return Results.Json(new
             {
                 status = report.Status.ToString(),
                 service = "NERP.Api",
-                version = "3.0.0-rc.1",
+                version = persistence.AppVersion,
                 checkedAtUtc = DateTimeOffset.UtcNow,
                 checks = report.Entries.ToDictionary(e => e.Key, e => new { status = e.Value.Status.ToString(), description = e.Value.Description })
             }, statusCode: report.Status == HealthStatus.Healthy ? StatusCodes.Status200OK : StatusCodes.Status503ServiceUnavailable);
@@ -300,7 +300,7 @@ public static class Program
         {
             product = "NERP Enterprise V3",
             service = "NERP.Api",
-            version = "3.0.0-rc.1",
+            version = persistence.AppVersion,
             architecture = "Modular Monolith",
             modules = new[] { "NERP.Modules.Platform", "NERP.Modules.Identity", "NERP.Modules.MasterData", "NERP.Modules.Inventory", "NERP.Modules.Procurement", "NERP.Modules.Sales", "NERP.Modules.Finance", "NERP.Modules.Warehouse", "NERP.Modules.Distribution", "NERP.Modules.SfaSync", "NERP.Modules.ComplianceAndPromotions", "NERP.Modules.IntegrationsAndBi" },
             stack = new
@@ -329,7 +329,7 @@ public static class Program
         v1.MapPhase10Endpoints();
         v1.MapFirstRunSetupEndpoints();
 
-        app.MapGet("/openapi/v1.json", (EndpointDataSource endpointDataSource) =>
+        app.MapGet("/openapi/v1.json", (EndpointDataSource endpointDataSource, RuntimePersistenceInfo persistence) =>
         {
             var paths = new SortedDictionary<string, Dictionary<string, object>>(StringComparer.Ordinal);
             foreach (var endpoint in endpointDataSource.Endpoints.OfType<RouteEndpoint>())
@@ -369,7 +369,7 @@ public static class Program
                 info = new
                 {
                     title = "NERP Enterprise V3 API",
-                    version = "3.0.0-rc.1",
+                    version = persistence.AppVersion,
                     description = "Complete Phase 1–10 Modular Monolith REST API contract (Platform, IAM, MasterData, Inventory, Procurement, Sales O2C, Finance GL, WMS, Distribution, SFA Sync, Indonesia Tax/Coretax, Promotions, Integration Hub, BI)."
                 },
                 paths

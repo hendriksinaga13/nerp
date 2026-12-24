@@ -28,18 +28,22 @@ public static class WmsDistributionEndpoints
     {
         var wms = v1.MapGroup("/wms");
 
-        wms.MapPost("/bins", async (HttpContext http, CreateBinRequest req, WarehouseService service, CancellationToken ct) =>
+        wms.MapPost("/bins", async (HttpContext http, CreateBinRequest req, WarehouseService service, PlatformService platform, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.WmsWrite, req.WarehouseId, async p =>
             {
                 var res = await service.CreateBinAsync(p.TenantId, req.WarehouseId, req.ZoneCode, req.BinCode, req.BinType, ct);
-                return res.IsSuccess ? Results.Created($"/api/v1/wms/bins/{res.Value!.Id}", res.Value) : MapError(http, res.Error!.Code, res.Error.Message);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "wms.bin.created", "WarehouseBin", res.Value!.Id.ToString(), res.Value, null, ct);
+                return Results.Created($"/api/v1/wms/bins/{res.Value.Id}", res.Value);
             }));
 
-        wms.MapPost("/putaway", async (HttpContext http, CreatePutawayRequest req, WarehouseService service, CancellationToken ct) =>
+        wms.MapPost("/putaway", async (HttpContext http, CreatePutawayRequest req, WarehouseService service, PlatformService platform, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.WmsExecute, req.WarehouseId, async p =>
             {
                 var res = await service.CreatePutawayTaskAsync(p.TenantId, req.WarehouseId, req.TargetBinId, req.ProductId, req.LotNo, req.ExpiryDate, req.Qty, ct);
-                return res.IsSuccess ? Results.Created($"/api/v1/wms/putaway/{res.Value!.Id}", res.Value) : MapError(http, res.Error!.Code, res.Error.Message);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "wms.putaway.created", "PutawayTask", res.Value!.Id.ToString(), res.Value, null, ct);
+                return Results.Created($"/api/v1/wms/putaway/{res.Value.Id}", res.Value);
             }));
 
         wms.MapPost("/putaway/{taskId:guid}/confirm", async (HttpContext http, Guid taskId, ConfirmPutawayRequest req, WarehouseService service, PlatformService platform, CancellationToken ct) =>
@@ -51,11 +55,13 @@ public static class WmsDistributionEndpoints
                 return Results.Ok(res.Value);
             }));
 
-        wms.MapPost("/picks", async (HttpContext http, CreatePickTaskRequest req, WarehouseService service, CancellationToken ct) =>
+        wms.MapPost("/picks", async (HttpContext http, CreatePickTaskRequest req, WarehouseService service, PlatformService platform, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.WmsExecute, req.WarehouseId, async p =>
             {
                 var res = await service.CreateFefoPickTaskAsync(p.TenantId, req.WarehouseId, req.SourceDocId, req.ProductId, req.RequestedQty, ct);
-                return res.IsSuccess ? Results.Created($"/api/v1/wms/picks/{res.Value!.Id}", res.Value) : MapError(http, res.Error!.Code, res.Error.Message);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "wms.pick.created", "PickTask", res.Value!.Id.ToString(), res.Value, null, ct);
+                return Results.Created($"/api/v1/wms/picks/{res.Value.Id}", res.Value);
             }));
 
         wms.MapPost("/picks/{pickTaskId:guid}/confirm", async (HttpContext http, Guid pickTaskId, ConfirmPickRequest req, WarehouseService service, PlatformService platform, CancellationToken ct) =>
@@ -67,11 +73,13 @@ public static class WmsDistributionEndpoints
                 return Results.Ok(res.Value);
             }));
 
-        wms.MapPost("/packing-slips", async (HttpContext http, CreatePackingSlipRequest req, WarehouseService service, CancellationToken ct) =>
+        wms.MapPost("/packing-slips", async (HttpContext http, CreatePackingSlipRequest req, WarehouseService service, PlatformService platform, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.WmsExecute, null, async p =>
             {
                 var res = await service.CreatePackingSlipAsync(p.TenantId, req.PickTaskId, req.PackageCode, req.GrossWeightKg, req.VolumeM3, p.Username, ct);
-                return res.IsSuccess ? Results.Created($"/api/v1/wms/packing-slips/{res.Value!.Id}", res.Value) : MapError(http, res.Error!.Code, res.Error.Message);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "wms.packing_slip.created", "PackingSlip", res.Value!.Id.ToString(), res.Value, null, ct);
+                return Results.Created($"/api/v1/wms/packing-slips/{res.Value.Id}", res.Value);
             }));
 
         wms.MapPost("/cycle-counts", async (HttpContext http, RecordCycleCountRequest req, WarehouseService service, PlatformService platform, CancellationToken ct) =>
@@ -105,22 +113,26 @@ public static class WmsDistributionEndpoints
             await WithAuthAsync(http, PermissionCodes.DistributionRead, null, async p =>
                 Results.Ok(await service.ListVehiclesAsync(p.TenantId, ct))));
 
-        dist.MapPost("/vehicles", async (HttpContext http, CreateVehicleRequest req, DistributionService service, CancellationToken ct) =>
+        dist.MapPost("/vehicles", async (HttpContext http, CreateVehicleRequest req, DistributionService service, PlatformService platform, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.DistributionWrite, null, async p =>
             {
                 var res = await service.CreateVehicleAsync(p.TenantId, req.PlateNumber, req.VehicleType, req.MaxWeightKg, req.MaxVolumeM3, ct);
-                return res.IsSuccess ? Results.Created($"/api/v1/distribution/vehicles/{res.Value!.Id}", res.Value) : MapError(http, res.Error!.Code, res.Error.Message);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "distribution.vehicle.created", "Vehicle", res.Value!.Id.ToString(), res.Value, null, ct);
+                return Results.Created($"/api/v1/distribution/vehicles/{res.Value.Id}", res.Value);
             }));
 
         dist.MapGet("/routes", async (HttpContext http, DistributionService service, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.DistributionRead, null, async p =>
                 Results.Ok(await service.ListRoutesAsync(p.TenantId, ct))));
 
-        dist.MapPost("/routes", async (HttpContext http, CreateRouteRequest req, DistributionService service, CancellationToken ct) =>
+        dist.MapPost("/routes", async (HttpContext http, CreateRouteRequest req, DistributionService service, PlatformService platform, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.DistributionWrite, null, async p =>
             {
                 var res = await service.CreateRouteAsync(p.TenantId, req.Code, req.Name, req.TerritoryCode, ct);
-                return res.IsSuccess ? Results.Created($"/api/v1/distribution/routes/{res.Value!.Id}", res.Value) : MapError(http, res.Error!.Code, res.Error.Message);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "distribution.route.created", "Route", res.Value!.Id.ToString(), res.Value, null, ct);
+                return Results.Created($"/api/v1/distribution/routes/{res.Value.Id}", res.Value);
             }));
 
         dist.MapGet("/manifests", async (HttpContext http, DistributionService service, CancellationToken ct) =>
@@ -166,7 +178,7 @@ public static class WmsDistributionEndpoints
     private static Task AuditAsync<T>(HttpContext http, AuthenticatedPrincipal p, PlatformService platform, string action, string entityType, string entityId, T payload, string? reason, CancellationToken ct) =>
         platform.RecordAuditAsync(
             new AuditContext(p.TenantId, p.UserId, p.DeviceId.ToString(), http.TraceIdentifier, http.Connection.RemoteIpAddress?.ToString()),
-            action, entityType, entityId, null, AuditRedactor.RedactObject(payload), reason, ct);
+            action, entityType, entityId, null, System.Text.Json.JsonSerializer.Serialize(payload), reason, ct);
 
     private static IResult MapError(HttpContext http, string code, string detail)
     {
