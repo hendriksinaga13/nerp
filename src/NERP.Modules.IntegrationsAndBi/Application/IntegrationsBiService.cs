@@ -80,9 +80,13 @@ public sealed class InMemoryIntegrationsBiRepository : IIntegrationsBiRepository
 
 public sealed class IntegrationsBiService
 {
+    private const int OutboundIdemCacheMaxEntries = 4096;
     private readonly IIntegrationsBiRepository _repo;
-    private readonly ConcurrentDictionary<(Guid TenantId, string Key), SemaphoreSlim> _inboundLocks = new();
-    private readonly ConcurrentDictionary<(Guid TenantId, Guid DeliveryId), SemaphoreSlim> _deliveryLocks = new();
+    private readonly SemaphoreSlim[] _inboundStripes = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+    private readonly SemaphoreSlim[] _deliveryStripes = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+    private readonly SemaphoreSlim[] _outboundStripes = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+    private readonly ConcurrentDictionary<string, IReadOnlyList<WebhookDelivery>> _outboundIdempotency = new();
+    private readonly ConcurrentQueue<string> _outboundIdempotencyOrder = new();
 
     public IntegrationsBiService(IIntegrationsBiRepository repo)
     {
@@ -90,10 +94,13 @@ public sealed class IntegrationsBiService
     }
 
     private SemaphoreSlim GetInboundLock(Guid tenantId, string sourceSystem, string externalEventId) =>
-        _inboundLocks.GetOrAdd((tenantId, $"{sourceSystem}:{externalEventId}"), _ => new SemaphoreSlim(1, 1));
+        _inboundStripes[(int)((uint)HashCode.Combine(tenantId, sourceSystem, externalEventId) % (uint)_inboundStripes.Length)];
 
     private SemaphoreSlim GetDeliveryLock(Guid tenantId, Guid deliveryId) =>
-        _deliveryLocks.GetOrAdd((tenantId, deliveryId), _ => new SemaphoreSlim(1, 1));
+        _deliveryStripes[(int)((uint)HashCode.Combine(tenantId, deliveryId) % (uint)_deliveryStripes.Length)];
+
+    private SemaphoreSlim GetOutboundLock(string key) =>
+        _outboundStripes[(int)((uint)StringComparer.Ordinal.GetHashCode(key) % (uint)_outboundStripes.Length)];
 
     public static string ComputeHmacSha256Signature(string secret, long unixTimestamp, string payloadJson)
     {
@@ -255,43 +262,80 @@ public sealed class IntegrationsBiService
         string eventType,
         string payloadJson,
         DateTimeOffset? nowUtc = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? idempotencyKey = null)
     {
+        if (tenantId == Guid.Empty)
+            return Result<IReadOnlyList<WebhookDelivery>>.Failure("integration.tenant_required", "Tenant ID is required.");
         if (string.IsNullOrWhiteSpace(eventType))
             return Result<IReadOnlyList<WebhookDelivery>>.Failure("integration.event_type_required", "EventType is required.");
 
         var normalizedEventType = eventType.Trim();
         var safePayload = string.IsNullOrWhiteSpace(payloadJson) ? "{}" : payloadJson;
-        var now = nowUtc ?? DateTimeOffset.UtcNow;
-        var matching = (await _repo.ListSubscriptionsAsync(tenantId, ct))
-            .Where(s => s.IsActive && s.EventTypes.Contains(normalizedEventType, StringComparer.OrdinalIgnoreCase))
-            .ToList();
+        var hasIdem = !string.IsNullOrWhiteSpace(idempotencyKey);
+        var scopedIdemKey = hasIdem ? IdempotencyKeyHelper.Derive($"{tenantId:N}:OUTBOUND", idempotencyKey!) : null;
 
-        var created = new List<WebhookDelivery>();
-        var ts = now.ToUnixTimeSeconds();
-        foreach (var sub in matching)
+        SemaphoreSlim? sem = null;
+        if (scopedIdemKey is not null)
         {
-            var sig = ComputeHmacSha256Signature(sub.SigningSecret, ts, safePayload);
-            var delivery = new WebhookDelivery(
-                Guid.NewGuid(),
-                tenantId,
-                sub.Id,
-                normalizedEventType,
-                safePayload,
-                sig,
-                ts,
-                0,
-                sub.MaxRetries,
-                WebhookDeliveryStatus.Pending,
-                now,
-                null,
-                now,
-                null);
-            await _repo.SaveDeliveryAsync(delivery, ct);
-            created.Add(delivery);
+            sem = GetOutboundLock(scopedIdemKey);
+            await sem.WaitAsync(ct);
         }
 
-        return Result<IReadOnlyList<WebhookDelivery>>.Success(created);
+        try
+        {
+            if (scopedIdemKey is not null && _outboundIdempotency.TryGetValue(scopedIdemKey, out var cached))
+            {
+                return Result<IReadOnlyList<WebhookDelivery>>.Success(cached);
+            }
+
+            var now = nowUtc ?? DateTimeOffset.UtcNow;
+            var matching = (await _repo.ListSubscriptionsAsync(tenantId, ct))
+                .Where(s => s.IsActive && s.EventTypes.Contains(normalizedEventType, StringComparer.OrdinalIgnoreCase))
+                .ToList();
+
+            var created = new List<WebhookDelivery>();
+            var ts = now.ToUnixTimeSeconds();
+            foreach (var sub in matching)
+            {
+                var sig = ComputeHmacSha256Signature(sub.SigningSecret, ts, safePayload);
+                var delivery = new WebhookDelivery(
+                    Guid.NewGuid(),
+                    tenantId,
+                    sub.Id,
+                    normalizedEventType,
+                    safePayload,
+                    sig,
+                    ts,
+                    0,
+                    sub.MaxRetries,
+                    WebhookDeliveryStatus.Pending,
+                    now,
+                    null,
+                    now,
+                    null);
+                await _repo.SaveDeliveryAsync(delivery, ct);
+                created.Add(delivery);
+            }
+
+            if (scopedIdemKey is not null)
+            {
+                if (_outboundIdempotency.TryAdd(scopedIdemKey, created))
+                {
+                    _outboundIdempotencyOrder.Enqueue(scopedIdemKey);
+                    while (_outboundIdempotency.Count > OutboundIdemCacheMaxEntries && _outboundIdempotencyOrder.TryDequeue(out var oldest))
+                    {
+                        _outboundIdempotency.TryRemove(oldest, out _);
+                    }
+                }
+            }
+
+            return Result<IReadOnlyList<WebhookDelivery>>.Success(created);
+        }
+        finally
+        {
+            sem?.Release();
+        }
     }
 
     public async Task<Result<WebhookDelivery>> RecordDeliveryAttemptAsync(

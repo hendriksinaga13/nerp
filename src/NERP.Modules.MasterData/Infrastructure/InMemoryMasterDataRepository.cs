@@ -80,6 +80,9 @@ public sealed class InMemoryMasterDataRepository : IMasterDataRepository
     public Task<CustomerRecord?> GetCustomerByCodeAsync(Guid tenantId, string code, CancellationToken ct = default) =>
         Task.FromResult(tenantId == Guid.Empty ? null : _customers.Values.FirstOrDefault(x => x.TenantId == tenantId && string.Equals(x.Code, code, StringComparison.OrdinalIgnoreCase)));
 
+    public Task<CustomerRecord?> GetCustomerByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default) =>
+        Task.FromResult(tenantId != Guid.Empty && _customers.TryGetValue(id, out var v) && v.TenantId == tenantId ? v : null);
+
     public Task<IReadOnlyList<CustomerRecord>> ListCustomersAsync(Guid tenantId, CancellationToken ct = default) =>
         Task.FromResult<IReadOnlyList<CustomerRecord>>(tenantId == Guid.Empty ? [] : _customers.Values.Where(x => x.TenantId == tenantId).OrderBy(x => x.Code).ToList());
 

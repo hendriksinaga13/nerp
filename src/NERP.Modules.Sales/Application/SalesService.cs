@@ -61,7 +61,12 @@ public sealed class SalesService(
     ISalesInventoryPort inventoryPort,
     IClock clock)
 {
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> _locks = new();
+    private readonly SemaphoreSlim[] _quotationStripes = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+    private readonly SemaphoreSlim[] _orderStripes = Enumerable.Range(0, 128).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+    private readonly SemaphoreSlim[] _customerStripes = Enumerable.Range(0, 128).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+
+    public Task<SalesPolicy> GetPolicyAsync(Guid tenantId, Guid legalEntityId, CancellationToken ct = default) =>
+        repository.GetPolicyAsync(tenantId, legalEntityId, ct);
 
     public async Task<Result<SalesPolicy>> SetPolicyAsync(
         Guid tenantId,
@@ -71,6 +76,11 @@ public sealed class SalesService(
         string currencyCode,
         CancellationToken ct = default)
     {
+        if (tenantId == Guid.Empty || legalEntityId == Guid.Empty)
+        {
+            return Result<SalesPolicy>.Failure("SALES_INVALID_POLICY", "TenantId and LegalEntityId must be non-empty GUIDs.");
+        }
+
         if (maxDiscountPercent is < 0m or > 100m || defaultTaxRatePercent is < 0m or > 100m)
         {
             return Result<SalesPolicy>.Failure("SALES_INVALID_POLICY", "Discount and tax percentages must be between 0 and 100.");
@@ -104,7 +114,13 @@ public sealed class SalesService(
         string actor,
         CancellationToken ct = default)
     {
-        if (lineInputs is null || lineInputs.Count == 0 || lineInputs.Any(l => l is null))
+        if (tenantId == Guid.Empty || legalEntityId == Guid.Empty || branchId == Guid.Empty
+            || warehouseId == Guid.Empty || customerId == Guid.Empty || priceListId == Guid.Empty)
+        {
+            return Result<SalesQuotation>.Failure("SALES_INVALID_QUOTATION", "Organization, customer, and price list IDs must be non-empty GUIDs.");
+        }
+
+        if (lineInputs is null || lineInputs.Count == 0 || lineInputs.Any(l => l is null || l.ProductId == Guid.Empty))
         {
             return Result<SalesQuotation>.Failure("SALES_INVALID_QUOTATION", "Quotation requires at least one valid line.");
         }
@@ -150,6 +166,11 @@ public sealed class SalesService(
         string actor,
         CancellationToken ct = default)
     {
+        if (tenantId == Guid.Empty || quotationId == Guid.Empty)
+        {
+            return Result<SalesOrder>.Failure("SALES_QUOTATION_NOT_FOUND", "TenantId and QuotationId are required.");
+        }
+
         var sem = GetLock($"SQ:{tenantId}:{quotationId}");
         await sem.WaitAsync(ct);
         try
@@ -167,10 +188,19 @@ public sealed class SalesService(
                 return Result<SalesOrder>.Failure("SALES_QUOTATION_EXPIRED", "Quotation has expired and cannot be converted.");
             }
 
-            var inputs = sq.Lines.Select(l => new SalesLineInput(l.ProductId, l.OrderedQty, l.DiscountPercent, l.LotNo)).ToList();
-            var soRes = await CreateSalesOrderAsync(
+            // BUG-P2-09: Lock & preserve the authoritative quoted UnitPrice, DiscountPercent, TaxRate, and CurrencyCode
+            // from the valid SalesQuotation instead of re-pricing against potentially altered price lists.
+            var lockedLines = sq.Lines
+                .Select(l => new SalesLine(
+                    l.ProductId, l.OrderedQty, 0m, 0m, 0m,
+                    l.UnitPrice, l.DiscountPercent,
+                    ComputeNetAmount(l.OrderedQty, l.UnitPrice, l.DiscountPercent),
+                    l.LotNo))
+                .ToList();
+
+            var soRes = await CreateSalesOrderCoreAsync(
                 tenantId, sq.LegalEntityId, sq.BranchId, sq.WarehouseId, sq.CustomerId, sq.PriceListId,
-                sq.Id, sq.TaxRatePercent, inputs, correlationId, actor, ct);
+                sq.Id, sq.TaxRatePercent, lockedLines, sq.CurrencyCode, correlationId, actor, ct);
             if (!soRes.IsSuccess || soRes.Value is null)
             {
                 return soRes;
@@ -205,7 +235,13 @@ public sealed class SalesService(
         string actor,
         CancellationToken ct = default)
     {
-        if (lineInputs is null || lineInputs.Count == 0 || lineInputs.Any(l => l is null))
+        if (tenantId == Guid.Empty || legalEntityId == Guid.Empty || branchId == Guid.Empty
+            || warehouseId == Guid.Empty || customerId == Guid.Empty || priceListId == Guid.Empty)
+        {
+            return Result<SalesOrder>.Failure("SALES_INVALID_ORDER", "Organization, customer, and price list IDs must be non-empty GUIDs.");
+        }
+
+        if (lineInputs is null || lineInputs.Count == 0 || lineInputs.Any(l => l is null || l.ProductId == Guid.Empty))
         {
             return Result<SalesOrder>.Failure("SALES_INVALID_ORDER", "Sales Order requires at least one valid line.");
         }
@@ -230,25 +266,66 @@ public sealed class SalesService(
             return Result<SalesOrder>.Failure(priced.Error!.Code, priced.Error.Message);
         }
 
-        var subtotal = priced.Value.Lines.Sum(l => l.NetLineAmount);
+        return await CreateSalesOrderCoreAsync(
+            tenantId, legalEntityId, branchId, warehouseId, customerId, priceListId,
+            quotationId, taxRate, priced.Value.Lines, priced.Value.CurrencyCode, correlationId, actor, ct);
+    }
+
+    private async Task<Result<SalesOrder>> CreateSalesOrderCoreAsync(
+        Guid tenantId,
+        Guid legalEntityId,
+        Guid branchId,
+        Guid warehouseId,
+        Guid customerId,
+        Guid priceListId,
+        Guid? quotationId,
+        decimal taxRate,
+        IReadOnlyList<SalesLine> pricedLines,
+        string currencyCode,
+        string correlationId,
+        string actor,
+        CancellationToken ct)
+    {
+        var policy = await repository.GetPolicyAsync(tenantId, legalEntityId, ct);
+        var subtotal = pricedLines.Sum(l => l.NetLineAmount);
         var tax = Math.Round(subtotal * taxRate / 100m, 4, MidpointRounding.AwayFromZero);
         var total = subtotal + tax;
-        var docNo = await repository.NextDocumentNumberAsync(tenantId, legalEntityId, "SO", clock.UtcNow.Year, ct);
 
-        var needsDiscountApproval = priced.Value.Lines.Any(l => l.DiscountPercent > policy.MaxDiscountPercent);
-        var order = new SalesOrder(
-            Guid.NewGuid(), tenantId, legalEntityId, branchId, warehouseId, customerId, priceListId,
-            quotationId, docNo, priced.Value.CurrencyCode, taxRate, subtotal, tax, total,
-            SalesOrderStatus.PendingDiscountApproval, priced.Value.Lines,
-            null, null, null, null, actor, clock.UtcNow, 0);
-
+        var needsDiscountApproval = pricedLines.Any(l => l.DiscountPercent > policy.MaxDiscountPercent);
         if (needsDiscountApproval)
         {
+            // Validate customer exists & active before burning an SO sequence number (BUG-P2-08)
+            var custCheck = await pricingCreditPort.GetCustomerCreditProfileAsync(tenantId, customerId, ct);
+            if (!custCheck.IsSuccess || custCheck.Value is null)
+            {
+                return Result<SalesOrder>.Failure(custCheck.Error!.Code, custCheck.Error.Message);
+            }
+
+            if (!string.Equals(custCheck.Value.CurrencyCode, currencyCode, StringComparison.OrdinalIgnoreCase))
+            {
+                return Result<SalesOrder>.Failure("SALES_CURRENCY_MISMATCH",
+                    $"Order currency ({currencyCode}) does not match customer credit currency ({custCheck.Value.CurrencyCode}).");
+            }
+
+            var docNo = await repository.NextDocumentNumberAsync(tenantId, legalEntityId, "SO", clock.UtcNow.Year, ct);
+            var order = new SalesOrder(
+                Guid.NewGuid(), tenantId, legalEntityId, branchId, warehouseId, customerId, priceListId,
+                quotationId, docNo, currencyCode, taxRate, subtotal, tax, total,
+                SalesOrderStatus.PendingDiscountApproval, pricedLines,
+                null, null, null, null, actor, clock.UtcNow, 0);
             await repository.SaveOrderAsync(order, ct);
             return Result<SalesOrder>.Success(order);
         }
 
-        return await EvaluateCreditAndReserveAsync(order, bypassCreditHold: false, creditOverrideBy: null, creditOverrideReason: null, correlationId, actor, ct);
+        // Defer SO sequence allocation inside EvaluateCreditAndReserveAsync until customer validation & reservation succeed (BUG-P2-08 & BUG-P3-10)
+        var draftOrder = new SalesOrder(
+            Guid.NewGuid(), tenantId, legalEntityId, branchId, warehouseId, customerId, priceListId,
+            quotationId, string.Empty, currencyCode, taxRate, subtotal, tax, total,
+            SalesOrderStatus.PendingDiscountApproval, pricedLines,
+            null, null, null, null, actor, clock.UtcNow, 0);
+
+        return await EvaluateCreditAndReserveAsync(
+            draftOrder, isNewOrder: true, bypassCreditHold: false, creditOverrideBy: null, creditOverrideReason: null, correlationId, actor, ct);
     }
 
     public async Task<Result<SalesOrder>> ApproveDiscountAsync(
@@ -275,8 +352,9 @@ public sealed class SalesService(
                 return Result<SalesOrder>.Failure("SALES_SOD_VIOLATION", "Segregation of Duties violation: Sales Order creator cannot self-approve excessive discount.");
             }
 
-            var approved = order with { DiscountApprovedBy = approver, Version = order.Version + 1 };
-            return await EvaluateCreditAndReserveAsync(approved, bypassCreditHold: false, creditOverrideBy: null, creditOverrideReason: null, correlationId, approver, ct);
+            // BUG-P3-10: Do not double-bump Version; EvaluateCreditAndReserveAsync bumps Version once on persist.
+            var approved = order with { DiscountApprovedBy = approver };
+            return await EvaluateCreditAndReserveAsync(approved, isNewOrder: false, bypassCreditHold: false, creditOverrideBy: null, creditOverrideReason: null, correlationId, approver, ct);
         }
         finally
         {
@@ -314,7 +392,7 @@ public sealed class SalesService(
                 return Result<SalesOrder>.Failure("SALES_SOD_VIOLATION", "Segregation of Duties violation: Sales Order creator cannot self-release a Credit Hold.");
             }
 
-            return await EvaluateCreditAndReserveAsync(order, bypassCreditHold: true, creditOverrideBy: approver, creditOverrideReason: reason.Trim(), correlationId, approver, ct);
+            return await EvaluateCreditAndReserveAsync(order, isNewOrder: false, bypassCreditHold: true, creditOverrideBy: approver, creditOverrideReason: reason.Trim(), correlationId, approver, ct);
         }
         finally
         {
@@ -355,7 +433,7 @@ public sealed class SalesService(
                     var line = order.Lines[i];
                     var rel = await inventoryPort.ReleaseReservationAsync(
                         tenantId, order.WarehouseId, line.ProductId, line.LotNo, line.OrderedQty,
-                        $"so-cancel:{order.Id}:line:{i}", correlationId, actor, ct);
+                        IdempotencyKeyHelper.Derive($"so-cancel:{order.Id:N}", $"line:{i}"), correlationId, actor, ct);
                     if (!rel.IsSuccess) return Result<SalesOrder>.Failure(rel.Error!.Code, rel.Error.Message);
                 }
             }
@@ -394,7 +472,7 @@ public sealed class SalesService(
             return Result<DeliveryOrder>.Failure("SALES_INVALID_DELIVERY", "Delivery requires positive line quantities.");
         }
 
-        var idemKey = idempotencyKey.Trim();
+        var idemKey = IdempotencyKeyHelper.Derive(idempotencyKey, string.Empty);
         var sem = GetLock($"SO:{tenantId}:{orderId}");
         await sem.WaitAsync(ct);
         try
@@ -444,13 +522,13 @@ public sealed class SalesService(
                 var relLot = reservedLotNo;
                 var relRes = await inventoryPort.ReleaseReservationAsync(
                     tenantId, order.WarehouseId, line.ProductId, relLot, line.DeliveredQty,
-                    $"do-rel:{idemKey}:line:{i}", correlationId, actor, ct);
+                    IdempotencyKeyHelper.Derive($"do-rel:{idemKey}", $"line:{i}"), correlationId, actor, ct);
                 if (!relRes.IsSuccess && !string.Equals(relLot, line.LotNo, StringComparison.OrdinalIgnoreCase))
                 {
                     relLot = line.LotNo;
                     relRes = await inventoryPort.ReleaseReservationAsync(
                         tenantId, order.WarehouseId, line.ProductId, relLot, line.DeliveredQty,
-                        $"do-rel-fb:{idemKey}:line:{i}", correlationId, actor, ct);
+                        IdempotencyKeyHelper.Derive($"do-rel-fb:{idemKey}", $"line:{i}"), correlationId, actor, ct);
                 }
 
                 if (!relRes.IsSuccess)
@@ -461,13 +539,13 @@ public sealed class SalesService(
 
                 var issRes = await inventoryPort.PostDeliveryIssueAsync(
                     tenantId, order.WarehouseId, line.ProductId, line.DeliveredQty, order.CurrencyCode, line.LotNo,
-                    doNo, $"do-iss:{idemKey}:line:{i}", correlationId, actor, ct);
+                    doNo, IdempotencyKeyHelper.Derive($"do-iss:{idemKey}", $"line:{i}"), correlationId, actor, ct);
                 if (!issRes.IsSuccess)
                 {
                     // Re-reserve the line we just released, plus compensate all prior completed lines
                     await inventoryPort.ReserveStockAsync(
                         tenantId, order.WarehouseId, line.ProductId, relLot, line.DeliveredQty,
-                        $"do-rollback-res:{idemKey}:line:{i}", correlationId, actor, ct);
+                        IdempotencyKeyHelper.Derive($"do-rollback-res:{idemKey}", $"line:{i}"), correlationId, actor, ct);
                     await CompensateDeliveryOpsAsync(tenantId, order.WarehouseId, completedOps, $"do-rollback:{idemKey}", correlationId, actor, ct);
                     return Result<DeliveryOrder>.Failure(issRes.Error!.Code, issRes.Error.Message);
                 }
@@ -515,7 +593,7 @@ public sealed class SalesService(
             return Result<SalesInvoice>.Failure("SALES_DUPLICATE_PRODUCT_LINE", "Duplicate ProductId lines are not allowed on a Sales Invoice.");
         }
 
-        var normalizedIdem = string.IsNullOrWhiteSpace(idempotencyKey) ? null : idempotencyKey.Trim();
+        var normalizedIdem = string.IsNullOrWhiteSpace(idempotencyKey) ? null : IdempotencyKeyHelper.Derive(idempotencyKey, string.Empty);
         var sem = GetLock($"SO:{tenantId}:{orderId}");
         await sem.WaitAsync(ct);
         try
@@ -608,7 +686,7 @@ public sealed class SalesService(
             return Result<SalesReturn>.Failure("SALES_INVALID_RETURN_QTY", "Return line quantities must be positive.");
         }
 
-        var idemKey = idempotencyKey.Trim();
+        var idemKey = IdempotencyKeyHelper.Derive(idempotencyKey, string.Empty);
         var sem = GetLock($"SO:{tenantId}:{orderId}");
         await sem.WaitAsync(ct);
         try
@@ -648,7 +726,8 @@ public sealed class SalesService(
                 var netUnit = Math.Round(soLine.UnitPrice * (1m - soLine.DiscountPercent / 100m), 4, MidpointRounding.AwayFromZero);
                 var effectiveLot = !string.IsNullOrWhiteSpace(input.LotNo) ? input.LotNo : soLine.LotNo;
                 domainLines.Add(new SalesReturnLine(input.ProductId, input.ReturnedQty, netUnit, input.Condition, effectiveLot));
-                creditableSubtotal += Math.Round(creditableQty * netUnit, 4, MidpointRounding.AwayFromZero);
+                // BUG-P3-11: Use identical single-pass ComputeNetAmount formula as invoicing to eliminate double-rounding drift
+                creditableSubtotal += ComputeNetAmount(creditableQty, soLine.UnitPrice, soLine.DiscountPercent);
             }
 
             var docNo = await repository.NextDocumentNumberAsync(tenantId, order.LegalEntityId, "SRET", clock.UtcNow.Year, ct);
@@ -658,14 +737,14 @@ public sealed class SalesService(
                 var line = domainLines[i];
                 var invRes = await inventoryPort.PostSalesReturnAsync(
                     tenantId, order.WarehouseId, line.ProductId, line.ReturnedQty, line.UnitPrice, order.CurrencyCode,
-                    line.Condition, line.LotNo, docNo, reason.Trim(), $"sret:{idemKey}:line:{i}", correlationId, actor, ct);
+                    line.Condition, line.LotNo, docNo, reason.Trim(), IdempotencyKeyHelper.Derive($"sret:{idemKey}", $"line:{i}"), correlationId, actor, ct);
                 if (!invRes.IsSuccess)
                 {
                     for (var j = postedLedgerIds.Count - 1; j >= 0; j--)
                     {
                         await inventoryPort.ReverseStockEntryAsync(
                             tenantId, postedLedgerIds[j], "Compensating rollback after sales return failure",
-                            $"sret-rollback:{idemKey}:{j}", correlationId, actor, ct);
+                            IdempotencyKeyHelper.Derive($"sret-rollback:{idemKey}", j.ToString()), correlationId, actor, ct);
                     }
 
                     return Result<SalesReturn>.Failure(invRes.Error!.Code, invRes.Error.Message);
@@ -703,6 +782,7 @@ public sealed class SalesService(
 
     private async Task<Result<SalesOrder>> EvaluateCreditAndReserveAsync(
         SalesOrder order,
+        bool isNewOrder,
         bool bypassCreditHold,
         string? creditOverrideBy,
         string? creditOverrideReason,
@@ -733,7 +813,15 @@ public sealed class SalesService(
                 var projectedExposure = creditRes.Value.CurrentArExposure + openSoExposure + order.TotalAmount;
                 if (projectedExposure > creditRes.Value.CreditLimit)
                 {
-                    var held = order with { Status = SalesOrderStatus.CreditHold, Version = order.Version + 1 };
+                    var heldDocNo = string.IsNullOrEmpty(order.DocNumber)
+                        ? await repository.NextDocumentNumberAsync(order.TenantId, order.LegalEntityId, "SO", clock.UtcNow.Year, ct)
+                        : order.DocNumber;
+                    var held = order with
+                    {
+                        DocNumber = heldDocNo,
+                        Status = SalesOrderStatus.CreditHold,
+                        Version = isNewOrder ? 0 : order.Version + 1
+                    };
                     await repository.SaveOrderAsync(held, ct);
                     return Result<SalesOrder>.Success(held);
                 }
@@ -746,7 +834,7 @@ public sealed class SalesService(
                 var line = order.Lines[i];
                 var res = await inventoryPort.ReserveStockAsync(
                     order.TenantId, order.WarehouseId, line.ProductId, line.LotNo, line.OrderedQty,
-                    $"so-res:{order.Id}:line:{i}", correlationId, actor, ct);
+                    IdempotencyKeyHelper.Derive($"so-res:{order.Id:N}", $"line:{i}"), correlationId, actor, ct);
                 if (!res.IsSuccess)
                 {
                     for (var j = reservedLines.Count - 1; j >= 0; j--)
@@ -754,7 +842,7 @@ public sealed class SalesService(
                         var prev = reservedLines[j];
                         await inventoryPort.ReleaseReservationAsync(
                             order.TenantId, order.WarehouseId, prev.ProductId, prev.LotNo, prev.Qty,
-                            $"so-res-rollback:{order.Id}:line:{j}", correlationId, actor, ct);
+                            IdempotencyKeyHelper.Derive($"so-res-rollback:{order.Id:N}", $"line:{j}"), correlationId, actor, ct);
                     }
 
                     return Result<SalesOrder>.Failure(res.Error!.Code, res.Error.Message);
@@ -763,12 +851,17 @@ public sealed class SalesService(
                 reservedLines.Add((line.ProductId, line.LotNo, line.OrderedQty));
             }
 
+            var confirmedDocNo = string.IsNullOrEmpty(order.DocNumber)
+                ? await repository.NextDocumentNumberAsync(order.TenantId, order.LegalEntityId, "SO", clock.UtcNow.Year, ct)
+                : order.DocNumber;
+
             var confirmed = order with
             {
+                DocNumber = confirmedDocNo,
                 Status = SalesOrderStatus.Confirmed,
                 CreditOverrideBy = creditOverrideBy ?? order.CreditOverrideBy,
                 CreditOverrideReason = creditOverrideReason ?? order.CreditOverrideReason,
-                Version = order.Version + 1
+                Version = isNewOrder ? 0 : order.Version + 1
             };
             await repository.SaveOrderAsync(confirmed, ct);
             return Result<SalesOrder>.Success(confirmed);
@@ -793,10 +886,10 @@ public sealed class SalesService(
             var op = ops[i];
             await inventoryPort.ReverseStockEntryAsync(
                 tenantId, op.LedgerEntryId, "Compensating rollback after multi-line delivery failure",
-                $"{keyPrefix}:rev:{i}", correlationId, actor, ct);
+                IdempotencyKeyHelper.Derive(keyPrefix, $"rev:{i}"), correlationId, actor, ct);
             await inventoryPort.ReserveStockAsync(
                 tenantId, warehouseId, op.ProductId, op.ReservedLotNo, op.Qty,
-                $"{keyPrefix}:res:{i}", correlationId, actor, ct);
+                IdempotencyKeyHelper.Derive(keyPrefix, $"res:{i}"), correlationId, actor, ct);
         }
     }
 
@@ -834,7 +927,15 @@ public sealed class SalesService(
         return Result<(List<SalesLine>, string)>.Success((lines, currency ?? "IDR"));
     }
 
-    private SemaphoreSlim GetLock(string key) => _locks.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
+    private SemaphoreSlim GetLock(string key)
+    {
+        var pool = key.StartsWith("SQ:", StringComparison.Ordinal)
+            ? _quotationStripes
+            : key.StartsWith("CUST:", StringComparison.Ordinal)
+                ? _customerStripes
+                : _orderStripes;
+        return pool[(int)((uint)StringComparer.Ordinal.GetHashCode(key) % (uint)pool.Length)];
+    }
 
     private static bool TryNormalizeCurrencyCode(string? currencyCode, out string normalized)
     {

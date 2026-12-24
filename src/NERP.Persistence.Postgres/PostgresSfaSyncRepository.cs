@@ -89,6 +89,14 @@ public sealed class PostgresSfaSyncRepository(IDbContextFactory<NerpPostgresDbCo
         return await q.OrderByDescending(x => x.CreatedAtUtc).ToListAsync(ct);
     }
 
+    public async Task<int> CountOpenConflictsByDeviceAsync(Guid tenantId, Guid deviceId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty || deviceId == Guid.Empty) return 0;
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.SfaConflictTickets.AsNoTracking()
+            .CountAsync(x => x.TenantId == tenantId && x.DeviceId == deviceId && !x.IsResolved, ct);
+    }
+
     public async Task SaveConflictAsync(SyncConflictTicket ticket, CancellationToken ct = default)
     {
         await using var db = await factory.CreateDbContextAsync(ct);

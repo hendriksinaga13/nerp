@@ -32,17 +32,22 @@ public interface IDistributionRepository
 
 public sealed class DistributionService(IDistributionRepository repository, IClock clock)
 {
-    private readonly ConcurrentDictionary<(Guid TenantId, Guid VehicleId), SemaphoreSlim> _vehicleLocks = new();
-    private readonly ConcurrentDictionary<(Guid TenantId, Guid ManifestId), SemaphoreSlim> _manifestLocks = new();
+    private readonly SemaphoreSlim[] _vehicleStripes = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+    private readonly SemaphoreSlim[] _manifestStripes = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
 
     private SemaphoreSlim GetVehicleLock(Guid tenantId, Guid vehicleId) =>
-        _vehicleLocks.GetOrAdd((tenantId, vehicleId), _ => new SemaphoreSlim(1, 1));
+        _vehicleStripes[(int)((uint)HashCode.Combine(tenantId, vehicleId) % (uint)_vehicleStripes.Length)];
 
     private SemaphoreSlim GetManifestLock(Guid tenantId, Guid manifestId) =>
-        _manifestLocks.GetOrAdd((tenantId, manifestId), _ => new SemaphoreSlim(1, 1));
+        _manifestStripes[(int)((uint)HashCode.Combine(tenantId, manifestId) % (uint)_manifestStripes.Length)];
 
     public async Task<Result<VehicleRecord>> CreateVehicleAsync(Guid tenantId, string plateNumber, string vehicleType, decimal maxWeightKg, decimal maxVolumeM3, CancellationToken ct = default)
     {
+        if (tenantId == Guid.Empty)
+        {
+            return Result<VehicleRecord>.Failure("TENANT_REQUIRED", "TenantId must be a non-empty GUID.");
+        }
+
         if (string.IsNullOrWhiteSpace(plateNumber) || string.IsNullOrWhiteSpace(vehicleType) || maxWeightKg <= 0m || maxVolumeM3 <= 0m)
         {
             return Result<VehicleRecord>.Failure("DIST_INVALID_VEHICLE", "Plate number, vehicle type, and positive weight/volume capacities are required.");
@@ -61,6 +66,11 @@ public sealed class DistributionService(IDistributionRepository repository, IClo
 
     public async Task<Result<RouteRecord>> CreateRouteAsync(Guid tenantId, string code, string name, string? territoryCode, CancellationToken ct = default)
     {
+        if (tenantId == Guid.Empty)
+        {
+            return Result<RouteRecord>.Failure("TENANT_REQUIRED", "TenantId must be a non-empty GUID.");
+        }
+
         if (string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(name))
         {
             return Result<RouteRecord>.Failure("DIST_INVALID_ROUTE", "Route code and name are required.");
@@ -86,6 +96,11 @@ public sealed class DistributionService(IDistributionRepository repository, IClo
         IReadOnlyList<ManifestStopItem> stops,
         CancellationToken ct = default)
     {
+        if (tenantId == Guid.Empty || warehouseId == Guid.Empty || vehicleId == Guid.Empty || routeId == Guid.Empty)
+        {
+            return Result<DispatchManifestRecord>.Failure("DIST_INVALID_MANIFEST", "TenantId, WarehouseId, VehicleId, and RouteId must be non-empty GUIDs.");
+        }
+
         if (string.IsNullOrWhiteSpace(driverName) || stops is null || stops.Count == 0)
         {
             return Result<DispatchManifestRecord>.Failure("DIST_INVALID_MANIFEST", "Driver name and at least one delivery stop are required.");
@@ -160,6 +175,11 @@ public sealed class DistributionService(IDistributionRepository repository, IClo
         string actor,
         CancellationToken ct = default)
     {
+        if (tenantId == Guid.Empty || manifestId == Guid.Empty || deliveryOrderId == Guid.Empty)
+        {
+            return Result<ProofOfDeliveryRecord>.Failure("DIST_INVALID_POD", "TenantId, ManifestId, and DeliveryOrderId must be non-empty GUIDs.");
+        }
+
         var manifestLock = GetManifestLock(tenantId, manifestId);
         await manifestLock.WaitAsync(ct);
         try
@@ -183,9 +203,10 @@ public sealed class DistributionService(IDistributionRepository repository, IClo
                 return Result<ProofOfDeliveryRecord>.Failure("DIST_DUPLICATE_POD", $"Proof of delivery has already been recorded for delivery order {deliveryOrderId}.");
             }
 
-            if (status == PodStatus.Delivered && string.IsNullOrWhiteSpace(recipientName))
+            // BUG-P2-11: Recipient name is mandatory whenever any goods are handed over (Delivered or PartialRejected)
+            if (status is PodStatus.Delivered or PodStatus.PartialRejected && string.IsNullOrWhiteSpace(recipientName))
             {
-                return Result<ProofOfDeliveryRecord>.Failure("DIST_RECIPIENT_REQUIRED", "Recipient name is required for Delivered POD.");
+                return Result<ProofOfDeliveryRecord>.Failure("DIST_RECIPIENT_REQUIRED", $"Recipient name is required for {status} POD.");
             }
 
             if (status is PodStatus.PartialRejected or PodStatus.Failed && string.IsNullOrWhiteSpace(rejectionReason))

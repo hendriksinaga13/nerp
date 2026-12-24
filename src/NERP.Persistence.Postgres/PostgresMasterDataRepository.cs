@@ -191,6 +191,14 @@ public sealed class PostgresMasterDataRepository(IDbContextFactory<NerpPostgresD
         return row is null ? null : ToDomain(row);
     }
 
+    public async Task<CustomerRecord?> GetCustomerByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty || id == Guid.Empty) return null;
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var row = await db.Customers.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Id == id, ct);
+        return row is null ? null : ToDomain(row);
+    }
+
     public async Task<IReadOnlyList<CustomerRecord>> ListCustomersAsync(Guid tenantId, CancellationToken ct = default)
     {
         if (tenantId == Guid.Empty) return [];

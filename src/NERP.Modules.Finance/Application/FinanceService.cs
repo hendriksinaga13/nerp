@@ -44,14 +44,14 @@ public sealed record JournalLineInput(Guid AccountId, decimal DebitAmount, decim
 
 public sealed class FinanceService(IFinanceRepository repository, IClock clock)
 {
-    private readonly ConcurrentDictionary<(Guid TenantId, Guid LegalEntityId), SemaphoreSlim> _leLocks = new();
-    private readonly ConcurrentDictionary<(Guid TenantId, Guid SubledgerDocId), SemaphoreSlim> _docLocks = new();
+    private readonly SemaphoreSlim[] _leStripes = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+    private readonly SemaphoreSlim[] _docStripes = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
 
     private SemaphoreSlim GetLegalEntityLock(Guid tenantId, Guid legalEntityId) =>
-        _leLocks.GetOrAdd((tenantId, legalEntityId), _ => new SemaphoreSlim(1, 1));
+        _leStripes[(int)((uint)HashCode.Combine(tenantId, legalEntityId) % (uint)_leStripes.Length)];
 
     private SemaphoreSlim GetDocLock(Guid tenantId, Guid subledgerDocId) =>
-        _docLocks.GetOrAdd((tenantId, subledgerDocId), _ => new SemaphoreSlim(1, 1));
+        _docStripes[(int)((uint)HashCode.Combine(tenantId, subledgerDocId) % (uint)_docStripes.Length)];
 
     private static bool TryNormalizeCurrencyCode(string? currencyCode, out string normalized)
     {
@@ -100,6 +100,11 @@ public sealed class FinanceService(IFinanceRepository repository, IClock clock)
         bool isPostable = true,
         CancellationToken ct = default)
     {
+        if (tenantId == Guid.Empty || legalEntityId == Guid.Empty)
+        {
+            return Result<AccountRecord>.Failure("FIN_INVALID_ACCOUNT", "TenantId and LegalEntityId must be non-empty GUIDs.");
+        }
+
         if (string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(name))
         {
             return Result<AccountRecord>.Failure("FIN_INVALID_ACCOUNT", "Account code and name are required.");
@@ -118,6 +123,11 @@ public sealed class FinanceService(IFinanceRepository repository, IClock clock)
 
     public async Task<Result<CostCenterRecord>> CreateCostCenterAsync(Guid tenantId, Guid legalEntityId, string code, string name, CancellationToken ct = default)
     {
+        if (tenantId == Guid.Empty || legalEntityId == Guid.Empty)
+        {
+            return Result<CostCenterRecord>.Failure("FIN_INVALID_COST_CENTER", "TenantId and LegalEntityId must be non-empty GUIDs.");
+        }
+
         if (string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(name))
         {
             return Result<CostCenterRecord>.Failure("FIN_INVALID_COST_CENTER", "Cost center code and name are required.");
@@ -128,8 +138,16 @@ public sealed class FinanceService(IFinanceRepository repository, IClock clock)
         return Result<CostCenterRecord>.Success(cc);
     }
 
+    public Task<IReadOnlyList<CostCenterRecord>> ListCostCentersAsync(Guid tenantId, Guid legalEntityId, CancellationToken ct = default) =>
+        repository.ListCostCentersAsync(tenantId, legalEntityId, ct);
+
     public async Task<Result<FiscalPeriodRecord>> CreateFiscalPeriodAsync(Guid tenantId, Guid legalEntityId, string code, DateTimeOffset startDateUtc, DateTimeOffset endDateUtc, CancellationToken ct = default)
     {
+        if (tenantId == Guid.Empty || legalEntityId == Guid.Empty)
+        {
+            return Result<FiscalPeriodRecord>.Failure("FIN_INVALID_PERIOD", "TenantId and LegalEntityId must be non-empty GUIDs.");
+        }
+
         if (string.IsNullOrWhiteSpace(code) || endDateUtc <= startDateUtc)
         {
             return Result<FiscalPeriodRecord>.Failure("FIN_INVALID_PERIOD", "Valid period code and start < end dates are required.");
@@ -161,8 +179,18 @@ public sealed class FinanceService(IFinanceRepository repository, IClock clock)
         }
     }
 
+    public Task<FiscalPeriodRecord?> GetPeriodByIdAsync(Guid tenantId, Guid periodId, CancellationToken ct = default) =>
+        tenantId == Guid.Empty || periodId == Guid.Empty
+            ? Task.FromResult<FiscalPeriodRecord?>(null)
+            : repository.GetPeriodByIdAsync(tenantId, periodId, ct);
+
     public async Task<Result<FiscalPeriodRecord>> ClosePeriodAsync(Guid tenantId, Guid periodId, CancellationToken ct = default)
     {
+        if (tenantId == Guid.Empty || periodId == Guid.Empty)
+        {
+            return Result<FiscalPeriodRecord>.Failure("FIN_PERIOD_NOT_FOUND", "Fiscal period not found.");
+        }
+
         var initial = await repository.GetPeriodByIdAsync(tenantId, periodId, ct);
         if (initial is null) return Result<FiscalPeriodRecord>.Failure("FIN_PERIOD_NOT_FOUND", "Fiscal period not found.");
 
@@ -173,6 +201,7 @@ public sealed class FinanceService(IFinanceRepository repository, IClock clock)
             var period = await repository.GetPeriodByIdAsync(tenantId, periodId, ct);
             if (period is null) return Result<FiscalPeriodRecord>.Failure("FIN_PERIOD_NOT_FOUND", "Fiscal period not found.");
             if (period.Status == FiscalPeriodStatus.Locked) return Result<FiscalPeriodRecord>.Failure("FIN_PERIOD_LOCKED", "Fiscal period is permanently locked.");
+            if (period.Status == FiscalPeriodStatus.Closed) return Result<FiscalPeriodRecord>.Success(period);
 
             var updated = period with { Status = FiscalPeriodStatus.Closed, Version = period.Version + 1 };
             await repository.SavePeriodAsync(updated, ct);
@@ -186,6 +215,11 @@ public sealed class FinanceService(IFinanceRepository repository, IClock clock)
 
     public async Task<Result<FiscalPeriodRecord>> ReopenPeriodAsync(Guid tenantId, Guid periodId, string reason, CancellationToken ct = default)
     {
+        if (tenantId == Guid.Empty || periodId == Guid.Empty)
+        {
+            return Result<FiscalPeriodRecord>.Failure("FIN_PERIOD_NOT_FOUND", "Fiscal period not found.");
+        }
+
         if (string.IsNullOrWhiteSpace(reason))
         {
             return Result<FiscalPeriodRecord>.Failure("FIN_REASON_REQUIRED", "Reopen reason is mandatory for audit.");
@@ -201,8 +235,46 @@ public sealed class FinanceService(IFinanceRepository repository, IClock clock)
             var period = await repository.GetPeriodByIdAsync(tenantId, periodId, ct);
             if (period is null) return Result<FiscalPeriodRecord>.Failure("FIN_PERIOD_NOT_FOUND", "Fiscal period not found.");
             if (period.Status == FiscalPeriodStatus.Locked) return Result<FiscalPeriodRecord>.Failure("FIN_PERIOD_LOCKED", "Locked fiscal period cannot be reopened.");
+            if (period.Status == FiscalPeriodStatus.Open) return Result<FiscalPeriodRecord>.Success(period);
 
             var updated = period with { Status = FiscalPeriodStatus.Open, ReopenReason = reason.Trim(), Version = period.Version + 1 };
+            await repository.SavePeriodAsync(updated, ct);
+            return Result<FiscalPeriodRecord>.Success(updated);
+        }
+        finally
+        {
+            leLock.Release();
+        }
+    }
+
+    public async Task<Result<FiscalPeriodRecord>> LockPeriodAsync(Guid tenantId, Guid periodId, string reason, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty || periodId == Guid.Empty)
+        {
+            return Result<FiscalPeriodRecord>.Failure("FIN_PERIOD_NOT_FOUND", "Fiscal period not found.");
+        }
+
+        if (string.IsNullOrWhiteSpace(reason))
+        {
+            return Result<FiscalPeriodRecord>.Failure("FIN_REASON_REQUIRED", "Lock reason is mandatory for permanent period lock audit.");
+        }
+
+        var initial = await repository.GetPeriodByIdAsync(tenantId, periodId, ct);
+        if (initial is null) return Result<FiscalPeriodRecord>.Failure("FIN_PERIOD_NOT_FOUND", "Fiscal period not found.");
+
+        var leLock = GetLegalEntityLock(tenantId, initial.LegalEntityId);
+        await leLock.WaitAsync(ct);
+        try
+        {
+            var period = await repository.GetPeriodByIdAsync(tenantId, periodId, ct);
+            if (period is null) return Result<FiscalPeriodRecord>.Failure("FIN_PERIOD_NOT_FOUND", "Fiscal period not found.");
+            if (period.Status == FiscalPeriodStatus.Locked) return Result<FiscalPeriodRecord>.Success(period);
+            if (period.Status == FiscalPeriodStatus.Open)
+            {
+                return Result<FiscalPeriodRecord>.Failure("FIN_PERIOD_MUST_BE_CLOSED", "Fiscal period must be closed before permanent locking.");
+            }
+
+            var updated = period with { Status = FiscalPeriodStatus.Locked, Version = period.Version + 1 };
             await repository.SavePeriodAsync(updated, ct);
             return Result<FiscalPeriodRecord>.Success(updated);
         }
@@ -256,12 +328,17 @@ public sealed class FinanceService(IFinanceRepository repository, IClock clock)
         Guid? reversesJournalId,
         CancellationToken ct)
     {
+        if (tenantId == Guid.Empty || legalEntityId == Guid.Empty)
+        {
+            return Result<JournalEntryRecord>.Failure("FIN_INVALID_REFERENCE", "TenantId and LegalEntityId must be non-empty GUIDs.");
+        }
+
         if (string.IsNullOrWhiteSpace(idempotencyKey))
         {
             return Result<JournalEntryRecord>.Failure("FIN_IDEMPOTENCY_REQUIRED", "Idempotency-Key is required for journal posting.");
         }
 
-        var trimmedIdem = idempotencyKey.Trim();
+        var trimmedIdem = IdempotencyKeyHelper.Derive(idempotencyKey, string.Empty);
         var existing = await repository.GetJournalByIdempotencyAsync(tenantId, trimmedIdem, ct);
         if (existing is not null)
         {
@@ -292,12 +369,13 @@ public sealed class FinanceService(IFinanceRepository repository, IClock clock)
         foreach (var input in lineInputs)
         {
             if (input is null
+                || input.AccountId == Guid.Empty
                 || input.DebitAmount < 0m
                 || input.CreditAmount < 0m
                 || (input.DebitAmount == 0m && input.CreditAmount == 0m)
                 || (input.DebitAmount > 0m && input.CreditAmount > 0m))
             {
-                return Result<JournalEntryRecord>.Failure("FIN_INVALID_LINE", "Each journal line must have strictly one positive side (debit XOR credit).");
+                return Result<JournalEntryRecord>.Failure("FIN_INVALID_LINE", "Each journal line must have a valid AccountId and strictly one positive side (debit XOR credit).");
             }
 
             var acc = await repository.GetAccountByIdAsync(tenantId, input.AccountId, ct);
@@ -345,6 +423,11 @@ public sealed class FinanceService(IFinanceRepository repository, IClock clock)
         string actor,
         CancellationToken ct = default)
     {
+        if (tenantId == Guid.Empty || journalId == Guid.Empty)
+        {
+            return Result<JournalEntryRecord>.Failure("FIN_INVALID_REFERENCE", "TenantId and JournalId must be non-empty GUIDs.");
+        }
+
         if (string.IsNullOrWhiteSpace(reason))
         {
             return Result<JournalEntryRecord>.Failure("FIN_REASON_REQUIRED", "Reversal reason is mandatory.");
@@ -362,7 +445,8 @@ public sealed class FinanceService(IFinanceRepository repository, IClock clock)
         await leLock.WaitAsync(ct);
         try
         {
-            var existingByIdem = await repository.GetJournalByIdempotencyAsync(tenantId, idempotencyKey.Trim(), ct);
+            var trimmedIdem = IdempotencyKeyHelper.Derive(idempotencyKey, string.Empty);
+            var existingByIdem = await repository.GetJournalByIdempotencyAsync(tenantId, trimmedIdem, ct);
             if (existingByIdem is not null)
             {
                 return Result<JournalEntryRecord>.Success(existingByIdem);
@@ -385,7 +469,7 @@ public sealed class FinanceService(IFinanceRepository repository, IClock clock)
             return await PostJournalCoreAsync(
                 tenantId, original.LegalEntityId, reversalDateUtc, original.CurrencyCode,
                 $"Reversal of {original.JournalNumber}: {reason.Trim()}", "JOURNAL_REVERSAL", original.JournalNumber,
-                flipped, idempotencyKey, correlationId, actor, original.Id, ct);
+                flipped, trimmedIdem, correlationId, actor, original.Id, ct);
         }
         finally
         {
@@ -396,6 +480,11 @@ public sealed class FinanceService(IFinanceRepository repository, IClock clock)
     public async Task<Result<CashBankAccountRecord>> CreateCashBankAccountAsync(
         Guid tenantId, Guid legalEntityId, Guid glAccountId, string code, string name, string currencyCode, CancellationToken ct = default)
     {
+        if (tenantId == Guid.Empty || legalEntityId == Guid.Empty || glAccountId == Guid.Empty)
+        {
+            return Result<CashBankAccountRecord>.Failure("FIN_INVALID_CASH_ACCOUNT", "TenantId, LegalEntityId, and GlAccountId must be non-empty GUIDs.");
+        }
+
         if (string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(name))
         {
             return Result<CashBankAccountRecord>.Failure("FIN_INVALID_CASH_ACCOUNT", "Cash/Bank account code and name are required.");
@@ -422,6 +511,8 @@ public sealed class FinanceService(IFinanceRepository repository, IClock clock)
         string sourceDocNo, decimal totalAmount, string currencyCode, DateTimeOffset postingDateUtc,
         string idempotencyKey, string correlationId, string actor, CancellationToken ct = default)
     {
+        if (tenantId == Guid.Empty || legalEntityId == Guid.Empty || customerId == Guid.Empty || arControlAccountId == Guid.Empty || revenueAccountId == Guid.Empty)
+            return Result<SubledgerDocumentRecord>.Failure("FIN_INVALID_REFERENCE", "TenantId, LegalEntityId, CustomerId, and GL Account IDs must be non-empty GUIDs.");
         if (totalAmount <= 0m) return Result<SubledgerDocumentRecord>.Failure("FIN_INVALID_AMOUNT", "Amount must be > 0.");
         if (string.IsNullOrWhiteSpace(sourceDocNo)) return Result<SubledgerDocumentRecord>.Failure("FIN_INVALID_SOURCE_DOC", "Source document number is required.");
         if (string.IsNullOrWhiteSpace(idempotencyKey)) return Result<SubledgerDocumentRecord>.Failure("FIN_IDEMPOTENCY_REQUIRED", "Idempotency-Key is required.");
@@ -467,6 +558,8 @@ public sealed class FinanceService(IFinanceRepository repository, IClock clock)
         string sourceDocNo, decimal totalAmount, string currencyCode, DateTimeOffset postingDateUtc,
         string idempotencyKey, string correlationId, string actor, CancellationToken ct = default)
     {
+        if (tenantId == Guid.Empty || legalEntityId == Guid.Empty || supplierId == Guid.Empty || apControlAccountId == Guid.Empty || expenseOrClearingAccountId == Guid.Empty)
+            return Result<SubledgerDocumentRecord>.Failure("FIN_INVALID_REFERENCE", "TenantId, LegalEntityId, SupplierId, and GL Account IDs must be non-empty GUIDs.");
         if (totalAmount <= 0m) return Result<SubledgerDocumentRecord>.Failure("FIN_INVALID_AMOUNT", "Amount must be > 0.");
         if (string.IsNullOrWhiteSpace(sourceDocNo)) return Result<SubledgerDocumentRecord>.Failure("FIN_INVALID_SOURCE_DOC", "Source document number is required.");
         if (string.IsNullOrWhiteSpace(idempotencyKey)) return Result<SubledgerDocumentRecord>.Failure("FIN_IDEMPOTENCY_REQUIRED", "Idempotency-Key is required.");
@@ -514,14 +607,19 @@ public sealed class FinanceService(IFinanceRepository repository, IClock clock)
 
     public async Task<Result<SubledgerSettlementRecord>> PostSettlementAsync(
         Guid tenantId, Guid subledgerDocId, Guid cashBankAccountId, decimal amount, DateTimeOffset postingDateUtc,
-        string idempotencyKey, string correlationId, string actor, CancellationToken ct = default)
+        string idempotencyKey, string correlationId, string actor, CancellationToken ct = default, bool allowOverdraft = false)
     {
+        if (tenantId == Guid.Empty || subledgerDocId == Guid.Empty || cashBankAccountId == Guid.Empty)
+        {
+            return Result<SubledgerSettlementRecord>.Failure("FIN_INVALID_SETTLEMENT", "TenantId, SubledgerDocumentId, and CashBankAccountId must be non-empty GUIDs.");
+        }
+
         if (string.IsNullOrWhiteSpace(idempotencyKey) || amount <= 0m)
         {
             return Result<SubledgerSettlementRecord>.Failure("FIN_INVALID_SETTLEMENT", "Idempotency-Key and positive amount are required.");
         }
 
-        var trimmedIdem = idempotencyKey.Trim();
+        var trimmedIdem = IdempotencyKeyHelper.Derive(idempotencyKey, string.Empty);
         var docLock = GetDocLock(tenantId, subledgerDocId);
         await docLock.WaitAsync(ct);
         try
@@ -550,6 +648,13 @@ public sealed class FinanceService(IFinanceRepository repository, IClock clock)
                     $"Cash/Bank account currency '{cb.CurrencyCode}' does not match subledger document currency '{doc.CurrencyCode}'.");
             }
 
+            // BUG-P2-10: Block AP cash/bank overdraft by default unless explicitly permitted by caller policy
+            if (doc.Kind == SubledgerKind.ApBill && !allowOverdraft && cb.CurrentBalance < amount)
+            {
+                return Result<SubledgerSettlementRecord>.Failure("FIN_CASH_OVERDRAFT",
+                    $"Insufficient balance in cash/bank account '{cb.Code}' (balance={cb.CurrentBalance}, payout={amount}). Set allowOverdraft=true only with explicit treasury approval.");
+            }
+
             // AR Receipt: Dr Cash/Bank, Cr AR Control. AP Payment: Dr AP Control, Cr Cash/Bank.
             JournalLineInput[] lines = doc.Kind == SubledgerKind.ArInvoice
                 ? [new JournalLineInput(cb.GlAccountId, amount, 0m, Memo: $"AR Receipt {doc.SourceDocNo}"), new JournalLineInput(doc.ControlAccountId, 0m, amount, Memo: $"Clear AR {doc.SourceDocNo}")]
@@ -559,7 +664,7 @@ public sealed class FinanceService(IFinanceRepository repository, IClock clock)
                 tenantId, doc.LegalEntityId, postingDateUtc, doc.CurrencyCode,
                 $"{(doc.Kind == SubledgerKind.ArInvoice ? "AR Receipt" : "AP Payment")} for {doc.SourceDocNo}",
                 doc.Kind == SubledgerKind.ArInvoice ? "AR_RECEIPT" : "AP_PAYMENT",
-                doc.SourceDocNo, lines, $"jv:{trimmedIdem}", correlationId, actor, null, ct);
+                doc.SourceDocNo, lines, IdempotencyKeyHelper.Derive("jv", trimmedIdem), correlationId, actor, null, ct);
 
             if (!jvRes.IsSuccess || jvRes.Value is null) return Result<SubledgerSettlementRecord>.Failure(jvRes.Error!.Code, jvRes.Error.Message);
 

@@ -12,6 +12,7 @@ public interface IIdentityRepository
 
     Task<RoleRecord?> GetRoleByCodeAsync(Guid tenantId, string code, CancellationToken cancellationToken = default);
     Task<RoleRecord?> GetRoleByIdAsync(Guid tenantId, Guid roleId, CancellationToken cancellationToken = default);
+    Task<IReadOnlyDictionary<Guid, RoleRecord>> GetRolesByIdsAsync(Guid tenantId, IReadOnlyCollection<Guid> roleIds, CancellationToken cancellationToken = default);
     Task SaveRoleAsync(RoleRecord role, CancellationToken cancellationToken = default);
 
     Task AddScopeAssignmentAsync(UserScopeAssignment assignment, CancellationToken cancellationToken = default);
@@ -48,6 +49,13 @@ public sealed class IdentityService(
     JwtOptions jwtOptions,
     IClock clock)
 {
+    // Fixed-size striped lock pool prevents concurrent DeviceSessionRecord duplicate races with zero memory leak.
+    private static readonly SemaphoreSlim[] DeviceUpsertLocks =
+        Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+
+    private readonly Lazy<string> _dummyPasswordHash =
+        new(() => passwordHasher.HashPassword("NerpDummyTimingDefense!2026#Const"));
+
     public async Task<Result<UserRecord>> BootstrapTenantAdminAsync(
         Guid tenantId,
         string username,
@@ -239,39 +247,58 @@ public sealed class IdentityService(
         }
 
         var user = await repository.GetUserByUsernameAsync(tenantId, username.Trim().ToLowerInvariant(), cancellationToken);
-        if (user is null || !user.IsActive || !passwordHasher.VerifyPassword(password, user.PasswordHash))
+        if (user is null || !user.IsActive)
+        {
+            // Constant-time PBKDF2 dummy verification eliminates username-enumeration timing oracle (BUG-P2-05).
+            _ = passwordHasher.VerifyPassword(password, _dummyPasswordHash.Value);
+            return Result<AuthTokenResponse>.Failure("IAM_INVALID_CREDENTIALS", "Invalid username or password.");
+        }
+
+        if (!passwordHasher.VerifyPassword(password, user.PasswordHash))
         {
             return Result<AuthTokenResponse>.Failure("IAM_INVALID_CREDENTIALS", "Invalid username or password.");
         }
 
         var normalizedDeviceKey = string.IsNullOrWhiteSpace(deviceKey) ? "default-device" : deviceKey.Trim();
-        var device = await repository.GetDeviceByKeyAsync(tenantId, user.Id, normalizedDeviceKey, cancellationToken);
-        if (device is not null && device.IsRevoked)
-        {
-            return Result<AuthTokenResponse>.Failure("IAM_DEVICE_REVOKED", "This device has been revoked by an administrator.");
-        }
+        var lockIdx = (int)((uint)HashCode.Combine(tenantId, user.Id, normalizedDeviceKey) % (uint)DeviceUpsertLocks.Length);
+        var deviceLock = DeviceUpsertLocks[lockIdx];
 
-        if (device is null)
+        DeviceSessionRecord? device;
+        await deviceLock.WaitAsync(cancellationToken);
+        try
         {
-            device = new DeviceSessionRecord(
-                Guid.NewGuid(),
-                tenantId,
-                user.Id,
-                normalizedDeviceKey,
-                string.IsNullOrWhiteSpace(deviceName) ? normalizedDeviceKey : deviceName.Trim(),
-                fingerprint,
-                false,
-                null,
-                null,
-                clock.UtcNow,
-                clock.UtcNow);
-        }
-        else
-        {
-            device = device with { LastSeenUtc = clock.UtcNow };
-        }
+            device = await repository.GetDeviceByKeyAsync(tenantId, user.Id, normalizedDeviceKey, cancellationToken);
+            if (device is not null && device.IsRevoked)
+            {
+                return Result<AuthTokenResponse>.Failure("IAM_DEVICE_REVOKED", "This device has been revoked by an administrator.");
+            }
 
-        await repository.SaveDeviceAsync(device, cancellationToken);
+            if (device is null)
+            {
+                device = new DeviceSessionRecord(
+                    Guid.NewGuid(),
+                    tenantId,
+                    user.Id,
+                    normalizedDeviceKey,
+                    string.IsNullOrWhiteSpace(deviceName) ? normalizedDeviceKey : deviceName.Trim(),
+                    fingerprint,
+                    false,
+                    null,
+                    null,
+                    clock.UtcNow,
+                    clock.UtcNow);
+            }
+            else
+            {
+                device = device with { LastSeenUtc = clock.UtcNow };
+            }
+
+            await repository.SaveDeviceAsync(device, cancellationToken);
+        }
+        finally
+        {
+            deviceLock.Release();
+        }
 
         var principal = await BuildPrincipalAsync(user, device.Id, cancellationToken);
         return await IssueTokenPairAsync(principal, Guid.NewGuid(), cancellationToken);
@@ -433,17 +460,14 @@ public sealed class IdentityService(
         var assignments = await repository.ListUserAssignmentsAsync(user.TenantId, user.Id, cancellationToken);
         var perms = new HashSet<string>(StringComparer.Ordinal);
         var grants = new List<ScopedRoleGrant>(assignments.Count);
-        var roleCache = new Dictionary<Guid, RoleRecord?>();
+        var roleIds = assignments.Select(a => a.RoleId).Distinct().ToList();
+        var rolesById = roleIds.Count > 0
+            ? await repository.GetRolesByIdsAsync(user.TenantId, roleIds, cancellationToken)
+            : new Dictionary<Guid, RoleRecord>();
 
         foreach (var assignment in assignments)
         {
-            if (!roleCache.TryGetValue(assignment.RoleId, out var role))
-            {
-                role = await repository.GetRoleByIdAsync(user.TenantId, assignment.RoleId, cancellationToken);
-                roleCache[assignment.RoleId] = role;
-            }
-
-            if (role is not null)
+            if (rolesById.TryGetValue(assignment.RoleId, out var role))
             {
                 var rolePermSet = new HashSet<string>(role.Permissions ?? new HashSet<string>(), StringComparer.Ordinal);
                 foreach (var perm in rolePermSet)

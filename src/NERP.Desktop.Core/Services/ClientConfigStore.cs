@@ -9,6 +9,7 @@ public sealed record DesktopClientConfig(
 
 public interface IClientConfigStore
 {
+    string? LastError { get; }
     DesktopClientConfig Load();
     void Save(DesktopClientConfig config);
 }
@@ -32,8 +33,12 @@ public sealed class FileClientConfigStore : IClientConfigStore
         _installConfigPath = installConfigPath ?? Path.Combine(AppContext.BaseDirectory, "client-config.json");
     }
 
+    public string? LastError { get; private set; }
+
     public DesktopClientConfig Load()
     {
+        LastError = null;
+        var errors = new List<string>();
         foreach (var candidate in new[] { _userConfigPath, _installConfigPath })
         {
             if (!File.Exists(candidate)) continue;
@@ -41,22 +46,40 @@ public sealed class FileClientConfigStore : IClientConfigStore
             {
                 var cfg = JsonSerializer.Deserialize<DesktopClientConfig>(File.ReadAllText(candidate), JsonOptions);
                 if (cfg is not null && !string.IsNullOrWhiteSpace(cfg.DefaultServerUrl))
+                {
+                    if (errors.Count > 0)
+                        LastError = string.Join(" | ", errors);
                     return cfg;
+                }
+
+                errors.Add($"Konfigurasi '{Path.GetFileName(candidate)}' tidak memuat DefaultServerUrl yang valid.");
             }
-            catch (Exception ex) when (ex is IOException or JsonException)
+            catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
             {
+                errors.Add($"Gagal membaca konfigurasi '{Path.GetFileName(candidate)}': {ex.Message}");
             }
         }
+
+        if (errors.Count > 0)
+            LastError = string.Join(" | ", errors);
 
         return new DesktopClientConfig("http://localhost:8080");
     }
 
     public void Save(DesktopClientConfig config)
     {
-        var dir = Path.GetDirectoryName(_userConfigPath);
-        if (!string.IsNullOrWhiteSpace(dir))
-            Directory.CreateDirectory(dir);
-        File.WriteAllText(_userConfigPath, JsonSerializer.Serialize(config, JsonOptions));
+        LastError = null;
+        try
+        {
+            var dir = Path.GetDirectoryName(_userConfigPath);
+            if (!string.IsNullOrWhiteSpace(dir))
+                Directory.CreateDirectory(dir);
+            File.WriteAllText(_userConfigPath, JsonSerializer.Serialize(config, JsonOptions));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            LastError = $"Gagal menyimpan konfigurasi '{Path.GetFileName(_userConfigPath)}': {ex.Message}";
+        }
     }
 }
 
@@ -69,6 +92,7 @@ public sealed class InMemoryClientConfigStore : IClientConfigStore
         _config = initial ?? new DesktopClientConfig("http://localhost:8080");
     }
 
+    public string? LastError => null;
     public DesktopClientConfig Load() => _config;
     public void Save(DesktopClientConfig config) => _config = config;
 }

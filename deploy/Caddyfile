@@ -10,7 +10,9 @@
     }
 
     header {
-        # HSTS without forced preload by default (add "; preload" only after verifying all subdomains use HTTPS)
+        # HSTS opt-in warning: "; preload" is intentionally omitted by default because HSTS preload
+        # submission is effectively irreversible. Add "; preload" ONLY after verifying every subdomain
+        # under the apex domain permanently serves valid HTTPS.
         Strict-Transport-Security "max-age=31536000; includeSubDomains"
         X-Content-Type-Options "nosniff"
         X-Frame-Options "DENY"

@@ -28,8 +28,7 @@ public sealed class SalesPricingCreditPortAdapter(
 
     public async Task<Result<CustomerCreditProfile>> GetCustomerCreditProfileAsync(Guid tenantId, Guid customerId, CancellationToken ct = default)
     {
-        var customers = await masterData.ListCustomersAsync(tenantId, ct);
-        var customer = customers.FirstOrDefault(c => c.Id == customerId);
+        var customer = await masterData.GetCustomerByIdAsync(tenantId, customerId, ct);
         if (customer is null)
         {
             return Result<CustomerCreditProfile>.Failure("SALES_CUSTOMER_NOT_FOUND", "Customer not found in tenant scope.");

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using NERP.Api.Middleware;
 using NERP.Modules.Identity.Application;
 using NERP.Modules.Identity.Domain;
@@ -173,24 +174,38 @@ public static class MasterDataEndpoints
         md.MapPut("/products/{productId:guid}", async (HttpContext http, Guid productId, UpdateProductRequest req, MasterDataService service, PlatformService platform, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.MasterDataWrite, async p =>
             {
+                var before = await service.GetProductByIdAsync(p.TenantId, productId, ct);
                 var res = await service.UpdateProductAsync(p.TenantId, productId, req.Name, req.ExpectedVersion, p.Username, ct);
                 if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
-                await AuditAsync(http, p, platform, "masterdata.product.updated", "Product", res.Value!.Id.ToString(), res.Value, ct);
+                await AuditAsync(http, p, platform, "masterdata.product.updated", "Product", res.Value!.Id.ToString(), res.Value, ct, beforePayload: before);
                 return Results.Ok(res.Value);
             }));
 
-        md.MapPost("/products/{productId:guid}/conversions", async (HttpContext http, Guid productId, AddUomConversionRequest req, MasterDataService service, CancellationToken ct) =>
+        md.MapPost("/products/{productId:guid}/conversions", async (HttpContext http, Guid productId, AddUomConversionRequest req, MasterDataService service, PlatformService platform, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.MasterDataWrite, async p =>
             {
                 var res = await service.AddUomConversionAsync(p.TenantId, productId, req.FromUomId, req.ToUomId, req.Factor, ct);
-                return res.IsSuccess ? Results.Created($"/api/v1/masterdata/products/{productId}/conversions/{res.Value!.Id}", res.Value) : MapError(http, res.Error!.Code, res.Error.Message);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "masterdata.product.conversion_added", "ProductUomConversion", res.Value!.Id.ToString(), res.Value, ct);
+                return Results.Created($"/api/v1/masterdata/products/{productId}/conversions/{res.Value.Id}", res.Value);
             }));
 
-        md.MapPost("/products/{productId:guid}/barcodes", async (HttpContext http, Guid productId, AddBarcodeRequest req, MasterDataService service, CancellationToken ct) =>
+        md.MapGet("/products/{productId:guid}/convert", async (HttpContext http, Guid productId, decimal qty, Guid fromUomId, Guid toUomId, MasterDataService service, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.MasterDataRead, async p =>
+            {
+                var res = await service.ConvertQuantityAsync(p.TenantId, productId, qty, fromUomId, toUomId, ct);
+                return res.IsSuccess
+                    ? Results.Ok(new { productId, fromUomId, toUomId, sourceQty = qty, convertedQty = res.Value })
+                    : MapError(http, res.Error!.Code, res.Error.Message);
+            }));
+
+        md.MapPost("/products/{productId:guid}/barcodes", async (HttpContext http, Guid productId, AddBarcodeRequest req, MasterDataService service, PlatformService platform, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.MasterDataWrite, async p =>
             {
                 var res = await service.AddBarcodeAsync(p.TenantId, productId, req.UomId, req.Barcode, req.IsPrimary, ct);
-                return res.IsSuccess ? Results.Created($"/api/v1/masterdata/products/{productId}/barcodes/{res.Value!.Id}", res.Value) : MapError(http, res.Error!.Code, res.Error.Message);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "masterdata.product.barcode_added", "ProductBarcode", res.Value!.Id.ToString(), res.Value, ct);
+                return Results.Created($"/api/v1/masterdata/products/{productId}/barcodes/{res.Value.Id}", res.Value);
             }));
 
         md.MapPost("/products/import-csv", async (HttpContext http, ImportProductsCsvRequest req, MasterDataService service, PlatformService platform, CancellationToken ct) =>
@@ -228,18 +243,22 @@ public static class MasterDataEndpoints
         md.MapGet("/price-lists", async (HttpContext http, MasterDataService service, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.MasterDataRead, async p => Results.Ok(await service.ListPriceListsAsync(p.TenantId, ct))));
 
-        md.MapPost("/price-lists", async (HttpContext http, CreatePriceListRequest req, MasterDataService service, CancellationToken ct) =>
+        md.MapPost("/price-lists", async (HttpContext http, CreatePriceListRequest req, MasterDataService service, PlatformService platform, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.MasterDataWrite, async p =>
             {
                 var res = await service.CreatePriceListAsync(p.TenantId, req.Code, req.Name, req.CurrencyCode, req.IsDefault, p.Username, ct);
-                return res.IsSuccess ? Results.Created($"/api/v1/masterdata/price-lists/{res.Value!.Id}", res.Value) : MapError(http, res.Error!.Code, res.Error.Message);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "masterdata.pricelist.created", "PriceList", res.Value!.Id.ToString(), res.Value, ct);
+                return Results.Created($"/api/v1/masterdata/price-lists/{res.Value.Id}", res.Value);
             }));
 
-        md.MapPost("/price-lists/{priceListId:guid}/items", async (HttpContext http, Guid priceListId, AddPriceListItemRequest req, MasterDataService service, CancellationToken ct) =>
+        md.MapPost("/price-lists/{priceListId:guid}/items", async (HttpContext http, Guid priceListId, AddPriceListItemRequest req, MasterDataService service, PlatformService platform, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.MasterDataWrite, async p =>
             {
                 var res = await service.AddPriceListItemAsync(p.TenantId, priceListId, req.ProductId, req.UomId, req.UnitPrice, req.ValidFromUtc, req.ValidToUtc, ct);
-                return res.IsSuccess ? Results.Created($"/api/v1/masterdata/price-lists/{priceListId}/items/{res.Value!.Id}", res.Value) : MapError(http, res.Error!.Code, res.Error.Message);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "masterdata.pricelist_item.created", "PriceListItem", res.Value!.Id.ToString(), res.Value, ct);
+                return Results.Created($"/api/v1/masterdata/price-lists/{priceListId}/items/{res.Value.Id}", res.Value);
             }));
 
         md.MapGet("/price-lists/{priceListId:guid}/resolve", async (HttpContext http, Guid priceListId, Guid productId, DateTimeOffset? asOfUtc, Guid? uomId, MasterDataService service, CancellationToken ct) =>
@@ -266,10 +285,16 @@ public static class MasterDataEndpoints
         return await action(principal);
     }
 
-    private static Task AuditAsync<T>(HttpContext http, AuthenticatedPrincipal p, PlatformService platform, string action, string entityType, string entityId, T payload, CancellationToken ct) =>
+    private static Task AuditAsync<T>(HttpContext http, AuthenticatedPrincipal p, PlatformService platform, string action, string entityType, string entityId, T payload, CancellationToken ct, object? beforePayload = null) =>
         platform.RecordAuditAsync(
             new AuditContext(p.TenantId, p.UserId, p.DeviceId.ToString(), http.TraceIdentifier, http.Connection.RemoteIpAddress?.ToString()),
-            action, entityType, entityId, null, AuditRedactor.RedactObject(payload), null, ct);
+            action,
+            entityType,
+            entityId,
+            beforePayload is null ? null : JsonSerializer.Serialize(beforePayload),
+            JsonSerializer.Serialize(payload),
+            null,
+            ct);
 
     private static IResult MapError(HttpContext http, string code, string detail)
     {

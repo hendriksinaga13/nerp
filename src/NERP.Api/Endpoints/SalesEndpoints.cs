@@ -20,11 +20,18 @@ public static class SalesEndpoints
     {
         var sales = v1.MapGroup("/sales");
 
-        sales.MapPut("/policy", async (HttpContext http, SetSalesPolicyRequest req, SalesService service, CancellationToken ct) =>
+        sales.MapGet("/policy", async (HttpContext http, Guid legalEntityId, SalesService service, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.SalesRead, legalEntityId, null, async p =>
+                Results.Ok(await service.GetPolicyAsync(p.TenantId, legalEntityId, ct))));
+
+        sales.MapPut("/policy", async (HttpContext http, SetSalesPolicyRequest req, SalesService service, PlatformService platform, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.SalesDiscountApprove, req.LegalEntityId, null, async p =>
             {
+                var before = await service.GetPolicyAsync(p.TenantId, req.LegalEntityId, ct);
                 var res = await service.SetPolicyAsync(p.TenantId, req.LegalEntityId, req.MaxDiscountPercent, req.DefaultTaxRatePercent, req.CurrencyCode, ct);
-                return res.IsSuccess ? Results.Ok(res.Value) : MapError(http, res.Error!.Code, res.Error.Message);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "sales.policy.updated", "SalesPolicy", req.LegalEntityId.ToString(), res.Value!, null, ct, beforePayload: before);
+                return Results.Ok(res.Value);
             }));
 
         sales.MapPost("/quotations", async (HttpContext http, CreateQuotationRequest req, SalesService service, PlatformService platform, CancellationToken ct) =>
@@ -133,10 +140,16 @@ public static class SalesEndpoints
         return await action(principal);
     }
 
-    private static Task AuditAsync<T>(HttpContext http, AuthenticatedPrincipal p, PlatformService platform, string action, string entityType, string entityId, T payload, string? reason, CancellationToken ct) =>
+    private static Task AuditAsync<T>(HttpContext http, AuthenticatedPrincipal p, PlatformService platform, string action, string entityType, string entityId, T payload, string? reason, CancellationToken ct, object? beforePayload = null) =>
         platform.RecordAuditAsync(
             new AuditContext(p.TenantId, p.UserId, p.DeviceId.ToString(), http.TraceIdentifier, http.Connection.RemoteIpAddress?.ToString()),
-            action, entityType, entityId, null, AuditRedactor.RedactObject(payload), reason, ct);
+            action,
+            entityType,
+            entityId,
+            beforePayload is null ? null : System.Text.Json.JsonSerializer.Serialize(beforePayload),
+            System.Text.Json.JsonSerializer.Serialize(payload),
+            reason,
+            ct);
 
     private static IResult MapError(HttpContext http, string code, string detail)
     {

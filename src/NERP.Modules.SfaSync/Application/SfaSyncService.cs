@@ -17,6 +17,7 @@ public interface ISfaSyncRepository
 
     Task<SyncConflictTicket?> GetConflictByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default);
     Task<IReadOnlyList<SyncConflictTicket>> ListConflictsAsync(Guid tenantId, bool? onlyOpen = null, CancellationToken ct = default);
+    Task<int> CountOpenConflictsByDeviceAsync(Guid tenantId, Guid deviceId, CancellationToken ct = default);
     Task SaveConflictAsync(SyncConflictTicket ticket, CancellationToken ct = default);
 
     Task<DeviceSyncHealth?> GetDeviceHealthAsync(Guid tenantId, Guid deviceId, CancellationToken ct = default);
@@ -48,17 +49,22 @@ public sealed class SfaSyncService(ISfaSyncRepository repository, IClock clock)
     private const int MaxAllowedGraceHours = 8760; // 1 year cap prevents TimeSpan.FromHours overflow
     private static readonly TimeSpan MaxFutureClockSkew = TimeSpan.FromMinutes(5);
 
-    private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _tenantSyncLocks = new();
-    private readonly ConcurrentDictionary<(Guid TenantId, Guid TicketId), SemaphoreSlim> _ticketLocks = new();
+    private readonly SemaphoreSlim[] _tenantStripes = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+    private readonly SemaphoreSlim[] _ticketStripes = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
 
     private SemaphoreSlim GetTenantLock(Guid tenantId) =>
-        _tenantSyncLocks.GetOrAdd(tenantId, _ => new SemaphoreSlim(1, 1));
+        _tenantStripes[(int)((uint)tenantId.GetHashCode() % (uint)_tenantStripes.Length)];
 
     private SemaphoreSlim GetTicketLock(Guid tenantId, Guid ticketId) =>
-        _ticketLocks.GetOrAdd((tenantId, ticketId), _ => new SemaphoreSlim(1, 1));
+        _ticketStripes[(int)((uint)HashCode.Combine(tenantId, ticketId) % (uint)_ticketStripes.Length)];
 
     public Task<OfflineSyncPolicy> GetPolicyAsync(Guid tenantId, CancellationToken ct = default) =>
         repository.GetPolicyAsync(tenantId, ct);
+
+    public Task<SyncConflictTicket?> GetConflictByIdAsync(Guid tenantId, Guid ticketId, CancellationToken ct = default) =>
+        tenantId == Guid.Empty || ticketId == Guid.Empty
+            ? Task.FromResult<SyncConflictTicket?>(null)
+            : repository.GetConflictByIdAsync(tenantId, ticketId, ct);
 
     public async Task<Result<OfflineSyncPolicy>> SetPolicyAsync(Guid tenantId, int maxOfflineGraceHours, decimal maxOfflineOrderExposure, CancellationToken ct = default)
     {
@@ -254,7 +260,7 @@ public sealed class SfaSyncService(ISfaSyncRepository repository, IClock clock)
                 health = health with { LastLocalSequence = Math.Max(health.LastLocalSequence, input.LocalSequence) };
             }
 
-            var openConflicts = (await repository.ListConflictsAsync(tenantId, onlyOpen: true, ct)).Count(c => c.DeviceId == deviceId);
+            var openConflicts = await repository.CountOpenConflictsByDeviceAsync(tenantId, deviceId, ct);
             await repository.SaveDeviceHealthAsync(health with
             {
                 AppliedCount = health.AppliedCount + applied,
@@ -315,7 +321,7 @@ public sealed class SfaSyncService(ISfaSyncRepository repository, IClock clock)
             var health = await repository.GetDeviceHealthAsync(tenantId, ticket.DeviceId, ct);
             if (health is not null)
             {
-                var remaining = (await repository.ListConflictsAsync(tenantId, onlyOpen: true, ct)).Count(c => c.DeviceId == ticket.DeviceId);
+                var remaining = await repository.CountOpenConflictsByDeviceAsync(tenantId, ticket.DeviceId, ct);
                 await repository.SaveDeviceHealthAsync(health with { PendingConflictsCount = remaining }, ct);
             }
 
@@ -425,6 +431,11 @@ public sealed class InMemorySfaSyncRepository : ISfaSyncRepository
         Task.FromResult<IReadOnlyList<SyncConflictTicket>>(tenantId == Guid.Empty ? [] : _conflicts.Values
             .Where(c => c.TenantId == tenantId && (!onlyOpen.HasValue || (onlyOpen.Value ? !c.IsResolved : c.IsResolved)))
             .ToList());
+
+    public Task<int> CountOpenConflictsByDeviceAsync(Guid tenantId, Guid deviceId, CancellationToken ct = default) =>
+        Task.FromResult(tenantId == Guid.Empty || deviceId == Guid.Empty
+            ? 0
+            : _conflicts.Values.Count(c => c.TenantId == tenantId && c.DeviceId == deviceId && !c.IsResolved));
 
     public Task SaveConflictAsync(SyncConflictTicket ticket, CancellationToken ct = default) { _conflicts[ticket.Id] = ticket; return Task.CompletedTask; }
 

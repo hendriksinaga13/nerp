@@ -66,6 +66,25 @@ public sealed class InMemoryIdentityRepository : IIdentityRepository
         return Task.FromResult(_roles.TryGetValue(roleId, out var r) && r.TenantId == tenantId ? r : null);
     }
 
+    public Task<IReadOnlyDictionary<Guid, RoleRecord>> GetRolesByIdsAsync(Guid tenantId, IReadOnlyCollection<Guid> roleIds, CancellationToken cancellationToken = default)
+    {
+        if (tenantId == Guid.Empty || roleIds.Count == 0)
+        {
+            return Task.FromResult<IReadOnlyDictionary<Guid, RoleRecord>>(new Dictionary<Guid, RoleRecord>());
+        }
+
+        var dict = new Dictionary<Guid, RoleRecord>();
+        foreach (var roleId in roleIds)
+        {
+            if (_roles.TryGetValue(roleId, out var r) && r.TenantId == tenantId)
+            {
+                dict[roleId] = r;
+            }
+        }
+
+        return Task.FromResult<IReadOnlyDictionary<Guid, RoleRecord>>(dict);
+    }
+
     public Task SaveRoleAsync(RoleRecord role, CancellationToken cancellationToken = default)
     {
         _roles[role.Id] = role;

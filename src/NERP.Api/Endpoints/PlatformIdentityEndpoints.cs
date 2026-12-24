@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using NERP.Api.Middleware;
 using NERP.BuildingBlocks.Application;
 using NERP.Modules.Identity.Application;
@@ -97,13 +98,13 @@ public static class PlatformIdentityEndpoints
                 "Tenant",
                 tenantResult.Value.Id.ToString(),
                 null,
-                AuditRedactor.RedactObject(new
+                JsonSerializer.Serialize(new
                 {
                     tenantResult.Value.Id,
                     tenantResult.Value.Code,
                     tenantResult.Value.Name,
                     AdminUsername = adminResult.Value.Username,
-                    InitialPassword = req.InitialAdminPassword // intentionally passed to prove redactor masks it
+                    InitialPassword = req.InitialAdminPassword // intentionally passed to prove RecordAuditAsync redacts it cleanly once
                 }),
                 "Initial tenant provisioning",
                 ct);
@@ -174,7 +175,7 @@ public static class PlatformIdentityEndpoints
             }
         });
 
-        v1.MapPost("/auth/change-password", async (HttpContext http, ChangePasswordRequest req, IdentityService identity, CancellationToken ct) =>
+        v1.MapPost("/auth/change-password", async (HttpContext http, ChangePasswordRequest req, IdentityService identity, PlatformService platform, CancellationToken ct) =>
         {
             var principal = http.GetNerpPrincipal();
             if (principal is null)
@@ -183,9 +184,22 @@ public static class PlatformIdentityEndpoints
             }
 
             var result = await identity.ChangePasswordAsync(principal.TenantId, principal.UserId, req.CurrentPassword, req.NewPassword, ct);
-            return result.IsSuccess
-                ? Results.Ok(new { changed = true })
-                : Problem(http, StatusCodes.Status400BadRequest, result.Error!.Code, result.Error.Message);
+            if (!result.IsSuccess)
+            {
+                return Problem(http, StatusCodes.Status400BadRequest, result.Error!.Code, result.Error.Message);
+            }
+
+            await platform.RecordAuditAsync(
+                BuildAuditContext(http, principal),
+                "iam.password.changed",
+                "User",
+                principal.UserId.ToString(),
+                null,
+                JsonSerializer.Serialize(new { principal.UserId, principal.Username, SessionsRevoked = true }),
+                "User changed own password",
+                ct);
+
+            return Results.Ok(new { changed = true });
         });
 
         v1.MapGet("/auth/me", (HttpContext http) =>
@@ -265,7 +279,7 @@ public static class PlatformIdentityEndpoints
         });
 
         // Scoped user creation (requires iam:user:write + strict scope/privilege subset checks, BUG-P0-02)
-        v1.MapPost("/iam/users", async (HttpContext http, CreateScopedUserRequest req, IdentityService identity, CancellationToken ct) =>
+        v1.MapPost("/iam/users", async (HttpContext http, CreateScopedUserRequest req, IdentityService identity, PlatformService platform, CancellationToken ct) =>
         {
             var principal = http.GetNerpPrincipal();
             if (principal is null)
@@ -301,6 +315,25 @@ public static class PlatformIdentityEndpoints
 
             if (result.IsSuccess && result.Value is not null)
             {
+                await platform.RecordAuditAsync(
+                    BuildAuditContext(http, principal),
+                    "iam.user.created",
+                    "User",
+                    result.Value.Id.ToString(),
+                    null,
+                    JsonSerializer.Serialize(new
+                    {
+                        result.Value.Id,
+                        result.Value.Username,
+                        result.Value.Email,
+                        req.RoleCode,
+                        req.LegalEntityId,
+                        req.BranchId,
+                        req.WarehouseId
+                    }),
+                    "Scoped user provisioned",
+                    ct);
+
                 return Results.Created($"/api/v1/iam/users/{result.Value.Id}", new { result.Value.Id, result.Value.Username, result.Value.Email });
             }
 
@@ -333,6 +366,9 @@ public static class PlatformIdentityEndpoints
                 return Problem(http, StatusCodes.Status403Forbidden, "FORBIDDEN", "Missing iam:device:revoke permission.");
             }
 
+            var existingDevices = await identity.ListDevicesAsync(principal.TenantId, ct);
+            var beforeDevice = existingDevices.FirstOrDefault(d => d.Id == deviceId);
+
             var result = await identity.RevokeDeviceAsync(principal.TenantId, deviceId, req.Reason, ct);
             if (!result.IsSuccess || result.Value is null)
             {
@@ -344,8 +380,8 @@ public static class PlatformIdentityEndpoints
                 "iam.device.revoked",
                 "Device",
                 deviceId.ToString(),
-                null,
-                AuditRedactor.RedactObject(new { deviceId, req.Reason, result.Value.RevokedAtUtc }),
+                beforeDevice is null ? null : JsonSerializer.Serialize(new { beforeDevice.Id, beforeDevice.DeviceKey, beforeDevice.IsRevoked, beforeDevice.RevokedAtUtc }),
+                JsonSerializer.Serialize(new { deviceId, req.Reason, result.Value.IsRevoked, result.Value.RevokedAtUtc }),
                 req.Reason,
                 ct);
 
@@ -386,7 +422,7 @@ public static class PlatformIdentityEndpoints
             var result = await platform.CreateLegalEntityAsync(BuildAuditContext(http, principal), req.Code, req.Name, req.TaxId, req.BaseCurrency, principal.Username, ct);
             return result.IsSuccess && result.Value is not null
                 ? Results.Created($"/api/v1/platform/legal-entities/{result.Value.Id}", result.Value)
-                : Problem(http, StatusCodes.Status400BadRequest, result.Error!.Code, result.Error.Message);
+                : MapPlatformError(http, result.Error!.Code, result.Error.Message);
         });
 
         v1.MapGet("/platform/branches", async (HttpContext http, Guid? legalEntityId, PlatformService platform, CancellationToken ct) =>
@@ -422,7 +458,7 @@ public static class PlatformIdentityEndpoints
             var result = await platform.CreateBranchAsync(BuildAuditContext(http, principal), req.LegalEntityId, req.Code, req.Name, req.TimezoneIana, principal.Username, ct);
             return result.IsSuccess && result.Value is not null
                 ? Results.Created($"/api/v1/platform/branches/{result.Value.Id}", result.Value)
-                : Problem(http, StatusCodes.Status400BadRequest, result.Error!.Code, result.Error.Message);
+                : MapPlatformError(http, result.Error!.Code, result.Error.Message);
         });
 
         v1.MapGet("/platform/warehouses", async (HttpContext http, Guid? branchId, PlatformService platform, CancellationToken ct) =>
@@ -458,7 +494,7 @@ public static class PlatformIdentityEndpoints
             var result = await platform.CreateWarehouseAsync(BuildAuditContext(http, principal), req.BranchId, req.Code, req.Name, principal.Username, ct);
             return result.IsSuccess && result.Value is not null
                 ? Results.Created($"/api/v1/platform/warehouses/{result.Value.Id}", result.Value)
-                : Problem(http, StatusCodes.Status400BadRequest, result.Error!.Code, result.Error.Message);
+                : MapPlatformError(http, result.Error!.Code, result.Error.Message);
         });
 
         v1.MapGet("/platform/audit-logs", async (
@@ -491,6 +527,16 @@ public static class PlatformIdentityEndpoints
 
     private static AuditContext BuildAuditContext(HttpContext http, AuthenticatedPrincipal principal) =>
         new(principal.TenantId, principal.UserId, principal.DeviceId.ToString(), http.TraceIdentifier, http.Connection.RemoteIpAddress?.ToString());
+
+    private static IResult MapPlatformError(HttpContext http, string code, string detail)
+    {
+        var status = code.Contains("DUPLICATE", StringComparison.Ordinal)
+            ? StatusCodes.Status409Conflict
+            : code.Contains("NOT_FOUND", StringComparison.Ordinal)
+                ? StatusCodes.Status404NotFound
+                : StatusCodes.Status400BadRequest;
+        return Problem(http, status, code, detail);
+    }
 
     private static IResult Problem(HttpContext http, int statusCode, string code, string detail) =>
         Results.Json(new

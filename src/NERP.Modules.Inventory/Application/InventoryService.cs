@@ -113,11 +113,18 @@ public sealed record StockAdjustmentCommand(
 
 public sealed class InventoryService(IInventoryRepository repository, IClock clock)
 {
-    private readonly ConcurrentDictionary<string, SemaphoreSlim> _balanceLocks = new();
+    private const int ReservationCacheMaxEntries = 4096;
+    private readonly SemaphoreSlim[] _balanceStripes = Enumerable.Range(0, 256).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
     private readonly ConcurrentDictionary<string, StockBalance> _reservationIdempotency = new();
+    private readonly ConcurrentQueue<string> _reservationIdempotencyOrder = new();
 
     public async Task<Result<StockLedgerEntry>> PostReceiptAsync(StockReceiptCommand cmd, CancellationToken ct = default)
     {
+        if (cmd.TenantId == Guid.Empty || cmd.WarehouseId == Guid.Empty || cmd.ProductId == Guid.Empty)
+        {
+            return Result<StockLedgerEntry>.Failure("INV_INVALID_REFERENCE", "TenantId, WarehouseId, and ProductId must be non-empty GUIDs.");
+        }
+
         if (string.IsNullOrWhiteSpace(cmd.IdempotencyKey))
         {
             return Result<StockLedgerEntry>.Failure("INV_IDEMPOTENCY_REQUIRED", "Idempotency-Key is required for stock mutations.");
@@ -139,8 +146,9 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
             return Result<StockLedgerEntry>.Failure("INV_TRACKING_VIOLATION", trackingErr);
         }
 
-        var idemKey = cmd.IdempotencyKey.Trim();
+        var idemKey = IdempotencyKeyHelper.Derive(cmd.IdempotencyKey, string.Empty);
         var lot = NormalizeLot(cmd.LotNo);
+        var normalizedSerial = string.IsNullOrWhiteSpace(cmd.SerialNo) ? null : cmd.SerialNo.Trim().ToUpperInvariant();
         var sem = GetLock(cmd.TenantId, cmd.WarehouseId, cmd.ProductId, lot);
         await sem.WaitAsync(ct);
         try
@@ -158,13 +166,36 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
                     $"Currency mismatch: balance uses {bal.CurrencyCode}, incoming receipt uses {currency}.");
             }
 
+            // BUG-P2-04: Reject conflicting expiry date on an active existing lot (Lot or LotAndExpiry)
+            if (bal.ExpiryDate.HasValue && cmd.ExpiryDate.HasValue
+                && bal.ExpiryDate.Value != cmd.ExpiryDate.Value
+                && bal.OnHandQty > 0m)
+            {
+                return Result<StockLedgerEntry>.Failure("INV_EXPIRY_CONFLICT",
+                    $"Lot '{lot}' already carries active stock with expiry {bal.ExpiryDate.Value:yyyy-MM-dd}; cannot overwrite with {cmd.ExpiryDate.Value:yyyy-MM-dd}.");
+            }
+
+            // BUG-P2-04: Reject duplicate active serial number in same warehouse
+            if (cmd.TrackingRequirement == ItemTrackingRequirement.Serial && normalizedSerial is not null)
+            {
+                var priorEntries = await repository.ListLedgerEntriesAsync(cmd.TenantId, cmd.WarehouseId, cmd.ProductId, ct);
+                var netSerialQty = priorEntries
+                    .Where(e => string.Equals(e.SerialNo, normalizedSerial, StringComparison.OrdinalIgnoreCase))
+                    .Sum(e => e.QtyDelta);
+                if (netSerialQty > 0m)
+                {
+                    return Result<StockLedgerEntry>.Failure("INV_DUPLICATE_SERIAL",
+                        $"Serial number '{normalizedSerial}' is already active on hand in this warehouse.");
+                }
+            }
+
             var totalCost = Math.Round(cmd.Qty * cmd.UnitCost, 4, MidpointRounding.AwayFromZero);
             var newOnHand = bal.OnHandQty + cmd.Qty;
             // BUG-P1-21: Recovering from negative stock must value net positive units at incoming unit cost, not inflated totalCost / newOnHand.
             var newAvgCost = ComputeMovingWeightedAverage(bal.OnHandQty, bal.AvgUnitCost, cmd.Qty, cmd.UnitCost);
 
             var entry = new StockLedgerEntry(
-                Guid.NewGuid(), cmd.TenantId, cmd.WarehouseId, cmd.ProductId, lot, cmd.ExpiryDate, cmd.SerialNo?.Trim(),
+                Guid.NewGuid(), cmd.TenantId, cmd.WarehouseId, cmd.ProductId, lot, cmd.ExpiryDate, normalizedSerial,
                 StockMovementType.Receipt, StockBucket.OnHand, cmd.Qty, cmd.UnitCost, totalCost, currency, cmd.CostingMethod,
                 cmd.SourceDocType ?? "GOODS_RECEIPT", cmd.SourceDocId ?? "MANUAL", null, null, idemKey, cmd.CorrelationId, cmd.Actor, clock.UtcNow);
 
@@ -193,6 +224,11 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
 
     public async Task<Result<StockLedgerEntry>> PostIssueAsync(StockIssueCommand cmd, CancellationToken ct = default)
     {
+        if (cmd.TenantId == Guid.Empty || cmd.WarehouseId == Guid.Empty || cmd.ProductId == Guid.Empty)
+        {
+            return Result<StockLedgerEntry>.Failure("INV_INVALID_REFERENCE", "TenantId, WarehouseId, and ProductId must be non-empty GUIDs.");
+        }
+
         if (string.IsNullOrWhiteSpace(cmd.IdempotencyKey))
         {
             return Result<StockLedgerEntry>.Failure("INV_IDEMPOTENCY_REQUIRED", "Idempotency-Key is required for stock mutations.");
@@ -214,8 +250,9 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
             return Result<StockLedgerEntry>.Failure("INV_TRACKING_VIOLATION", trackingErr);
         }
 
-        var idemKey = cmd.IdempotencyKey.Trim();
+        var idemKey = IdempotencyKeyHelper.Derive(cmd.IdempotencyKey, string.Empty);
         var lot = NormalizeLot(cmd.LotNo);
+        var normalizedSerial = string.IsNullOrWhiteSpace(cmd.SerialNo) ? null : cmd.SerialNo.Trim().ToUpperInvariant();
         var sem = GetLock(cmd.TenantId, cmd.WarehouseId, cmd.ProductId, lot);
         await sem.WaitAsync(ct);
         try
@@ -231,6 +268,20 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
             {
                 return Result<StockLedgerEntry>.Failure("INV_CURRENCY_MISMATCH",
                     $"Currency mismatch: balance uses {bal.CurrencyCode}, issue requested in {currency}.");
+            }
+
+            // BUG-P2-04: Serial-tracked issues must reference an active on-hand serial number unless explicit negative override
+            if (cmd.TrackingRequirement == ItemTrackingRequirement.Serial && normalizedSerial is not null && !cmd.AllowNegativeOverride)
+            {
+                var priorEntries = await repository.ListLedgerEntriesAsync(cmd.TenantId, cmd.WarehouseId, cmd.ProductId, ct);
+                var netSerialQty = priorEntries
+                    .Where(e => string.Equals(e.SerialNo, normalizedSerial, StringComparison.OrdinalIgnoreCase))
+                    .Sum(e => e.QtyDelta);
+                if (netSerialQty < 1m)
+                {
+                    return Result<StockLedgerEntry>.Failure("INV_SERIAL_NOT_AVAILABLE",
+                        $"Serial number '{normalizedSerial}' is not available on hand in this warehouse.");
+                }
             }
 
             // ADR-011: Block negative stock by default; allow only with explicit override permission + reasonCode
@@ -256,7 +307,7 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
             }
 
             var entry = new StockLedgerEntry(
-                Guid.NewGuid(), cmd.TenantId, cmd.WarehouseId, cmd.ProductId, lot, cmd.ExpiryDate ?? bal.ExpiryDate, cmd.SerialNo?.Trim(),
+                Guid.NewGuid(), cmd.TenantId, cmd.WarehouseId, cmd.ProductId, lot, cmd.ExpiryDate ?? bal.ExpiryDate, normalizedSerial,
                 StockMovementType.Issue, StockBucket.OnHand, -cmd.Qty, effectiveUnitCost, -totalCost, bal.CurrencyCode, cmd.CostingMethod,
                 cmd.SourceDocType ?? "DELIVERY_ISSUE", cmd.SourceDocId ?? "MANUAL", null, cmd.ReasonCode?.Trim(), idemKey, cmd.CorrelationId, cmd.Actor, clock.UtcNow);
 
@@ -279,6 +330,11 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
 
     public async Task<Result<StockBalance>> ReserveStockAsync(StockReservationCommand cmd, CancellationToken ct = default)
     {
+        if (cmd.TenantId == Guid.Empty || cmd.WarehouseId == Guid.Empty || cmd.ProductId == Guid.Empty)
+        {
+            return Result<StockBalance>.Failure("INV_INVALID_REFERENCE", "TenantId, WarehouseId, and ProductId must be non-empty GUIDs.");
+        }
+
         if (string.IsNullOrWhiteSpace(cmd.IdempotencyKey))
         {
             return Result<StockBalance>.Failure("INV_IDEMPOTENCY_REQUIRED", "Idempotency-Key is required.");
@@ -289,7 +345,7 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
             return Result<StockBalance>.Failure("INV_INVALID_QUANTITY", "Reservation quantity must be > 0.");
         }
 
-        var idemKey = $"{cmd.TenantId}:RESERVE:{cmd.IdempotencyKey.Trim()}";
+        var idemKey = IdempotencyKeyHelper.Derive($"{cmd.TenantId:N}:RESERVE", cmd.IdempotencyKey);
         var lot = NormalizeLot(cmd.LotNo);
         var sem = GetLock(cmd.TenantId, cmd.WarehouseId, cmd.ProductId, lot);
         await sem.WaitAsync(ct);
@@ -314,7 +370,7 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
                 UpdatedAtUtc = clock.UtcNow
             };
             await repository.SaveBalanceAsync(updated, ct);
-            _reservationIdempotency[idemKey] = updated;
+            CacheReservationResult(idemKey, updated);
             return Result<StockBalance>.Success(updated);
         }
         finally
@@ -325,13 +381,18 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
 
     public async Task<Result<StockBalance>> ReleaseReservationAsync(StockReservationCommand cmd, CancellationToken ct = default)
     {
+        if (cmd.TenantId == Guid.Empty || cmd.WarehouseId == Guid.Empty || cmd.ProductId == Guid.Empty)
+        {
+            return Result<StockBalance>.Failure("INV_INVALID_REFERENCE", "TenantId, WarehouseId, and ProductId must be non-empty GUIDs.");
+        }
+
         if (cmd.Qty <= 0m)
         {
             return Result<StockBalance>.Failure("INV_INVALID_QUANTITY", "Release quantity must be > 0.");
         }
 
         var hasIdem = !string.IsNullOrWhiteSpace(cmd.IdempotencyKey);
-        var idemKey = hasIdem ? $"{cmd.TenantId}:RELEASE:{cmd.IdempotencyKey.Trim()}" : null;
+        var idemKey = hasIdem ? IdempotencyKeyHelper.Derive($"{cmd.TenantId:N}:RELEASE", cmd.IdempotencyKey) : null;
         var lot = NormalizeLot(cmd.LotNo);
         var sem = GetLock(cmd.TenantId, cmd.WarehouseId, cmd.ProductId, lot);
         await sem.WaitAsync(ct);
@@ -357,7 +418,7 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
             await repository.SaveBalanceAsync(updated, ct);
             if (idemKey is not null)
             {
-                _reservationIdempotency[idemKey] = updated;
+                CacheReservationResult(idemKey, updated);
             }
             return Result<StockBalance>.Success(updated);
         }
@@ -369,6 +430,11 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
 
     public async Task<Result<StockTransferRecord>> IssueTransferAsync(TransferIssueCommand cmd, CancellationToken ct = default)
     {
+        if (cmd.TenantId == Guid.Empty || cmd.SourceWarehouseId == Guid.Empty || cmd.DestinationWarehouseId == Guid.Empty || cmd.ProductId == Guid.Empty)
+        {
+            return Result<StockTransferRecord>.Failure("INV_INVALID_REFERENCE", "TenantId, warehouse IDs, and ProductId must be non-empty GUIDs.");
+        }
+
         if (string.IsNullOrWhiteSpace(cmd.IdempotencyKey))
         {
             return Result<StockTransferRecord>.Failure("INV_IDEMPOTENCY_REQUIRED", "Idempotency-Key is required.");
@@ -379,7 +445,7 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
             return Result<StockTransferRecord>.Failure("INV_INVALID_TRANSFER", "Source and destination warehouses must differ and qty must be > 0.");
         }
 
-        var idemKey = cmd.IdempotencyKey.Trim();
+        var idemKey = IdempotencyKeyHelper.Derive(cmd.IdempotencyKey, string.Empty);
         var lot = NormalizeLot(cmd.LotNo);
         var sem = GetLock(cmd.TenantId, cmd.SourceWarehouseId, cmd.ProductId, lot);
         await sem.WaitAsync(ct);
@@ -451,6 +517,11 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
 
     public async Task<Result<StockTransferRecord>> ReceiveTransferAsync(TransferReceiveCommand cmd, CancellationToken ct = default)
     {
+        if (cmd.TenantId == Guid.Empty || cmd.TransferId == Guid.Empty)
+        {
+            return Result<StockTransferRecord>.Failure("INV_INVALID_REFERENCE", "TenantId and TransferId must be non-empty GUIDs.");
+        }
+
         if (string.IsNullOrWhiteSpace(cmd.IdempotencyKey))
         {
             return Result<StockTransferRecord>.Failure("INV_IDEMPOTENCY_REQUIRED", "Idempotency-Key is required.");
@@ -462,13 +533,13 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
             return Result<StockTransferRecord>.Failure("INV_TRANSFER_NOT_FOUND", "Transfer not found in tenant scope.");
         }
 
-        // Acquire both source and destination locks in deterministic order to eliminate double-receive races & deadlocks (BUG-P0-20)
-        var srcKey = LockKey(cmd.TenantId, initial.SourceWarehouseId, initial.ProductId, initial.LotNo);
-        var dstKey = LockKey(cmd.TenantId, initial.DestinationWarehouseId, initial.ProductId, initial.LotNo);
-        var firstKey = string.CompareOrdinal(srcKey, dstKey) <= 0 ? srcKey : dstKey;
-        var secondKey = string.CompareOrdinal(srcKey, dstKey) <= 0 ? dstKey : srcKey;
-        var firstSem = _balanceLocks.GetOrAdd(firstKey, _ => new SemaphoreSlim(1, 1));
-        var secondSem = firstKey == secondKey ? null : _balanceLocks.GetOrAdd(secondKey, _ => new SemaphoreSlim(1, 1));
+        // Acquire source & destination stripes in ascending index order (deadlock-free + zero memory leak, BUG-P0-20 & BUG-P2-07)
+        var srcStripe = StripeIndex(LockKey(cmd.TenantId, initial.SourceWarehouseId, initial.ProductId, initial.LotNo));
+        var dstStripe = StripeIndex(LockKey(cmd.TenantId, initial.DestinationWarehouseId, initial.ProductId, initial.LotNo));
+        var firstIdx = Math.Min(srcStripe, dstStripe);
+        var secondIdx = Math.Max(srcStripe, dstStripe);
+        var firstSem = _balanceStripes[firstIdx];
+        var secondSem = firstIdx == secondIdx ? null : _balanceStripes[secondIdx];
 
         await firstSem.WaitAsync(ct);
         if (secondSem is not null) await secondSem.WaitAsync(ct);
@@ -496,7 +567,7 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
                 return Result<StockTransferRecord>.Failure("INV_SHORTAGE_REASON_REQUIRED", "Shortage reason is mandatory when received quantity is less than issued quantity.");
             }
 
-            var idemKey = cmd.IdempotencyKey.Trim();
+            var idemKey = IdempotencyKeyHelper.Derive(cmd.IdempotencyKey, string.Empty);
             var srcBal = await repository.GetBalanceAsync(cmd.TenantId, transfer.SourceWarehouseId, transfer.ProductId, transfer.LotNo, ct);
             var destBal = cmd.ReceivedQty > 0m
                 ? await GetOrCreateBalanceAsync(cmd.TenantId, transfer.DestinationWarehouseId, transfer.ProductId, transfer.LotNo, srcBal?.ExpiryDate, transfer.CurrencyCode, ct)
@@ -557,7 +628,7 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
                 var shortageEntry = new StockLedgerEntry(
                     Guid.NewGuid(), cmd.TenantId, transfer.DestinationWarehouseId, transfer.ProductId, transfer.LotNo, expiryDate, null,
                     StockMovementType.TransferShortage, StockBucket.InTransit, -shortageQty, transfer.UnitCost, -shortageCost, transfer.CurrencyCode, costingMethod,
-                    "STOCK_TRANSFER_SHORTAGE", transfer.Id.ToString(), null, cmd.ShortageReason?.Trim(), $"{idemKey}:shortage", cmd.CorrelationId, cmd.Actor, clock.UtcNow);
+                    "STOCK_TRANSFER_SHORTAGE", transfer.Id.ToString(), null, cmd.ShortageReason?.Trim(), IdempotencyKeyHelper.Derive(idemKey, "shortage"), cmd.CorrelationId, cmd.Actor, clock.UtcNow);
 
                 await repository.AppendLedgerEntryAsync(shortageEntry, ct);
                 await EmitStockOutboxAsync(shortageEntry, ct);
@@ -585,6 +656,11 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
 
     public async Task<Result<StockLedgerEntry>> PostAdjustmentAsync(StockAdjustmentCommand cmd, CancellationToken ct = default)
     {
+        if (cmd.TenantId == Guid.Empty || cmd.WarehouseId == Guid.Empty || cmd.ProductId == Guid.Empty)
+        {
+            return Result<StockLedgerEntry>.Failure("INV_INVALID_REFERENCE", "TenantId, WarehouseId, and ProductId must be non-empty GUIDs.");
+        }
+
         if (string.IsNullOrWhiteSpace(cmd.IdempotencyKey) || string.IsNullOrWhiteSpace(cmd.ReasonCode) || cmd.QtyDelta == 0m)
         {
             return Result<StockLedgerEntry>.Failure("INV_INVALID_ADJUSTMENT", "Idempotency-Key, reasonCode, and non-zero qtyDelta are required.");
@@ -605,7 +681,7 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
             return Result<StockLedgerEntry>.Failure("INV_INVALID_CURRENCY", "Currency code must be a 3-letter ISO-4217 code.");
         }
 
-        var idemKey = cmd.IdempotencyKey.Trim();
+        var idemKey = IdempotencyKeyHelper.Derive(cmd.IdempotencyKey, string.Empty);
         var lot = NormalizeLot(cmd.LotNo);
         var sem = GetLock(cmd.TenantId, cmd.WarehouseId, cmd.ProductId, lot);
         await sem.WaitAsync(ct);
@@ -705,12 +781,17 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
         string actor,
         CancellationToken ct = default)
     {
+        if (tenantId == Guid.Empty || entryId == Guid.Empty)
+        {
+            return Result<StockLedgerEntry>.Failure("INV_INVALID_REFERENCE", "TenantId and EntryId must be non-empty GUIDs.");
+        }
+
         if (string.IsNullOrWhiteSpace(idempotencyKey) || string.IsNullOrWhiteSpace(reasonCode))
         {
             return Result<StockLedgerEntry>.Failure("INV_INVALID_REVERSAL", "Idempotency-Key and reasonCode are required.");
         }
 
-        var idemKey = idempotencyKey.Trim();
+        var idemKey = IdempotencyKeyHelper.Derive(idempotencyKey, string.Empty);
         var original = await repository.GetLedgerEntryByIdAsync(tenantId, entryId, ct);
         if (original is null)
         {
@@ -814,6 +895,7 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
         var lastCosted = entries
             .Where(e => (string.IsNullOrEmpty(lot) || e.LotNo == lot) && e.UnitCost > 0m)
             .OrderByDescending(e => e.OccurredAtUtc)
+            .ThenByDescending(e => e.Id)
             .FirstOrDefault();
         if (lastCosted is not null)
         {
@@ -834,10 +916,29 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
         var ledgerDamaged = entries.Where(e => e.Bucket == StockBucket.Damaged).Sum(e => e.QtyDelta);
         var projDamaged = balances.Sum(b => b.DamagedQty);
 
+        // BUG-P2-04: Reconcile per lot individually so opposing lot errors (+5 Lot A, -5 Lot B) never cancel out.
+        var allLots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var e in entries) allLots.Add(NormalizeLot(e.LotNo));
+        foreach (var b in balances) allLots.Add(NormalizeLot(b.LotNo));
+
+        var allLotsMatch = true;
+        foreach (var lot in allLots)
+        {
+            var lotLedgerOnHand = entries.Where(e => e.Bucket == StockBucket.OnHand && string.Equals(NormalizeLot(e.LotNo), lot, StringComparison.OrdinalIgnoreCase)).Sum(e => e.QtyDelta);
+            var lotProjOnHand = balances.Where(b => string.Equals(NormalizeLot(b.LotNo), lot, StringComparison.OrdinalIgnoreCase)).Sum(b => b.OnHandQty);
+            var lotLedgerDamaged = entries.Where(e => e.Bucket == StockBucket.Damaged && string.Equals(NormalizeLot(e.LotNo), lot, StringComparison.OrdinalIgnoreCase)).Sum(e => e.QtyDelta);
+            var lotProjDamaged = balances.Where(b => string.Equals(NormalizeLot(b.LotNo), lot, StringComparison.OrdinalIgnoreCase)).Sum(b => b.DamagedQty);
+            if (lotLedgerOnHand != lotProjOnHand || lotLedgerDamaged != lotProjDamaged)
+            {
+                allLotsMatch = false;
+                break;
+            }
+        }
+
         return new StockReconciliationReport(
             tenantId, warehouseId, productId,
             ledgerOnHand, projOnHand, ledgerDamaged, projDamaged,
-            ledgerOnHand == projOnHand && ledgerDamaged == projDamaged,
+            allLotsMatch && ledgerOnHand == projOnHand && ledgerDamaged == projDamaged,
             clock.UtcNow);
     }
 
@@ -849,6 +950,22 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
 
     public Task<IReadOnlyList<OutboxMessage>> ListOutboxAsync(Guid tenantId, CancellationToken ct = default) =>
         repository.ListOutboxMessagesAsync(tenantId, ct);
+
+    private void CacheReservationResult(string key, StockBalance balance)
+    {
+        if (_reservationIdempotency.TryAdd(key, balance))
+        {
+            _reservationIdempotencyOrder.Enqueue(key);
+            while (_reservationIdempotency.Count > ReservationCacheMaxEntries && _reservationIdempotencyOrder.TryDequeue(out var oldest))
+            {
+                _reservationIdempotency.TryRemove(oldest, out _);
+            }
+        }
+        else
+        {
+            _reservationIdempotency[key] = balance;
+        }
+    }
 
     private async Task<(decimal TotalCost, decimal UnitCost)> ConsumeFifoLayersAsync(
         Guid tenantId, Guid warehouseId, Guid productId, string lotNo, decimal qtyToConsume, decimal fallbackUnitCost, CancellationToken ct)
@@ -967,8 +1084,11 @@ public sealed class InventoryService(IInventoryRepository repository, IClock clo
     private static string LockKey(Guid tenantId, Guid warehouseId, Guid productId, string lotNo) =>
         $"{tenantId}:{warehouseId}:{productId}:{lotNo}";
 
+    private int StripeIndex(string key) =>
+        (int)((uint)StringComparer.Ordinal.GetHashCode(key) % (uint)_balanceStripes.Length);
+
     private SemaphoreSlim GetLock(Guid tenantId, Guid warehouseId, Guid productId, string lotNo) =>
-        _balanceLocks.GetOrAdd(LockKey(tenantId, warehouseId, productId, lotNo), _ => new SemaphoreSlim(1, 1));
+        _balanceStripes[StripeIndex(LockKey(tenantId, warehouseId, productId, lotNo))];
 
     private static string NormalizeLot(string? lotNo) => string.IsNullOrWhiteSpace(lotNo) ? string.Empty : lotNo.Trim().ToUpperInvariant();
 

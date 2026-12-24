@@ -32,7 +32,7 @@ public static class DefaultServerProfiles
     [
         new("Production", "https://api.nerp.local"),
         new("Staging / UAT", "https://staging-api.nerp.local"),
-        new("Localhost Dev", "http://localhost:5000"),
-        new("Custom URL", "http://localhost:5000", IsCustom: true)
+        new("Localhost Dev", "http://localhost:8080"),
+        new("Custom URL", "http://localhost:8080", IsCustom: true)
     ];
 }

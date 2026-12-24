@@ -10,4 +10,6 @@
     <SolidColorBrush x:Key="BorderBrush" Color="#CBD5E1" />
     <SolidColorBrush x:Key="ErrorBannerBrush" Color="#FEE2E2" />
     <SolidColorBrush x:Key="ErrorTextBrush" Color="#991B1B" />
+    <SolidColorBrush x:Key="OverlayScrimBrush" Color="#AA0F172A" />
+    <SolidColorBrush x:Key="ModalScrimStrongBrush" Color="#CC0F172A" />
 </ResourceDictionary>

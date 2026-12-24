@@ -145,6 +145,9 @@ public static class Program
         RunCheck("DB-004: Wave 4 DB-2 12/12 Direct Relational PostgreSQL Repos (0 JSONB Stores) + Migration 005 Composite FKs/Indexes/Append-Only Grants + Injection-Safe Npgsql Builder", CheckWave4Db2RelationalParityContract);
         RunCheck("DEPLOY-001: Wave 4 Production Infra Hardening (Atomic WAL wal-init, Loopback PG 5432, SQL-Safe Init Role, No ./src Mount, Caddy Limits/Routes, Clean V3 Overrides & /sha1 Signing)", CheckWave4DeployAndInfraHardeningContract);
         RunCheck("SFA-002: Wave 4 Android SFA Kotlin Hardening (Money JsonObject Parser, Fail-Closed Integer Enum Non-LWW, JWT Refresh, 401 WorkManager Cancel, Multi-Line Cart & Gradle CI)", CheckWave4AndroidSfaHardeningContract);
+        await RunAsyncCheck("POL-001: Wave 5 Core Polish (IdempotencyKeyHelper SHA-256, CorrelationId Regex, Platform/IAM/MasterData RFC 4180 CSV & UOM Convert, Inventory Serial/Expiry/Per-Lot Reconcile, Quotation Price Lock & Zero SO Sequence Burn)", CheckWave5CorePolishAsync);
+        await RunAsyncCheck("POL-002: Wave 5 Finance/Ops/Webhook Polish (AP Overdraft Guard 409, Period Lock & No-Op Version Stability, CostCenter GET, PartialRejected Recipient, 0-IDR Faktur Guard, Outbound Dedupe & Inbound Live HMAC)", CheckWave5FinanceOpsWebhookPolishAsync);
+        await RunAsyncCheck("POL-003: Wave 5 Desktop, XAML Theme Tokens, CWD-Safe Scripts & V3 Deploy Docs (Port 8080, ClientConfigStore LastError, IsDirty Close Guard, 0 Hardcoded Hex Brushes, ISCC Check, HSTS Warning & CI CVE Gate)", CheckWave5DesktopScriptsAndHygieneAsync);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -3476,7 +3479,7 @@ public static class Program
             AssertTrue(arDenied.StatusCode == HttpStatusCode.Forbidden, $"AR-only clerk must be denied 403 settling AP bill, got {(int)arDenied.StatusCode}");
         }
 
-        using (var apOk = await host.Client.SendAsync(host.AuthPost("/api/v1/finance/settlements", apTok.AccessToken, new { subledgerDocumentId = billId, cashBankAccountId = cbId, amount = 500_000m, postingDateUtc = now, idempotencyKey = "settle-ap-ok" })))
+        using (var apOk = await host.Client.SendAsync(host.AuthPost("/api/v1/finance/settlements", apTok.AccessToken, new { subledgerDocumentId = billId, cashBankAccountId = cbId, amount = 500_000m, postingDateUtc = now, idempotencyKey = "settle-ap-ok", allowOverdraft = true })))
         {
             AssertTrue(apOk.StatusCode == HttpStatusCode.Created, $"BUG-P1-15: AP-only clerk must be allowed (201) to settle AP bill, got {(int)apOk.StatusCode}");
         }
@@ -4983,6 +4986,466 @@ public static class Program
             "BUG-P1-42 regression: Android SFA missing JWT refresh, 401 WorkManager cancel, product picker/cart, Room MIGRATION_1_2, Gradle wrapper, or CI job.");
     }
 
+    private static async Task CheckWave5CorePolishAsync()
+    {
+        // 1) IdempotencyKeyHelper.Derive deterministic SHA-256 <= 128 chars
+        var longBase = new string('K', 200);
+        var d1 = IdempotencyKeyHelper.Derive(longBase, "line-01");
+        var d1Repeat = IdempotencyKeyHelper.Derive(longBase, "line-01");
+        var d2 = IdempotencyKeyHelper.Derive(longBase, "line-02");
+        AssertTrue(d1.Length <= 128 && d1 == d1Repeat && d1 != d2,
+            $"IdempotencyKeyHelper.Derive failed: len={d1.Length}, eq={d1 == d1Repeat}, diff={d1 != d2}");
+
+        // 2) CorrelationIdMiddleware.SanitizeCorrelationId regex guard
+        AssertTrue(NERP.Api.Middleware.CorrelationIdMiddleware.SanitizeCorrelationId("req.id_2026-01") == "req.id_2026-01",
+            "Valid correlation ID should be preserved.");
+        var sanitizedBad = NERP.Api.Middleware.CorrelationIdMiddleware.SanitizeCorrelationId("bad<script>header");
+        var sanitizedLong = NERP.Api.Middleware.CorrelationIdMiddleware.SanitizeCorrelationId(new string('A', 140));
+        AssertTrue(sanitizedBad != "bad<script>header" && sanitizedBad.Length is >= 1 and <= 128 && !sanitizedBad.Contains('<'),
+            $"Invalid correlation ID was not sanitized: {sanitizedBad}");
+        AssertTrue(sanitizedLong.Length is >= 1 and <= 128, "Overlong correlation ID was not replaced.");
+
+        await using var host = await TestApiHost.StartAsync();
+
+        // 3) Version parity across /health and /api/v1/system/info (3.1.1, zero 3.0.0-rc.1 drift)
+        using (var healthReq = new HttpRequestMessage(HttpMethod.Get, "/health"))
+        {
+            healthReq.Headers.Add("X-Correlation-Id", "bad<>corr-header");
+            using var healthResp = await host.Client.SendAsync(healthReq);
+            AssertTrue(healthResp.StatusCode == HttpStatusCode.OK, "/health failed.");
+            var echoedCorr = healthResp.Headers.GetValues("X-Correlation-Id").First();
+            AssertTrue(echoedCorr != "bad<>corr-header" && !echoedCorr.Contains('<'), $"Unsanitized X-Correlation-Id echoed: {echoedCorr}");
+            var hJson = await healthResp.Content.ReadFromJsonAsync<JsonElement>();
+            AssertTrue(hJson.GetProperty("version").GetString() == "3.1.1", $"Expected /health version 3.1.1, got {hJson}");
+        }
+        using (var infoResp = await host.Client.GetAsync("/api/v1/system/info"))
+        {
+            var iJson = await infoResp.Content.ReadFromJsonAsync<JsonElement>();
+            AssertTrue(iJson.GetProperty("version").GetString() == "3.1.1", $"Expected /system/info version 3.1.1, got {iJson}");
+        }
+
+        // 4) Platform duplicate/Guid.Empty guards + IAM audit logs + timing-safe unknown login + concurrent device upsert
+        var tenantId = await host.ProvisionTenantAsync("POLW5", "PT Wave 5 Polish", "admin", "admin@polw5.test", "AdminStrong#2026!");
+        var admin = await host.LoginAsync("POLW5", "admin", "AdminStrong#2026!", "dev-pol5", "Admin PC");
+
+        var leId = await host.PostAndGetIdAsync("/api/v1/platform/legal-entities", admin.AccessToken, new { code = "LEW5", name = "PT Polish 1", taxId = "01.111.222.3-444.000", baseCurrencyCode = "IDR" });
+        using (var dupLe = await host.Client.SendAsync(host.AuthPost("/api/v1/platform/legal-entities", admin.AccessToken, new { code = "lew5", name = "Duplicate Case", taxId = (string?)null, baseCurrencyCode = "IDR" })))
+        {
+            AssertTrue(dupLe.StatusCode == HttpStatusCode.Conflict, $"Duplicate LegalEntity code must return 409, got {(int)dupLe.StatusCode}");
+        }
+        using (var emptyBr = await host.Client.SendAsync(host.AuthPost("/api/v1/platform/branches", admin.AccessToken, new { legalEntityId = Guid.Empty, code = "BR0", name = "Bad Branch", timeZoneId = "Asia/Jakarta" })))
+        {
+            AssertTrue(emptyBr.StatusCode == HttpStatusCode.BadRequest, $"Branch with Guid.Empty LE must return 400, got {(int)emptyBr.StatusCode}");
+        }
+        var brId = await host.PostAndGetIdAsync("/api/v1/platform/branches", admin.AccessToken, new { legalEntityId = leId, code = "BR1", name = "Cabang 1", timeZoneId = "Asia/Jakarta" });
+        var whId = await host.PostAndGetIdAsync("/api/v1/platform/warehouses", admin.AccessToken, new { branchId = brId, code = "WH1", name = "Gudang 1" });
+        using (var dupWh = await host.Client.SendAsync(host.AuthPost("/api/v1/platform/warehouses", admin.AccessToken, new { branchId = brId, code = "wh1", name = "Dup WH" })))
+        {
+            AssertTrue(dupWh.StatusCode == HttpStatusCode.Conflict, $"Duplicate Warehouse code must return 409, got {(int)dupWh.StatusCode}");
+        }
+
+        // IAM: unknown user login returns 401 cleanly (timing-safe dummy PBKDF2) & concurrent device upsert deduplicates cleanly
+        using (var badLogin = await host.Client.PostAsJsonAsync("/api/v1/auth/login", new { tenantCode = "POLW5", username = "no_such_user", password = "WrongPassword#123", deviceKey = "dev-x", deviceName = "X" }))
+        {
+            AssertTrue(badLogin.StatusCode == HttpStatusCode.Unauthorized, $"Unknown user login must return 401, got {(int)badLogin.StatusCode}");
+        }
+        var parallelLogins = await Task.WhenAll(Enumerable.Range(0, 5)
+            .Select(_ => host.LoginAsync("POLW5", "admin", "AdminStrong#2026!", "dev-race-shared", "Race PC")));
+        AssertTrue(parallelLogins.Select(x => x.DeviceId).Distinct().Count() == 1,
+            "Concurrent login on same deviceKey produced duplicate DeviceIds.");
+
+        // IAM audit logs on user creation & password change
+        using (var createUsr = await host.Client.SendAsync(host.AuthPost("/api/v1/iam/users", admin.AccessToken, new { username = "clerk_w5", email = "clerk@polw5.test", password = "ClerkInit#2026!", roleCode = "CLERK_W5", permissions = new[] { PermissionCodes.MasterDataRead } })))
+        {
+            AssertTrue(createUsr.StatusCode == HttpStatusCode.Created, $"Create user failed: {(int)createUsr.StatusCode}");
+        }
+        var clerkTok = await host.LoginAsync("POLW5", "clerk_w5", "ClerkInit#2026!", "dev-clerk", "Clerk PC");
+        using (var chgPw = await host.Client.SendAsync(host.AuthPost("/api/v1/auth/change-password", clerkTok.AccessToken, new { currentPassword = "ClerkInit#2026!", newPassword = "ClerkNew#2026!!" })))
+        {
+            AssertTrue(chgPw.StatusCode == HttpStatusCode.OK, $"Change password failed: {(int)chgPw.StatusCode}");
+        }
+        using (var auditResp = await host.Client.SendAsync(host.AuthGet("/api/v1/platform/audit-logs?limit=100", admin.AccessToken)))
+        {
+            var logs = await auditResp.Content.ReadFromJsonAsync<JsonElement>();
+            var actions = logs.EnumerateArray().Select(e => e.GetProperty("action").GetString()).ToHashSet(StringComparer.Ordinal);
+            AssertTrue(actions.Contains("iam.user.created") && actions.Contains("iam.password.changed"),
+                $"Missing IAM audit logs; actions found: {string.Join(", ", actions)}");
+        }
+
+        // 5) MasterData: UOM convert endpoint + RFC 4180 CSV parser (quoted commas, escaped "", exact physical line number)
+        var pcsId = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", admin.AccessToken, new { code = "PCS", name = "Pieces" });
+        var boxId = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", admin.AccessToken, new { code = "BOX", name = "Box 12" });
+        var catId = await host.PostAndGetIdAsync("/api/v1/masterdata/categories", admin.AccessToken, new { code = "CAT1", name = "General" });
+        var brdId = await host.PostAndGetIdAsync("/api/v1/masterdata/brands", admin.AccessToken, new { code = "BRD1", name = "NERP" });
+        var prodId = await host.PostAndGetIdAsync("/api/v1/masterdata/products", admin.AccessToken, new { sku = "SKU-BASE", name = "Base Item", categoryId = catId, brandId = brdId, baseUomId = pcsId, trackingMode = NERP.Modules.MasterData.Domain.ProductTrackingMode.Lot, taxClassCode = "PPN11" });
+        using (var convCreate = await host.Client.SendAsync(host.AuthPost($"/api/v1/masterdata/products/{prodId}/conversions", admin.AccessToken, new { fromUomId = boxId, toUomId = pcsId, factor = 12m })))
+        {
+            AssertTrue(convCreate.StatusCode == HttpStatusCode.Created, "Create conversion failed.");
+        }
+        using (var convGet = await host.Client.SendAsync(host.AuthGet($"/api/v1/masterdata/products/{prodId}/convert?qty=3&fromUomId={boxId}&toUomId={pcsId}", admin.AccessToken)))
+        {
+            AssertTrue(convGet.StatusCode == HttpStatusCode.OK, $"GET /convert failed: {(int)convGet.StatusCode}");
+            var cJson = await convGet.Content.ReadFromJsonAsync<JsonElement>();
+            AssertTrue(cJson.GetProperty("convertedQty").GetDecimal() == 36m, $"Expected 36 convertedQty, got {cJson}");
+        }
+
+        var csv = "sku,name,category_code,brand_code,base_uom_code,barcode\n\nSKU-Q1,\"Widget, \"\"Pro\"\" Edition\",CAT1,BRD1,PCS,89990001\nSKU-BAD,\"Unclosed Quote,CAT1,BRD1,PCS";
+        using (var csvResp = await host.Client.SendAsync(host.AuthPost("/api/v1/masterdata/products/import-csv", admin.AccessToken, new { csvContent = csv })))
+        {
+            AssertTrue(csvResp.StatusCode == HttpStatusCode.OK, "CSV import failed.");
+            var sum = await csvResp.Content.ReadFromJsonAsync<JsonElement>();
+            AssertTrue(sum.GetProperty("importedCount").GetInt32() == 1 && sum.GetProperty("errorCount").GetInt32() == 1,
+                $"RFC 4180 CSV summary unexpected: {sum}");
+            var errRow = sum.GetProperty("errors")[0].GetProperty("rowNumber").GetInt32();
+            AssertTrue(errRow == 4, $"Expected exact physical line 4 for unclosed quote after blank line, got {errRow}");
+        }
+        using (var prodListResp = await host.Client.SendAsync(host.AuthGet("/api/v1/masterdata/products", admin.AccessToken)))
+        {
+            var prods = await prodListResp.Content.ReadFromJsonAsync<JsonElement>();
+            var importedProd = prods.EnumerateArray().FirstOrDefault(p => p.GetProperty("sku").GetString() == "SKU-Q1");
+            AssertTrue(importedProd.ValueKind != JsonValueKind.Undefined && importedProd.GetProperty("name").GetString() == "Widget, \"Pro\" Edition",
+                $"RFC 4180 quoted/escaped product name mismatch: {importedProd}");
+        }
+
+        // 6) Inventory: active-lot expiry conflict (409), serial tracking duplicate/unavailable (409), and per-lot ReconcileAsync
+        using (var r1 = await host.Client.SendAsync(host.AuthPost("/api/v1/inventory/receipts", admin.AccessToken, new { warehouseId = whId, productId = prodId, qty = 50m, unitCost = 10_000m, currencyCode = "IDR", trackingRequirement = ItemTrackingRequirement.Lot, lotNo = "LOT-EX1", expiryDate = "2027-01-15", idempotencyKey = "rcpt-exp-1" })))
+        {
+            AssertTrue(r1.StatusCode == HttpStatusCode.Created, $"Lot receipt 1 failed: {(int)r1.StatusCode}");
+        }
+        using (var rConflict = await host.Client.SendAsync(host.AuthPost("/api/v1/inventory/receipts", admin.AccessToken, new { warehouseId = whId, productId = prodId, qty = 5m, unitCost = 10_000m, currencyCode = "IDR", trackingRequirement = ItemTrackingRequirement.Lot, lotNo = "LOT-EX1", expiryDate = "2027-06-30", idempotencyKey = "rcpt-exp-2" })))
+        {
+            AssertTrue(rConflict.StatusCode == HttpStatusCode.Conflict, $"Active lot with conflicting expiry must return 409, got {(int)rConflict.StatusCode}");
+        }
+
+        var serProdId = await host.PostAndGetIdAsync("/api/v1/masterdata/products", admin.AccessToken, new { sku = "SKU-SER", name = "Serial Unit", categoryId = catId, brandId = brdId, baseUomId = pcsId, trackingMode = NERP.Modules.MasterData.Domain.ProductTrackingMode.Serial, taxClassCode = "PPN11" });
+        using (var s1 = await host.Client.SendAsync(host.AuthPost("/api/v1/inventory/receipts", admin.AccessToken, new { warehouseId = whId, productId = serProdId, qty = 1m, unitCost = 500_000m, currencyCode = "IDR", trackingRequirement = ItemTrackingRequirement.Serial, serialNo = "SN-POL-001", idempotencyKey = "rcpt-ser-1" })))
+        {
+            AssertTrue(s1.StatusCode == HttpStatusCode.Created, $"Serial receipt failed: {(int)s1.StatusCode}");
+        }
+        using (var sDup = await host.Client.SendAsync(host.AuthPost("/api/v1/inventory/receipts", admin.AccessToken, new { warehouseId = whId, productId = serProdId, qty = 1m, unitCost = 500_000m, currencyCode = "IDR", trackingRequirement = ItemTrackingRequirement.Serial, serialNo = "SN-POL-001", idempotencyKey = "rcpt-ser-2" })))
+        {
+            AssertTrue(sDup.StatusCode == HttpStatusCode.Conflict, $"Duplicate active serial receipt must return 409, got {(int)sDup.StatusCode}");
+        }
+        using (var sMiss = await host.Client.SendAsync(host.AuthPost("/api/v1/inventory/issues", admin.AccessToken, new { warehouseId = whId, productId = serProdId, qty = 1m, currencyCode = "IDR", trackingRequirement = ItemTrackingRequirement.Serial, serialNo = "SN-UNKNOWN", idempotencyKey = "iss-ser-miss" })))
+        {
+            AssertTrue(sMiss.StatusCode == HttpStatusCode.Conflict, $"Issuing unavailable serial must return 409, got {(int)sMiss.StatusCode}");
+        }
+
+        // Direct per-lot ReconcileAsync verification (opposing discrepancies across LOT-A and LOT-B cannot cancel out)
+        var invRepo = new NERP.Modules.Inventory.Infrastructure.InMemoryInventoryRepository();
+        var invSvc = new InventoryService(invRepo, new SystemClock());
+        var tRec = Guid.NewGuid();
+        var whRec = Guid.NewGuid();
+        var prRec = Guid.NewGuid();
+        await invSvc.PostReceiptAsync(new StockReceiptCommand(tRec, whRec, prRec, 10m, 1000m, "IDR", CostingMethod.MovingWeightedAverage, ItemTrackingRequirement.Lot, "LOT-A", null, null, "GRN", "1", "rec-a", "c1", "u1"));
+        await invSvc.PostReceiptAsync(new StockReceiptCommand(tRec, whRec, prRec, 10m, 1000m, "IDR", CostingMethod.MovingWeightedAverage, ItemTrackingRequirement.Lot, "LOT-B", null, null, "GRN", "2", "rec-b", "c2", "u1"));
+        var balA = (await invRepo.GetBalanceAsync(tRec, whRec, prRec, "LOT-A"))!;
+        var balB = (await invRepo.GetBalanceAsync(tRec, whRec, prRec, "LOT-B"))!;
+        // Tamper LOT-A +5 and LOT-B -5 so total sums still match 20, proving per-lot ReconcileAsync catches it!
+        await invRepo.SaveBalanceAsync(balA with { OnHandQty = 15m });
+        await invRepo.SaveBalanceAsync(balB with { OnHandQty = 5m });
+        var recon = await invSvc.ReconcileAsync(tRec, whRec, prRec);
+        AssertTrue(!recon.IsBalanced, "Per-lot ReconcileAsync must NOT cancel opposing +5 / -5 lot discrepancies.");
+
+        // 7) Sales: Quotation price lock, zero SO sequence burn on invalid customer, initial Version == 0, policy GET + PUT beforeJson
+        var custId = await host.PostAndGetIdAsync("/api/v1/masterdata/customers", admin.AccessToken, new { code = "C-POL5", name = "Toko Polish", taxId = "02.111.222.3-444.000", territoryCode = "JKT", creditLimitAmount = 50_000_000m, currencyCode = "IDR", paymentTermsDays = 30 });
+        var plId = await host.PostAndGetIdAsync("/api/v1/masterdata/price-lists", admin.AccessToken, new { code = "PL-POL5", name = "Standard", currencyCode = "IDR", isDefault = true });
+        using (var pi1 = await host.Client.SendAsync(host.AuthPost($"/api/v1/masterdata/price-lists/{plId}/items", admin.AccessToken, new { productId = prodId, uomId = pcsId, unitPrice = 100_000m, validFromUtc = DateTimeOffset.UtcNow.AddDays(-10) })))
+        {
+            AssertTrue(pi1.StatusCode == HttpStatusCode.Created, "Price list item 1 failed.");
+        }
+
+        // Rejected SO with nonexistent customer must NOT burn SO sequence 000001
+        using (var badSo = await host.Client.SendAsync(host.AuthPost("/api/v1/sales/orders", admin.AccessToken, new { legalEntityId = leId, branchId = brId, warehouseId = whId, customerId = Guid.NewGuid(), priceListId = plId, taxRateOverride = (decimal?)null, lines = new[] { new { productId = prodId, qty = 1m, discountPercent = 0m, lotNo = "LOT-EX1" } } })))
+        {
+            AssertTrue(badSo.StatusCode == HttpStatusCode.NotFound || badSo.StatusCode == HttpStatusCode.BadRequest, $"Invalid customer SO must fail, got {(int)badSo.StatusCode}");
+        }
+
+        // Create Quotation at 100_000, then raise PriceList to 150_000, convert Quotation -> SO must lock 100_000, docNo ends with -000001, Version == 0
+        var sqId = await host.PostAndGetIdAsync("/api/v1/sales/quotations", admin.AccessToken, new { legalEntityId = leId, branchId = brId, warehouseId = whId, customerId = custId, priceListId = plId, validUntilUtc = DateTimeOffset.UtcNow.AddDays(7), taxRateOverride = (decimal?)null, lines = new[] { new { productId = prodId, qty = 2m, discountPercent = 0m, lotNo = "LOT-EX1" } } });
+        using (var pi2 = await host.Client.SendAsync(host.AuthPost($"/api/v1/masterdata/price-lists/{plId}/items", admin.AccessToken, new { productId = prodId, uomId = pcsId, unitPrice = 150_000m, validFromUtc = DateTimeOffset.UtcNow.AddSeconds(-1) })))
+        {
+            AssertTrue(pi2.StatusCode == HttpStatusCode.Created, "Price list item 2 failed.");
+        }
+        using (var convSo = await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/quotations/{sqId}/convert", admin.AccessToken, new { })))
+        {
+            AssertTrue(convSo.StatusCode == HttpStatusCode.Created, $"Convert quotation failed: {(int)convSo.StatusCode}");
+            var soJson = await convSo.Content.ReadFromJsonAsync<JsonElement>();
+            AssertTrue(soJson.GetProperty("docNumber").GetString()!.EndsWith("-000001", StringComparison.Ordinal),
+                $"SO sequence burned on rejected order! Got {soJson.GetProperty("docNumber").GetString()}");
+            AssertTrue(soJson.GetProperty("version").GetInt32() == 0,
+                $"Initial SalesOrder Version must be 0, got {soJson.GetProperty("version").GetInt32()}");
+            var lockedUnitPrice = soJson.GetProperty("lines")[0].GetProperty("unitPrice").GetDecimal();
+            AssertTrue(lockedUnitPrice == 100_000m,
+                $"Quotation conversion must lock quoted UnitPrice 100_000, got {lockedUnitPrice}");
+        }
+
+        // Policy GET endpoints + PUT beforeJson audit
+        using (var procPolGet = await host.Client.SendAsync(host.AuthGet($"/api/v1/procurement/policy?legalEntityId={leId}", admin.AccessToken)))
+            AssertTrue(procPolGet.StatusCode == HttpStatusCode.OK, $"GET /procurement/policy failed: {(int)procPolGet.StatusCode}");
+        using (var salesPolGet = await host.Client.SendAsync(host.AuthGet($"/api/v1/sales/policy?legalEntityId={leId}", admin.AccessToken)))
+            AssertTrue(salesPolGet.StatusCode == HttpStatusCode.OK, $"GET /sales/policy failed: {(int)salesPolGet.StatusCode}");
+        using (var salesPolPut = await host.Client.SendAsync(host.AuthPut("/api/v1/sales/policy", admin.AccessToken, new { legalEntityId = leId, maxDiscountPercent = 12m, defaultTaxRatePercent = 11m, currencyCode = "IDR" })))
+            AssertTrue(salesPolPut.StatusCode == HttpStatusCode.OK, $"PUT /sales/policy failed: {(int)salesPolPut.StatusCode}");
+        using (var polAudit = await host.Client.SendAsync(host.AuthGet("/api/v1/platform/audit-logs?action=sales.policy.updated", admin.AccessToken)))
+        {
+            var rows = await polAudit.Content.ReadFromJsonAsync<JsonElement>();
+            AssertTrue(rows.GetArrayLength() >= 1 && !string.IsNullOrWhiteSpace(rows[0].GetProperty("beforeJson").GetString()),
+                "sales.policy.updated audit log missing beforeJson.");
+        }
+    }
+
+    private static async Task CheckWave5FinanceOpsWebhookPolishAsync()
+    {
+        const string inboundSecret = "wave5-inbound-hmac-secret-2026-prod";
+        await using var host = await TestApiHost.StartAsync(extraArgs: ["--Nerp:Integrations:InboundSigningSecret", inboundSecret]);
+
+        await host.ProvisionTenantAsync("POLW5B", "PT Wave 5 Finance", "admin", "admin@polw5b.test", "AdminStrong#2026!");
+        var admin = await host.LoginAsync("POLW5B", "admin", "AdminStrong#2026!", "dev-pol5b", "Admin PC");
+
+        var leId = await host.PostAndGetIdAsync("/api/v1/platform/legal-entities", admin.AccessToken, new { code = "LEF5", name = "PT Fin 5", taxId = (string?)null, baseCurrencyCode = "IDR" });
+        var brId = await host.PostAndGetIdAsync("/api/v1/platform/branches", admin.AccessToken, new { legalEntityId = leId, code = "BRF5", name = "Cabang F5", timeZoneId = "Asia/Jakarta" });
+        var whId = await host.PostAndGetIdAsync("/api/v1/platform/warehouses", admin.AccessToken, new { branchId = brId, code = "WHF5", name = "Gudang F5" });
+
+        // 1) Finance: GET /cost-centers, AP Overdraft default 409 + explicit override 201, Period idempotent close + LockPeriod lifecycle
+        var ccId = await host.PostAndGetIdAsync("/api/v1/finance/cost-centers", admin.AccessToken, new { legalEntityId = leId, code = "CC-OPS", name = "Operations" });
+        using (var ccGet = await host.Client.SendAsync(host.AuthGet($"/api/v1/finance/cost-centers?legalEntityId={leId}", admin.AccessToken)))
+        {
+            AssertTrue(ccGet.StatusCode == HttpStatusCode.OK, $"GET /finance/cost-centers failed: {(int)ccGet.StatusCode}");
+            var arr = await ccGet.Content.ReadFromJsonAsync<JsonElement>();
+            AssertTrue(arr.EnumerateArray().Any(c => c.GetProperty("id").GetGuid() == ccId), "Created CostCenter missing from GET /finance/cost-centers.");
+        }
+
+        var cashGlId = await host.PostAndGetIdAsync("/api/v1/finance/accounts", admin.AccessToken, new { legalEntityId = leId, code = "1110", name = "Cash", accountType = AccountType.Asset, isPostable = true });
+        var apGlId = await host.PostAndGetIdAsync("/api/v1/finance/accounts", admin.AccessToken, new { legalEntityId = leId, code = "2110", name = "AP", accountType = AccountType.Liability, isPostable = true });
+        var expGlId = await host.PostAndGetIdAsync("/api/v1/finance/accounts", admin.AccessToken, new { legalEntityId = leId, code = "5110", name = "Expense", accountType = AccountType.Expense, isPostable = true });
+        var now = DateTimeOffset.UtcNow;
+        var periodId = await host.PostAndGetIdAsync("/api/v1/finance/periods", admin.AccessToken, new { legalEntityId = leId, code = "2026-12", startDateUtc = now.AddDays(-15), endDateUtc = now.AddDays(15) });
+        var cbId = await host.PostAndGetIdAsync("/api/v1/finance/cash-bank", admin.AccessToken, new { legalEntityId = leId, glAccountId = cashGlId, code = "CASH-W5", name = "Kas Utama", currencyCode = "IDR" });
+        var billId = await host.PostAndGetIdAsync("/api/v1/finance/ap/bills", admin.AccessToken, new { legalEntityId = leId, supplierId = Guid.NewGuid(), apControlAccountId = apGlId, expenseOrClearingAccountId = expGlId, sourceDocNo = "BILL-W5-1", totalAmount = 500_000m, currencyCode = "IDR", postingDateUtc = now, idempotencyKey = "bill-w5-1" });
+
+        // Default allowOverdraft = false must block unfunded AP payout with 409 FIN_CASH_OVERDRAFT
+        using (var overdraftResp = await host.Client.SendAsync(host.AuthPost("/api/v1/finance/settlements", admin.AccessToken, new { subledgerDocumentId = billId, cashBankAccountId = cbId, amount = 500_000m, postingDateUtc = now, idempotencyKey = "settle-overdraft-block" })))
+        {
+            AssertTrue(overdraftResp.StatusCode == HttpStatusCode.Conflict, $"Unfunded AP settlement must return 409 FIN_CASH_OVERDRAFT by default, got {(int)overdraftResp.StatusCode}");
+        }
+        using (var overrideResp = await host.Client.SendAsync(host.AuthPost("/api/v1/finance/settlements", admin.AccessToken, new { subledgerDocumentId = billId, cashBankAccountId = cbId, amount = 500_000m, postingDateUtc = now, idempotencyKey = "settle-overdraft-ok", allowOverdraft = true })))
+        {
+            AssertTrue(overrideResp.StatusCode == HttpStatusCode.Created, $"Explicit allowOverdraft=true AP settlement must return 201, got {(int)overrideResp.StatusCode}");
+        }
+
+        // Period: Lock on Open fails 409; idempotent double-Close keeps Version unchanged; Lock on Closed succeeds & blocks authorized Controller Reopen with 409
+        using (var lockOpen = await host.Client.SendAsync(host.AuthPost($"/api/v1/finance/periods/{periodId}/lock", admin.AccessToken, new { reason = "Attempt premature lock" })))
+            AssertTrue(lockOpen.StatusCode == HttpStatusCode.Conflict, $"Locking Open period must return 409, got {(int)lockOpen.StatusCode}");
+
+        int closedVersion;
+        using (var close1 = await host.Client.SendAsync(host.AuthPost($"/api/v1/finance/periods/{periodId}/close", admin.AccessToken, new { })))
+        {
+            AssertTrue(close1.StatusCode == HttpStatusCode.OK, "Close period 1 failed.");
+            closedVersion = (await close1.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("version").GetInt32();
+        }
+        using (var close2 = await host.Client.SendAsync(host.AuthPost($"/api/v1/finance/periods/{periodId}/close", admin.AccessToken, new { })))
+        {
+            AssertTrue(close2.StatusCode == HttpStatusCode.OK, "Idempotent close period 2 failed.");
+            var v2 = (await close2.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("version").GetInt32();
+            AssertTrue(v2 == closedVersion, $"Idempotent close bumped Version from {closedVersion} to {v2}.");
+        }
+        using (var lockClosed = await host.Client.SendAsync(host.AuthPost($"/api/v1/finance/periods/{periodId}/lock", admin.AccessToken, new { reason = "Year-end statutory audit signoff" })))
+        {
+            AssertTrue(lockClosed.StatusCode == HttpStatusCode.OK, $"Locking Closed period failed: {(int)lockClosed.StatusCode}");
+            var statusEl = (await lockClosed.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("status");
+            var isLocked = statusEl.ValueKind == JsonValueKind.Number
+                ? statusEl.GetInt32() == (int)FiscalPeriodStatus.Locked
+                : string.Equals(statusEl.GetString(), "Locked", StringComparison.OrdinalIgnoreCase);
+            AssertTrue(isLocked, $"Expected Locked status, got {statusEl}");
+        }
+        using (var createCtrl = await host.Client.SendAsync(host.AuthPost("/api/v1/iam/users", admin.AccessToken, new { username = "ctrl_w5", email = "ctrl@polw5b.test", password = "CtrlStrongPass!2026", roleCode = "CTRL_W5", permissions = new[] { PermissionCodes.FinancePeriodReopen } })))
+            AssertTrue(createCtrl.StatusCode == HttpStatusCode.Created, "Create controller failed in POL-002.");
+        var ctrlTok = await host.LoginAsync("POLW5B", "ctrl_w5", "CtrlStrongPass!2026", "dev-ctrl-w5", "CTRL PC");
+        using (var reopenLocked = await host.Client.SendAsync(host.AuthPost($"/api/v1/finance/periods/{periodId}/reopen", ctrlTok.AccessToken, new { reason = "Should be blocked even for Controller" })))
+            AssertTrue(reopenLocked.StatusCode == HttpStatusCode.Conflict, $"Reopening Locked period must return 409, got {(int)reopenLocked.StatusCode}");
+
+        // 2) Distribution: PartialRejected POD requires non-empty recipientName
+        var vehId = await host.PostAndGetIdAsync("/api/v1/distribution/vehicles", admin.AccessToken, new { plateNumber = "B-5555-W5", vehicleType = "Box 2T", maxWeightKg = 2000m, maxVolumeM3 = 10m });
+        var rtId = await host.PostAndGetIdAsync("/api/v1/distribution/routes", admin.AccessToken, new { code = "RT-W5", name = "Route W5", territoryCode = "JKT" });
+        var doId = Guid.NewGuid();
+        var manId = await host.PostAndGetIdAsync("/api/v1/distribution/manifests", admin.AccessToken, new { warehouseId = whId, vehicleId = vehId, routeId = rtId, driverName = "Supir W5", stops = new[] { new { deliveryOrderId = doId, customerName = "Toko A", weightKg = 100m, volumeM3 = 1m } } });
+        using (var badPod = await host.Client.SendAsync(host.AuthPost($"/api/v1/distribution/manifests/{manId}/pod", admin.AccessToken, new { deliveryOrderId = doId, status = PodStatus.PartialRejected, recipientName = "", rejectionReason = "1 dus penyok" })))
+        {
+            AssertTrue(badPod.StatusCode == HttpStatusCode.BadRequest, $"PartialRejected POD without recipientName must return 400, got {(int)badPod.StatusCode}");
+        }
+
+        // 3) Tax & Promotions: 0-IDR Faktur Pajak rejected 400 + GET /tax/faktur-pajak/{id} + GET /promotions
+        using (var taxRuleResp = await host.Client.SendAsync(host.AuthPost("/api/v1/tax/rules", admin.AccessToken, new { code = "PPN11-W5", name = "PPN 11%", taxType = TaxRuleType.PpnStandard, ratePercent = 11m, dppFactorNumerator = 1m, dppFactorDenominator = 1m, effectiveFromUtc = now.AddDays(-30), effectiveToUtc = (DateTimeOffset?)null })))
+            AssertTrue(taxRuleResp.StatusCode == HttpStatusCode.OK, $"Create tax rule failed: {(int)taxRuleResp.StatusCode}");
+        using (var zeroFaktur = await host.Client.SendAsync(host.AuthPost("/api/v1/tax/faktur-pajak", admin.AccessToken, new { nsfpNumber = "010.000-26.00000001", sourceInvoiceNumber = "INV-ZERO", sellerNpwp = "01.111.222.3-444.000", buyerNpwp = "02.555.666.7-888.000", buyerName = "PT Pembeli", taxBaseAmount = 0m, transactionDateUtc = now, pphRuleCode = (string?)null })))
+            AssertTrue(zeroFaktur.StatusCode == HttpStatusCode.BadRequest, $"0-IDR Faktur Pajak must return 400, got {(int)zeroFaktur.StatusCode}");
+
+        Guid fakturId;
+        using (var okFaktur = await host.Client.SendAsync(host.AuthPost("/api/v1/tax/faktur-pajak", admin.AccessToken, new { nsfpNumber = "010.000-26.00000002", sourceInvoiceNumber = "INV-OK-1", sellerNpwp = "01.111.222.3-444.000", buyerNpwp = "02.555.666.7-888.000", buyerName = "PT Pembeli", taxBaseAmount = 1_000_000m, transactionDateUtc = now, pphRuleCode = (string?)null })))
+        {
+            AssertTrue(okFaktur.StatusCode == HttpStatusCode.OK, $"Issue valid Faktur Pajak failed: {(int)okFaktur.StatusCode}");
+            fakturId = (await okFaktur.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        }
+        using (var getFaktur = await host.Client.SendAsync(host.AuthGet($"/api/v1/tax/faktur-pajak/{fakturId}", admin.AccessToken)))
+            AssertTrue(getFaktur.StatusCode == HttpStatusCode.OK, $"GET /tax/faktur-pajak/{{id}} failed: {(int)getFaktur.StatusCode}");
+
+        using (var promoCreate = await host.Client.SendAsync(host.AuthPost("/api/v1/promotions", admin.AccessToken, new { code = "PROMO-W5", name = "Diskon W5", promoType = PromotionType.Percentage, priority = 1, isStackable = false, discountValue = 5m, buyQuantity = 0, freeQuantity = 0, minOrderAmount = 100_000m, budgetCap = 10_000_000m, effectiveFromUtc = now.AddDays(-1), effectiveToUtc = now.AddDays(30) })))
+            AssertTrue(promoCreate.StatusCode == HttpStatusCode.OK, $"Create promotion failed: {(int)promoCreate.StatusCode}");
+        using (var promoList = await host.Client.SendAsync(host.AuthGet("/api/v1/promotions", admin.AccessToken)))
+        {
+            AssertTrue(promoList.StatusCode == HttpStatusCode.OK, $"GET /promotions failed: {(int)promoList.StatusCode}");
+            var arr = await promoList.Content.ReadFromJsonAsync<JsonElement>();
+            AssertTrue(arr.GetArrayLength() >= 1, "GET /promotions returned empty list.");
+        }
+
+        // 4) Integrations: Outbound webhook idempotency deduplication & Inbound live HMAC-SHA256 verification
+        using (var subResp = await host.Client.SendAsync(host.AuthPost("/api/v1/integrations/webhooks/subscriptions", admin.AccessToken, new { name = "W5 Hook", targetUrl = "https://hooks.example.com/w5", signingSecret = "sub-secret-w5-2026-xyz", eventTypes = new[] { "order.created" }, maxRetries = 3, baseBackoffSeconds = 10 })))
+            AssertTrue(subResp.StatusCode == HttpStatusCode.OK, $"Register webhook sub failed: {(int)subResp.StatusCode}");
+
+        Guid firstDeliveryId;
+        using (var ev1 = await host.Client.SendAsync(host.AuthPost("/api/v1/integrations/webhooks/events", admin.AccessToken, new { eventType = "order.created", payloadJson = "{\"order\":\"SO-1\"}", idempotencyKey = "wh-idem-w5-01" })))
+        {
+            AssertTrue(ev1.StatusCode == HttpStatusCode.OK, "Enqueue event 1 failed.");
+            var arr = await ev1.Content.ReadFromJsonAsync<JsonElement>();
+            AssertTrue(arr.GetArrayLength() == 1, $"Expected 1 delivery, got {arr.GetArrayLength()}");
+            firstDeliveryId = arr[0].GetProperty("id").GetGuid();
+        }
+        using (var ev2 = await host.Client.SendAsync(host.AuthPost("/api/v1/integrations/webhooks/events", admin.AccessToken, new { eventType = "order.created", payloadJson = "{\"order\":\"SO-1\"}", idempotencyKey = "wh-idem-w5-01" })))
+        {
+            AssertTrue(ev2.StatusCode == HttpStatusCode.OK, "Enqueue duplicate idempotency event failed.");
+            var arr = await ev2.Content.ReadFromJsonAsync<JsonElement>();
+            AssertTrue(arr.GetArrayLength() == 1 && arr[0].GetProperty("id").GetGuid() == firstDeliveryId,
+                "Outbound webhook idempotency deduplication created a duplicate delivery!");
+        }
+
+        // Inbound webhook: missing/bad signature must return 401; valid HMAC-SHA256 signature must return 200
+        var inboundPayload = "{\"externalOrder\":\"MKT-2026-01\"}";
+        using (var badInbound = await host.Client.SendAsync(host.AuthPost("/api/v1/integrations/inbound", admin.AccessToken, new { sourceSystem = "Shopee", externalEventId = "EXT-1", eventType = "order.paid", payloadJson = inboundPayload })))
+        {
+            AssertTrue(badInbound.StatusCode == HttpStatusCode.Unauthorized, $"Unsigned inbound webhook with secret configured must return 401, got {(int)badInbound.StatusCode}");
+        }
+        var unixTs = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var validSig = IntegrationsBiService.ComputeHmacSha256Signature(inboundSecret, unixTs, inboundPayload);
+        using var goodInboundReq = host.AuthPost("/api/v1/integrations/inbound", admin.AccessToken, new { sourceSystem = "Shopee", externalEventId = "EXT-1", eventType = "order.paid", payloadJson = inboundPayload });
+        goodInboundReq.Headers.Add("X-Nerp-Timestamp", unixTs.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        goodInboundReq.Headers.Add("X-Nerp-Signature", validSig);
+        using (var goodInbound = await host.Client.SendAsync(goodInboundReq))
+        {
+            AssertTrue(goodInbound.StatusCode == HttpStatusCode.OK, $"Valid HMAC-SHA256 inbound webhook must return 200, got {(int)goodInbound.StatusCode}");
+        }
+    }
+
+    private static async Task CheckWave5DesktopScriptsAndHygieneAsync()
+    {
+        // 1) DefaultServerProfiles port alignment (8080, zero localhost:5000)
+        AssertTrue(DefaultServerProfiles.All.All(p => !p.BaseUrl.Contains(":5000", StringComparison.Ordinal)),
+            "BUG-P2-14 regression: DefaultServerProfiles still contains legacy port 5000.");
+        AssertTrue(DefaultServerProfiles.All.Any(p => p.BaseUrl == "http://localhost:8080"),
+            "DefaultServerProfiles missing http://localhost:8080 profile.");
+
+        // 2) FileClientConfigStore LastError surfaces corrupt JSON & ShellViewModel displays ProblemBanner warning
+        var tmpDir = Path.Combine(Path.GetTempPath(), $"nerp-w5-cfg-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            var corruptPath = Path.Combine(tmpDir, "client-config.json");
+            File.WriteAllText(corruptPath, "{ invalid json !!!");
+            var cfgStore = new FileClientConfigStore(corruptPath, Path.Combine(tmpDir, "missing-install.json"));
+            var loaded = cfgStore.Load();
+            AssertTrue(loaded.DefaultServerUrl == "http://localhost:8080" && !string.IsNullOrWhiteSpace(cfgStore.LastError),
+                "FileClientConfigStore must fall back to http://localhost:8080 and record LastError on corrupt JSON.");
+
+            var tokenStore = new InMemoryTokenStore();
+            var apiClient = new NerpDesktopApiClient(new HttpClient { BaseAddress = new Uri("http://localhost:8080") }, tokenStore);
+            var warnShell = new ShellViewModel(apiClient, tokenStore, cfgStore);
+            AssertTrue(warnShell.ProblemBanner.IsVisible && warnShell.ProblemBanner.Title == "CLIENT_CONFIG_WARNING",
+                "ShellViewModel did not surface FileClientConfigStore.LastError on ProblemBanner.");
+        }
+        finally
+        {
+            if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true);
+        }
+
+        // 3) ShellViewModel IsDirty tab close confirmation guard
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("POLUI", "PT UI Polish", "admin", "admin@polui.test", "AdminStrong#2026!");
+        var deskStore = new InMemoryTokenStore();
+        var deskApi = new NerpDesktopApiClient(new HttpClient { BaseAddress = host.Client.BaseAddress }, deskStore);
+        var shell = new ShellViewModel(deskApi, deskStore);
+        shell.Login.ServerUrl = host.Client.BaseAddress!.ToString();
+        shell.Login.TenantCode = "POLUI";
+        shell.Login.Username = "admin";
+        shell.Login.Password = "AdminStrong#2026!";
+        AssertTrue(await shell.Login.LoginAsync(), "Desktop login failed in POL-003.");
+
+        var mdTab = (MasterDataTabViewModel)shell.OpenOrFocusTab("masterdata")!;
+        AssertTrue(!mdTab.IsDirty, "Fresh MasterData tab must not be dirty.");
+        mdTab.NewProductSku = "UNSAVED-SKU-1";
+        AssertTrue(mdTab.IsDirty, "Editing NewProductSku must mark MasterData tab IsDirty=true.");
+        AssertTrue(!shell.TryCloseTab(mdTab), "Closing a dirty tab without force must be blocked for confirmation.");
+        AssertTrue(shell.OpenTabs.Contains(mdTab) && shell.PendingDirtyCloseTab == mdTab && shell.SensitiveActionModal.IsOpen,
+            "Dirty tab guard must preserve tab and open confirmation modal.");
+        shell.CancelCloseDirtyTab();
+        AssertTrue(shell.OpenTabs.Contains(mdTab) && shell.PendingDirtyCloseTab is null && !shell.SensitiveActionModal.IsOpen,
+            "Canceling dirty tab close must keep tab open and close modal.");
+        AssertTrue(shell.TryCloseTab(mdTab, force: true) && !shell.OpenTabs.Contains(mdTab),
+            "Forced close of dirty tab must remove tab cleanly.");
+
+        // 4) Static Hygiene: 0 hardcoded hex colors outside Themes/, single-pass AuditRedactor, CWD-safe scripts, V3 deploy docs, CI CVE scan
+        var repoRoot = FindRepoRoot();
+        var wpfDir = Path.Combine(repoRoot, "src", "NERP.Desktop.Wpf");
+        var hexRegex = new System.Text.RegularExpressions.Regex("#[0-9A-Fa-f]{6,8}");
+        foreach (var xaml in Directory.GetFiles(wpfDir, "*.xaml", SearchOption.AllDirectories))
+        {
+            if (xaml.Contains($"{Path.DirectorySeparatorChar}Themes{Path.DirectorySeparatorChar}", StringComparison.OrdinalIgnoreCase))
+                continue;
+            var content = File.ReadAllText(xaml);
+            AssertTrue(!hexRegex.IsMatch(content), $"Hardcoded hex color found outside Themes/ in {Path.GetFileName(xaml)}.");
+        }
+        var lightTheme = File.ReadAllText(Path.Combine(wpfDir, "Themes", "LightTheme.xaml"));
+        var darkTheme = File.ReadAllText(Path.Combine(wpfDir, "Themes", "DarkTheme.xaml"));
+        AssertTrue(lightTheme.Contains("OverlayScrimBrush", StringComparison.Ordinal)
+                   && lightTheme.Contains("ModalScrimStrongBrush", StringComparison.Ordinal)
+                   && darkTheme.Contains("OverlayScrimBrush", StringComparison.Ordinal)
+                   && darkTheme.Contains("ModalScrimStrongBrush", StringComparison.Ordinal),
+            "LightTheme.xaml / DarkTheme.xaml missing OverlayScrimBrush or ModalScrimStrongBrush.");
+
+        var endpointsDir = Path.Combine(repoRoot, "src", "NERP.Api", "Endpoints");
+        foreach (var ep in Directory.GetFiles(endpointsDir, "*.cs"))
+        {
+            AssertTrue(!File.ReadAllText(ep).Contains("AuditRedactor.RedactObject", StringComparison.Ordinal),
+                $"Double-redaction detected in {Path.GetFileName(ep)}.");
+        }
+
+        var setupPs1 = File.ReadAllText(Path.Combine(repoRoot, "scripts", "setup-workspace.ps1"));
+        var verifyPs1 = File.ReadAllText(Path.Combine(repoRoot, "scripts", "verify-package.ps1"));
+        var stagingSh = File.ReadAllText(Path.Combine(repoRoot, "scripts", "run-wave-b-staging.sh"));
+        var buildBat = File.ReadAllText(Path.Combine(repoRoot, "BUILD-INSTALLER-EXE.bat"));
+        var caddy = File.ReadAllText(Path.Combine(repoRoot, "deploy", "Caddyfile"));
+        var deployReadme = File.ReadAllText(Path.Combine(repoRoot, "deploy", "README.md"));
+        var ciYml = File.ReadAllText(Path.Combine(repoRoot, ".github", "workflows", "dotnet-v3-ci.yml"));
+
+        AssertTrue(setupPs1.Contains("$PSScriptRoot", StringComparison.Ordinal) && !setupPs1.Contains("Get-Location", StringComparison.Ordinal),
+            "scripts/setup-workspace.ps1 must be CWD-safe via $PSScriptRoot.");
+        AssertTrue(verifyPs1.Contains("$PSScriptRoot", StringComparison.Ordinal) && !verifyPs1.Contains("Get-Location", StringComparison.Ordinal),
+            "scripts/verify-package.ps1 must be CWD-safe via $PSScriptRoot.");
+        AssertTrue(stagingSh.Contains("SCRIPT_DIR", StringComparison.Ordinal) && stagingSh.Contains("16 migrations", StringComparison.Ordinal),
+            "scripts/run-wave-b-staging.sh must be CWD-safe and reference 16 migrations.");
+        AssertTrue(buildBat.Contains("3.1.1", StringComparison.Ordinal) && buildBat.Contains("ISCC.exe", StringComparison.Ordinal),
+            "BUILD-INSTALLER-EXE.bat must default to 3.1.1 and pre-check ISCC.exe.");
+        AssertTrue(!caddy.Contains("includeSubDomains; preload", StringComparison.Ordinal) && caddy.Contains("irreversible", StringComparison.OrdinalIgnoreCase),
+            "deploy/Caddyfile must omit forced HSTS preload and include opt-in warning.");
+        AssertTrue(deployReadme.Contains("NERP.Api", StringComparison.Ordinal)
+                   && deployReadme.Contains("NERP.Worker", StringComparison.Ordinal)
+                   && deployReadme.Contains("Caddy", StringComparison.Ordinal)
+                   && !deployReadme.Contains("pwd.yml", StringComparison.Ordinal)
+                   && !deployReadme.Contains("nerp-server", StringComparison.Ordinal),
+            "deploy/README.md must document NERP Enterprise V3 (zero legacy pwd.yml/nerp-server).");
+        AssertTrue(ciYml.Contains("dotnet list NERP.sln package --vulnerable --include-transitive", StringComparison.Ordinal),
+            "dotnet-v3-ci.yml missing NuGet vulnerability scan step.");
+    }
+
     private static void RunCheck(string name, Action action)
     {
         try { action(); _passed++; Console.WriteLine($"[PASS] {name}"); }
@@ -5016,7 +5479,7 @@ public static class Program
             Client = client;
         }
 
-        public static async Task<TestApiHost> StartAsync(string? pgConnectionString = null)
+        public static async Task<TestApiHost> StartAsync(string? pgConnectionString = null, IReadOnlyList<string>? extraArgs = null)
         {
             var ephemeralSecret = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(48));
             var args = new List<string>
@@ -5030,6 +5493,10 @@ public static class Program
             {
                 args.Add("--Nerp:Database:ConnectionString");
                 args.Add(pgConnectionString);
+            }
+            if (extraArgs is not null)
+            {
+                args.AddRange(extraArgs);
             }
 
             var app = NERP.Api.Program.BuildApplication(args.ToArray());

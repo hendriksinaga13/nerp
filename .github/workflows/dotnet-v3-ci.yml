@@ -59,6 +59,16 @@ jobs:
             done
             exit "$rc"
           fi
+      - name: NuGet Vulnerability Audit (dotnet list package --vulnerable)
+        run: |
+          dotnet list NERP.sln package --vulnerable --include-transitive | tee /tmp/nuget-vuln.log
+          if grep -E '>\s+.*\s+Critical\s+' /tmp/nuget-vuln.log; then
+            echo "::error::Critical NuGet vulnerability detected in NERP.sln dependency graph!"
+            exit 1
+          fi
+          if grep -E '>\s+.*\s+High\s+' /tmp/nuget-vuln.log; then
+            echo "::warning::High NuGet vulnerability detected in NERP.sln transitive graph — schedule package update."
+          fi
       - name: Run Static Audit Gate Script
         run: bash .agents/skills/nerp-enterprise-v3-application-audit/scripts/run-nerp-audit.sh --skip-tests
 

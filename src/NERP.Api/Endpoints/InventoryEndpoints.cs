@@ -85,20 +85,24 @@ public static class InventoryEndpoints
                 return Results.Created($"/api/v1/inventory/ledger/{res.Value.Id}", res.Value);
             }));
 
-        inv.MapPost("/reservations", async (HttpContext http, ReserveStockRequest req, InventoryService service, CancellationToken ct) =>
+        inv.MapPost("/reservations", async (HttpContext http, ReserveStockRequest req, InventoryService service, PlatformService platform, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.InventoryReserve, req.WarehouseId, async p =>
             {
                 var idemKey = ResolveIdempotencyKey(http, req.IdempotencyKey);
                 var res = await service.ReserveStockAsync(new StockReservationCommand(p.TenantId, req.WarehouseId, req.ProductId, req.LotNo, req.Qty, idemKey, http.TraceIdentifier, p.Username), ct);
-                return res.IsSuccess ? Results.Ok(res.Value) : MapError(http, res.Error!.Code, res.Error.Message);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "inventory.stock.reserved", "StockBalance", res.Value!.Id.ToString(), res.Value, null, ct);
+                return Results.Ok(res.Value);
             }));
 
-        inv.MapPost("/reservations/release", async (HttpContext http, ReserveStockRequest req, InventoryService service, CancellationToken ct) =>
+        inv.MapPost("/reservations/release", async (HttpContext http, ReserveStockRequest req, InventoryService service, PlatformService platform, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.InventoryReserve, req.WarehouseId, async p =>
             {
                 var idemKey = ResolveIdempotencyKey(http, req.IdempotencyKey);
                 var res = await service.ReleaseReservationAsync(new StockReservationCommand(p.TenantId, req.WarehouseId, req.ProductId, req.LotNo, req.Qty, idemKey, http.TraceIdentifier, p.Username), ct);
-                return res.IsSuccess ? Results.Ok(res.Value) : MapError(http, res.Error!.Code, res.Error.Message);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "inventory.stock.reservation_released", "StockBalance", res.Value!.Id.ToString(), res.Value, null, ct);
+                return Results.Ok(res.Value);
             }));
 
         inv.MapPost("/transfers/issue", async (HttpContext http, IssueTransferRequest req, InventoryService service, PlatformService platform, CancellationToken ct) =>
@@ -188,12 +192,13 @@ public static class InventoryEndpoints
     private static Task AuditAsync<T>(HttpContext http, AuthenticatedPrincipal p, PlatformService platform, string action, string entityType, string entityId, T payload, string? reason, CancellationToken ct) =>
         platform.RecordAuditAsync(
             new AuditContext(p.TenantId, p.UserId, p.DeviceId.ToString(), http.TraceIdentifier, http.Connection.RemoteIpAddress?.ToString()),
-            action, entityType, entityId, null, AuditRedactor.RedactObject(payload), reason, ct);
+            action, entityType, entityId, null, System.Text.Json.JsonSerializer.Serialize(payload), reason, ct);
 
     private static IResult MapError(HttpContext http, string code, string detail)
     {
         var status = code.Contains("INSUFFICIENT", StringComparison.Ordinal)
             || code is "INV_ALREADY_REVERSED" or "INV_CANNOT_REVERSE_REVERSAL" or "INV_CURRENCY_MISMATCH"
+                or "INV_EXPIRY_CONFLICT" or "INV_DUPLICATE_SERIAL" or "INV_SERIAL_NOT_AVAILABLE"
             ? StatusCodes.Status409Conflict
             : code.Contains("NOT_FOUND", StringComparison.Ordinal)
                 ? StatusCodes.Status404NotFound

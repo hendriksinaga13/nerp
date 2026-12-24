@@ -75,35 +75,54 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
     public string LastScannedBarcode { get => _lastScannedBarcode; private set => SetProperty(ref _lastScannedBarcode, value); }
     public string StatusMessage { get => _statusMessage; private set => SetProperty(ref _statusMessage, value); }
 
-    public string NewProductSku { get => _newProductSku; set => SetProperty(ref _newProductSku, value); }
-    public string NewProductName { get => _newProductName; set => SetProperty(ref _newProductName, value); }
-    public string NewProductBarcode { get => _newProductBarcode; set => SetProperty(ref _newProductBarcode, value); }
+    public string NewProductSku { get => _newProductSku; set { if (SetProperty(ref _newProductSku, value)) UpdateDirtyState(); } }
+    public string NewProductName { get => _newProductName; set { if (SetProperty(ref _newProductName, value)) UpdateDirtyState(); } }
+    public string NewProductBarcode { get => _newProductBarcode; set { if (SetProperty(ref _newProductBarcode, value)) UpdateDirtyState(); } }
     public LookupItemDto? SelectedUom { get => _selectedUom; set => SetProperty(ref _selectedUom, value); }
     public LookupItemDto? SelectedCategory { get => _selectedCategory; set => SetProperty(ref _selectedCategory, value); }
     public LookupItemDto? SelectedBrand { get => _selectedBrand; set => SetProperty(ref _selectedBrand, value); }
 
-    public string NewUomCode { get => _newUomCode; set => SetProperty(ref _newUomCode, value); }
-    public string NewUomName { get => _newUomName; set => SetProperty(ref _newUomName, value); }
-    public string NewCategoryCode { get => _newCategoryCode; set => SetProperty(ref _newCategoryCode, value); }
-    public string NewCategoryName { get => _newCategoryName; set => SetProperty(ref _newCategoryName, value); }
-    public string NewBrandCode { get => _newBrandCode; set => SetProperty(ref _newBrandCode, value); }
-    public string NewBrandName { get => _newBrandName; set => SetProperty(ref _newBrandName, value); }
+    public string NewUomCode { get => _newUomCode; set { if (SetProperty(ref _newUomCode, value)) UpdateDirtyState(); } }
+    public string NewUomName { get => _newUomName; set { if (SetProperty(ref _newUomName, value)) UpdateDirtyState(); } }
+    public string NewCategoryCode { get => _newCategoryCode; set { if (SetProperty(ref _newCategoryCode, value)) UpdateDirtyState(); } }
+    public string NewCategoryName { get => _newCategoryName; set { if (SetProperty(ref _newCategoryName, value)) UpdateDirtyState(); } }
+    public string NewBrandCode { get => _newBrandCode; set { if (SetProperty(ref _newBrandCode, value)) UpdateDirtyState(); } }
+    public string NewBrandName { get => _newBrandName; set { if (SetProperty(ref _newBrandName, value)) UpdateDirtyState(); } }
 
-    public string NewCustomerCode { get => _newCustomerCode; set => SetProperty(ref _newCustomerCode, value); }
-    public string NewCustomerName { get => _newCustomerName; set => SetProperty(ref _newCustomerName, value); }
+    public string NewCustomerCode { get => _newCustomerCode; set { if (SetProperty(ref _newCustomerCode, value)) UpdateDirtyState(); } }
+    public string NewCustomerName { get => _newCustomerName; set { if (SetProperty(ref _newCustomerName, value)) UpdateDirtyState(); } }
     public decimal NewCustomerCreditLimit { get => _newCustomerCreditLimit; set => SetProperty(ref _newCustomerCreditLimit, value); }
     public int NewCustomerTermsDays { get => _newCustomerTermsDays; set => SetProperty(ref _newCustomerTermsDays, value); }
 
-    public string NewSupplierCode { get => _newSupplierCode; set => SetProperty(ref _newSupplierCode, value); }
-    public string NewSupplierName { get => _newSupplierName; set => SetProperty(ref _newSupplierName, value); }
+    public string NewSupplierCode { get => _newSupplierCode; set { if (SetProperty(ref _newSupplierCode, value)) UpdateDirtyState(); } }
+    public string NewSupplierName { get => _newSupplierName; set { if (SetProperty(ref _newSupplierName, value)) UpdateDirtyState(); } }
     public int NewSupplierTermsDays { get => _newSupplierTermsDays; set => SetProperty(ref _newSupplierTermsDays, value); }
 
-    public string NewPriceListCode { get => _newPriceListCode; set => SetProperty(ref _newPriceListCode, value); }
-    public string NewPriceListName { get => _newPriceListName; set => SetProperty(ref _newPriceListName, value); }
+    public string NewPriceListCode { get => _newPriceListCode; set { if (SetProperty(ref _newPriceListCode, value)) UpdateDirtyState(); } }
+    public string NewPriceListName { get => _newPriceListName; set { if (SetProperty(ref _newPriceListName, value)) UpdateDirtyState(); } }
     public LookupItemDto? SelectedPriceList { get => _selectedPriceList; set => SetProperty(ref _selectedPriceList, value); }
     public LookupItemDto? SelectedPriceProduct { get => _selectedPriceProduct; set => SetProperty(ref _selectedPriceProduct, value); }
     public LookupItemDto? SelectedPriceUom { get => _selectedPriceUom; set => SetProperty(ref _selectedPriceUom, value); }
     public decimal NewItemUnitPrice { get => _newItemUnitPrice; set => SetProperty(ref _newItemUnitPrice, value); }
+
+    private void UpdateDirtyState()
+    {
+        IsDirty = !string.IsNullOrWhiteSpace(_newProductSku)
+                  || !string.IsNullOrWhiteSpace(_newProductName)
+                  || !string.IsNullOrWhiteSpace(_newProductBarcode)
+                  || !string.IsNullOrWhiteSpace(_newUomCode)
+                  || !string.IsNullOrWhiteSpace(_newUomName)
+                  || !string.IsNullOrWhiteSpace(_newCategoryCode)
+                  || !string.IsNullOrWhiteSpace(_newCategoryName)
+                  || !string.IsNullOrWhiteSpace(_newBrandCode)
+                  || !string.IsNullOrWhiteSpace(_newBrandName)
+                  || !string.IsNullOrWhiteSpace(_newCustomerCode)
+                  || !string.IsNullOrWhiteSpace(_newCustomerName)
+                  || !string.IsNullOrWhiteSpace(_newSupplierCode)
+                  || !string.IsNullOrWhiteSpace(_newSupplierName)
+                  || !string.IsNullOrWhiteSpace(_newPriceListCode)
+                  || !string.IsNullOrWhiteSpace(_newPriceListName);
+    }
 
     public AsyncRelayCommand RefreshCommand { get; }
     public AsyncRelayCommand SeedDefaultMastersCommand { get; }
@@ -141,6 +160,7 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
             var plTask = _api.ListPriceListLookupsAsync();
             await Task.WhenAll(prodTask, uomTask, catTask, brdTask, custTask, supTask, plTask);
 
+            var errors = new List<string>();
             if (prodTask.Result.IsSuccess && prodTask.Result.Value is not null)
             {
                 Products.Clear();
@@ -159,14 +179,21 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
                 SelectedPriceProduct = ProductLookups.FirstOrDefault(x => x.Id == SelectedPriceProduct?.Id)
                                        ?? ProductLookups.FirstOrDefault();
             }
+            else if (!prodTask.Result.IsSuccess)
+            {
+                errors.Add($"Produk: {prodTask.Result.Problem?.Detail ?? "gagal dimuat"}");
+            }
 
+            if (!uomTask.Result.IsSuccess) errors.Add($"Satuan: {uomTask.Result.Problem?.Detail ?? "gagal dimuat"}");
             ReplaceCollection(Uoms, uomTask.Result.Value);
             SelectedUom = Uoms.FirstOrDefault(x => x.Id == SelectedUom?.Id) ?? Uoms.FirstOrDefault();
             SelectedPriceUom = Uoms.FirstOrDefault(x => x.Id == SelectedPriceUom?.Id) ?? Uoms.FirstOrDefault();
 
+            if (!catTask.Result.IsSuccess) errors.Add($"Kategori: {catTask.Result.Problem?.Detail ?? "gagal dimuat"}");
             ReplaceCollection(Categories, catTask.Result.Value);
             SelectedCategory = Categories.FirstOrDefault(x => x.Id == SelectedCategory?.Id) ?? Categories.FirstOrDefault();
 
+            if (!brdTask.Result.IsSuccess) errors.Add($"Brand: {brdTask.Result.Problem?.Detail ?? "gagal dimuat"}");
             ReplaceCollection(Brands, brdTask.Result.Value);
             SelectedBrand = Brands.FirstOrDefault(x => x.Id == SelectedBrand?.Id) ?? Brands.FirstOrDefault();
 
@@ -175,17 +202,28 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
                 Customers.Clear();
                 foreach (var c in custTask.Result.Value) Customers.Add(c);
             }
+            else if (!custTask.Result.IsSuccess)
+            {
+                errors.Add($"Customer: {custTask.Result.Problem?.Detail ?? "gagal dimuat"}");
+            }
 
             if (supTask.Result.IsSuccess && supTask.Result.Value is not null)
             {
                 Suppliers.Clear();
                 foreach (var s in supTask.Result.Value) Suppliers.Add(s);
             }
+            else if (!supTask.Result.IsSuccess)
+            {
+                errors.Add($"Supplier: {supTask.Result.Problem?.Detail ?? "gagal dimuat"}");
+            }
 
+            if (!plTask.Result.IsSuccess) errors.Add($"Daftar Harga: {plTask.Result.Problem?.Detail ?? "gagal dimuat"}");
             ReplaceCollection(PriceLists, plTask.Result.Value);
             SelectedPriceList = PriceLists.FirstOrDefault(x => x.Id == SelectedPriceList?.Id) ?? PriceLists.FirstOrDefault();
 
-            StatusMessage = $"Dimuat: {Products.Count} produk, {Uoms.Count} satuan, {Customers.Count} customer, {Suppliers.Count} supplier, {PriceLists.Count} daftar harga.";
+            StatusMessage = errors.Count > 0
+                ? $"Gagal memuat sebagian Master Data — {string.Join("; ", errors)}"
+                : $"Dimuat: {Products.Count} produk, {Uoms.Count} satuan, {Customers.Count} customer, {Suppliers.Count} supplier, {PriceLists.Count} daftar harga.";
         }
         finally
         {
@@ -577,7 +615,11 @@ public sealed class InventoryTabViewModel : WorkspaceTabViewModel
                 WarehouseId == Guid.Empty ? null : WarehouseId,
                 ProductId == Guid.Empty ? null : ProductId);
 
-            if (!res.IsSuccess || res.Value is null) return;
+            if (!res.IsSuccess || res.Value is null)
+            {
+                LastActionStatus = $"Gagal memuat saldo stok: {res.Problem?.Detail ?? "Unknown error"}";
+                return;
+            }
 
             var whMap = WarehouseLookups.ToDictionary(w => w.Id, w => w.DisplayLabel);
             var prodMap = ProductLookups.ToDictionary(p => p.Id, p => p.DisplayLabel);
@@ -843,7 +885,11 @@ public sealed class ProcurementTabViewModel : WorkspaceTabViewModel
         try
         {
             var res = await _api.ListPurchaseOrdersAsync();
-            if (!res.IsSuccess || res.Value is null) return;
+            if (!res.IsSuccess || res.Value is null)
+            {
+                StatusMessage = $"Gagal memuat daftar PO: {res.Problem?.Detail ?? "Unknown error"}";
+                return;
+            }
 
             var supMap = SupplierLookups.ToDictionary(s => s.Id, s => s.DisplayLabel);
             PurchaseOrders.Clear();
@@ -1097,7 +1143,11 @@ public sealed class SalesO2cTabViewModel : WorkspaceTabViewModel
         try
         {
             var res = await _api.ListSalesOrdersAsync();
-            if (!res.IsSuccess || res.Value is null) return;
+            if (!res.IsSuccess || res.Value is null)
+            {
+                StatusMessage = $"Gagal memuat daftar Sales Order: {res.Problem?.Detail ?? "Unknown error"}";
+                return;
+            }
 
             var custMap = CustomerLookups.ToDictionary(c => c.Id, c => c.DisplayLabel);
             SalesOrders.Clear();
@@ -1374,7 +1424,11 @@ public sealed class FinanceGlTabViewModel : WorkspaceTabViewModel
         try
         {
             var res = await _api.GetTrialBalanceAsync(LegalEntityId);
-            if (!res.IsSuccess || res.Value is null) return;
+            if (!res.IsSuccess || res.Value is null)
+            {
+                StatusMessage = $"Gagal memuat Trial Balance: {res.Problem?.Detail ?? "Unknown error"}";
+                return;
+            }
 
             TrialBalanceRows.Clear();
             foreach (var row in res.Value.Lines)
@@ -1483,19 +1537,24 @@ public sealed class IndonesiaTaxTabViewModel : WorkspaceTabViewModel
             var invTask = _api.ListTaxInvoicesAsync();
             await Task.WhenAll(ruleTask, invTask);
 
+            var errors = new List<string>();
             if (ruleTask.Result.IsSuccess && ruleTask.Result.Value is not null)
             {
                 TaxRules.Clear();
                 foreach (var r in ruleTask.Result.Value) TaxRules.Add(r);
             }
+            else if (!ruleTask.Result.IsSuccess) errors.Add($"Aturan Pajak: {ruleTask.Result.Problem?.Detail ?? "gagal"}");
 
             if (invTask.Result.IsSuccess && invTask.Result.Value is not null)
             {
                 IssuedInvoices.Clear();
                 foreach (var inv in invTask.Result.Value) IssuedInvoices.Add(inv);
             }
+            else if (!invTask.Result.IsSuccess) errors.Add($"Faktur Pajak: {invTask.Result.Problem?.Detail ?? "gagal"}");
 
-            StatusMessage = $"Dimuat {TaxRules.Count} aturan pajak dan {IssuedInvoices.Count} Faktur Pajak.";
+            StatusMessage = errors.Count > 0
+                ? $"Data Pajak dimuat sebagian (error: {string.Join("; ", errors)})"
+                : $"Dimuat {TaxRules.Count} aturan pajak dan {IssuedInvoices.Count} Faktur Pajak.";
         }
         finally
         {

@@ -6,14 +6,15 @@
 
 ---
 
-## Summary Counts (Post-Wave 4)
+## Summary Counts (Post-Wave 5 — `v3.1.1` ZERO-DEFECT)
 
-| Severity | Open | Fixed | Target Remediation Waves |
+| Severity | Open | Fixed | Completed Remediation Waves |
 | :--- | :-: | :-: | :--- |
 | **P0 — Kritis (Blocker)** | 0 | 42 | Wave 1 (`13 FIXED`), Wave 2 (`18 FIXED`), Wave 3 (`5 FIXED`), Wave 4 (`6 FIXED`) — **100% CLOSED** |
 | **P1 — Tinggi (High)** | 0 | 45 | Wave 0 (`6 FIXED`), Wave 1 (`12 FIXED`), Wave 2 (`15 FIXED`), Wave 3 (`7 FIXED`), Wave 4 (`5 FIXED`) — **100% CLOSED** |
-| **P2 — Menengah (Medium)** | 28 | 0 | Wave 5 (`v3.1.1`) |
-| **P3 — Rendah (Low)** | 20 | 0 | Wave 5 (`v3.1.1`) |
+| **P2 — Menengah (Medium)** | 0 | 28 | Wave 5 (`28 FIXED`, `PR #28` / `v3.1.1`) — **100% CLOSED** |
+| **P3 — Rendah (Low)** | 0 | 20 | Wave 5 (`20 FIXED`, `PR #28` / `v3.1.1`) — **100% CLOSED** |
+| **TOTAL (All Severities)** | **0** | **135** | **135/135 VERIFIED_FIXED (`POL-001..003`, `106/106` checks, `run-nerp-audit.sh` 13/13 PASS / 0 WARN / 0 FAIL)** |
 
 ---
 
@@ -75,6 +76,24 @@
 
 ---
 
-## P2 — MENENGAH (28 Groups — Wave 5) & P3 — RENDAH (20 Groups — Wave 5)
-- **P2 (`BUG-P2-01..28`)**: `Guid.Empty`/duplicate/parent FK checks; complete audit logs + `beforeJson` across all modules; `X-Correlation-Id` regex & derived idempotency key SHA-256; serial/expiry tracking & per-lot reconcile; dummy PBKDF2 timing defense & `DeviceSession` race; RFC 4180 CSV parser; remove unbounded `ConcurrentDictionary` caches & pre-validation sequence burn; quotation price lock; overdraft policy; `PartialRejected` recipient check; `0` IDR Faktur Pajak guard; outbound webhook idempotency; `ClientConfigStore` port `8080` alignment & ViewModel error feedback; `IsDirty` prompt; CI CVE/Docker checks; CWD-safe scripts.
-- **P3 (`BUG-P3-01..20`)**: Remove dead methods/branches (`GetTenantByIdAsync`, `ConvertQuantityAsync`, `FiscalPeriodStatus.Locked`, unused endpoints); replace N+1 `BuildPrincipalAsync` & O(N) `ListCustomersAsync`/`ListConflicts`; align SO `Version` & return rounding; deterministic tie-breakers (FIFO/FEFO/Promo); remove double-redaction; replace hardcoded XAML hex colors with `DynamicResource`; fix script migration counters & rewrite `deploy/README.md` for V3; `BUILD-INSTALLER-EXE.bat` version/ISCC check; HSTS `preload` opt-in warning.
+## P2 — MENENGAH (28 Groups — 28/28 VERIFIED_FIXED in Wave 5 / `v3.1.1`)
+- **`BUG-P2-01..28` (Wave 5 — `VERIFIED_FIXED`)**:
+  - `Guid.Empty`, empty-string, ISO-3 currency, case-insensitive duplicate-code, and active-parent FK checks enforced across Platform, MasterData, Inventory, Procurement, Sales, Finance, WMS, Distribution, Tax/Promo, and Integrations (`POL-001`, `POL-002`).
+  - Complete append-only audit logs + `beforeJson` snapshots across IAM (`user.created`, `password.changed`, `device.revoked`), MasterData (`UpdateProduct`, conversions, barcodes, price lists), Inventory (reservations), Procurement/Sales/SFA policies, Finance (cost centers, periods, cash-bank), WMS, Distribution, Tax/Promo, and Integrations (`POL-001`, `POL-002`).
+  - `CorrelationIdMiddleware.SanitizeCorrelationId` strict `[A-Za-z0-9._-]{1,128}` regex & `IdempotencyKeyHelper.Derive` deterministic SHA-256 truncation `<=128` chars across Inventory, Procurement, Sales, and Finance (`POL-001`).
+  - Inventory active-lot expiry conflict (`409 INV_EXPIRY_CONFLICT`), active serial duplicate/unavailable guards (`409`), and per-lot `ReconcileAsync` (no opposing-lot cancellation) (`POL-001`).
+  - IAM constant-time dummy PBKDF2 hash on unknown/inactive user login + 64-stripe `DeviceUpsertLocks` eliminating concurrent duplicate `DeviceSessionRecord` races (`POL-001`).
+  - Full RFC 4180 CSV parser (`TryParseRfc4180Line`: quoted commas, `""` escapes, unclosed-quote detection, exact 1-based physical line numbers) in `MasterDataService.ImportProductsCsvAsync` (`POL-001`).
+  - Replaced all unbounded `ConcurrentDictionary` lock/cache maps across Inventory, Procurement, Sales, Finance, WMS, Distribution, SFA, Tax/Promo, and Integrations with fixed-size striped lock pools (`64/128/256` stripes) and bounded FIFO caches (`4096` max) (`POL-001`, `POL-002`).
+  - Sales Quotation price lock (`CreateSalesOrderCoreAsync`) & deferred SO `NextDocumentNumberAsync` (zero sequence burn on rejected SO) (`POL-001`).
+  - Finance `allowOverdraft = false` default guard on AP payouts (`409 FIN_CASH_OVERDRAFT`), Distribution mandatory `recipientName` on `PartialRejected` POD (`400`), Tax `<= 0` IDR Faktur Pajak guard (`400`), and Outbound webhook `idempotencyKey` deduplication (`POL-002`).
+  - Desktop `DefaultServerProfiles` aligned to `http://localhost:8080`, `FileClientConfigStore.LastError` surfaced on `ShellViewModel.ProblemBanner`, ViewModel API refresh errors surfaced on `StatusMessage` across all tabs, `ShellViewModel.TryCloseTab` `IsDirty` confirmation guard, CI NuGet CVE scan (`dotnet list NERP.sln package --vulnerable --include-transitive`), and CWD-safe scripts (`setup-workspace.ps1`, `verify-package.ps1`, `run-wave-b-staging.sh`) (`POL-003`).
+
+## P3 — RENDAH (20 Groups — 20/20 VERIFIED_FIXED in Wave 5 / `v3.1.1`)
+- **`BUG-P3-01..20` (Wave 5 — `VERIFIED_FIXED`)**:
+  - Exposed previously unwired capabilities & eliminated dead branches: `GET /masterdata/products/{id}/convert`, `GET /procurement/policy`, `GET /sales/policy`, `GET /finance/cost-centers`, `POST /finance/periods/{id}/lock` (making `FiscalPeriodStatus.Locked` a live auditable permanent lock), `GET /tax/faktur-pajak/{id}`, `GET /promotions`, and live `IntegrationsBiService.VerifyHmacSha256Signature` on `POST /integrations/inbound` (`POL-001`, `POL-002`).
+  - Eliminated N+1 & O(N) hot-path scans: batched `GetRolesByIdsAsync` in `IdentityService.BuildPrincipalAsync`, O(1) `GetCustomerByIdAsync` in `SalesPortsAdapter`, and targeted `CountOpenConflictsByDeviceAsync` in `SfaSyncService` (`POL-001`, `POL-002`).
+  - Normalized initial `SalesOrder.Version = 0` (no double-bump on `ApproveDiscountAsync`), aligned `PostSalesReturnAsync` rounding with `ComputeNetAmount`, added idempotent no-op guards on `ClosePeriodAsync`/`ReopenPeriodAsync`/`LockPeriodAsync`, added deterministic tie-breakers (`.ThenBy(s => s.LotNo)` FEFO / `.ThenBy(r => r.Id)` Tax & Promo), and unified runtime version `"3.1.1"` across `/health`, `/api/v1/system/info`, OpenAPI, and installer scripts (`POL-001`, `POL-002`, `POL-003`).
+  - Eliminated all double-redaction (`AuditRedactor.RedactObject` removed from all API endpoints & `PlatformService`; single-pass redaction inside `RecordAuditAsync`) (`POL-003`).
+  - Replaced the last 3 hardcoded hex overlay brushes in `MainWindow.xaml` with `{DynamicResource OverlayScrimBrush}` / `{DynamicResource ModalScrimStrongBrush}` across `LightTheme.xaml` and `DarkTheme.xaml` (`0` hardcoded hex brushes; `run-nerp-audit.sh` `PASS=13 | WARN=0 | FAIL=0`) (`POL-003`).
+  - Fixed script migration counters (`16 migrations`), rewrote `deploy/README.md` cleanly for NERP Enterprise V3 (.NET 8 + PG16 + Caddy 2), upgraded `BUILD-INSTALLER-EXE.bat` (`3.1.1` + `ISCC.exe` pre-check), and added irreversible HSTS `; preload` opt-in warning in `deploy/Caddyfile` (`POL-003`).

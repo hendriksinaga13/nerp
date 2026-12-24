@@ -87,6 +87,37 @@ public sealed class PostgresIdentityRepository(IDbContextFactory<NerpPostgresDbC
         return ToRole(row, perms);
     }
 
+    public async Task<IReadOnlyDictionary<Guid, RoleRecord>> GetRolesByIdsAsync(Guid tenantId, IReadOnlyCollection<Guid> roleIds, CancellationToken cancellationToken = default)
+    {
+        if (tenantId == Guid.Empty || roleIds.Count == 0)
+            return new Dictionary<Guid, RoleRecord>();
+
+        var distinctIds = roleIds.Distinct().ToList();
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        var rows = await db.IamRoles.AsNoTracking()
+            .Where(x => x.TenantId == tenantId && distinctIds.Contains(x.Id))
+            .ToListAsync(cancellationToken);
+        if (rows.Count == 0)
+            return new Dictionary<Guid, RoleRecord>();
+
+        var foundIds = rows.Select(r => r.Id).ToList();
+        var permRows = await db.IamRolePermissions.AsNoTracking()
+            .Where(p => p.TenantId == tenantId && foundIds.Contains(p.RoleId))
+            .Select(p => new { p.RoleId, p.PermissionCode })
+            .ToListAsync(cancellationToken);
+        var permsByRole = permRows
+            .GroupBy(p => p.RoleId)
+            .ToDictionary(g => g.Key, g => g.Select(x => x.PermissionCode).ToList());
+
+        var result = new Dictionary<Guid, RoleRecord>(rows.Count);
+        foreach (var row in rows)
+        {
+            permsByRole.TryGetValue(row.Id, out var perms);
+            result[row.Id] = ToRole(row, perms ?? Enumerable.Empty<string>());
+        }
+        return result;
+    }
+
     public async Task SaveRoleAsync(RoleRecord role, CancellationToken cancellationToken = default)
     {
         await using var db = await factory.CreateDbContextAsync(cancellationToken);

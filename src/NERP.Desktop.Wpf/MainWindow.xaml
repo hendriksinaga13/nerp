@@ -147,7 +147,7 @@
         </Grid>
 
         <!-- Login & Re-Login Overlay (preserves open tabs on session expiry) -->
-        <Grid Background="#AA0F172A" Visibility="{Binding ShowLoginOverlay, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}">
+        <Grid Background="{DynamicResource OverlayScrimBrush}" Visibility="{Binding ShowLoginOverlay, RelativeSource={RelativeSource AncestorType=Window}, Converter={StaticResource BoolToVis}}">
             <Border Width="420" Padding="24" CornerRadius="10" Background="{DynamicResource SurfaceBrush}" HorizontalAlignment="Center" VerticalAlignment="Center">
                 <StackPanel DataContext="{Binding Login}">
                     <TextBlock Text="NERP Enterprise V3 — Login" FontSize="20" FontWeight="Bold" Margin="0,0,0,12" />
@@ -176,7 +176,7 @@
         </Grid>
 
         <!-- Sensitive Action Mandatory Reason Modal -->
-        <Grid Background="#AA0F172A" Visibility="{Binding SensitiveActionModal.IsOpen, Converter={StaticResource BoolToVis}}">
+        <Grid Background="{DynamicResource OverlayScrimBrush}" Visibility="{Binding SensitiveActionModal.IsOpen, Converter={StaticResource BoolToVis}}">
             <Border Width="420" Padding="20" CornerRadius="10" Background="{DynamicResource SurfaceBrush}" HorizontalAlignment="Center" VerticalAlignment="Center">
                 <StackPanel DataContext="{Binding SensitiveActionModal}">
                     <TextBlock Text="{Binding ActionTitle}" FontSize="16" FontWeight="Bold" Margin="0,0,0,10" />
@@ -192,7 +192,7 @@
         </Grid>
 
         <!-- First-Run Zero-Code Company & Admin Setup Wizard Overlay -->
-        <Grid Background="#CC0F172A" Visibility="{Binding FirstRunSetup.IsOpen, Converter={StaticResource BoolToVis}}">
+        <Grid Background="{DynamicResource ModalScrimStrongBrush}" Visibility="{Binding FirstRunSetup.IsOpen, Converter={StaticResource BoolToVis}}">
             <Border Width="440" Padding="24" CornerRadius="10" Background="{DynamicResource SurfaceBrush}" HorizontalAlignment="Center" VerticalAlignment="Center">
                 <StackPanel DataContext="{Binding FirstRunSetup}">
                     <TextBlock Text="Selamat Datang — Setup Awal NERP V3" FontSize="19" FontWeight="Bold" Margin="0,0,0,6" />

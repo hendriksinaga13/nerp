@@ -1,3 +1,4 @@
+using System.Text.Json;
 using NERP.Domain.Shared;
 using NERP.Modules.Platform.Domain;
 
@@ -65,7 +66,7 @@ public sealed class PlatformService(IPlatformRepository repository, IClock clock
             true,
             0,
             clock.UtcNow,
-            createdBy);
+            string.IsNullOrWhiteSpace(createdBy) ? "system" : createdBy.Trim());
 
         await repository.AddTenantAsync(tenant, cancellationToken);
         return Result<Tenant>.Success(tenant);
@@ -103,20 +104,33 @@ public sealed class PlatformService(IPlatformRepository repository, IClock clock
             return Result<LegalEntity>.Failure("PLATFORM_INVALID_LEGAL_ENTITY", "Legal entity code and name are required.");
         }
 
+        var normalizedCurrency = string.IsNullOrWhiteSpace(baseCurrency) ? "IDR" : baseCurrency.Trim().ToUpperInvariant();
+        if (normalizedCurrency.Length != 3 || !normalizedCurrency.All(char.IsAsciiLetterUpper))
+        {
+            return Result<LegalEntity>.Failure("PLATFORM_INVALID_CURRENCY", "Base currency must be a 3-letter ISO 4217 code.");
+        }
+
+        var normalizedCode = code.Trim().ToUpperInvariant();
+        var existingEntities = await repository.ListLegalEntitiesAsync(ctx.TenantId, cancellationToken);
+        if (existingEntities.Any(e => string.Equals(e.Code, normalizedCode, StringComparison.OrdinalIgnoreCase)))
+        {
+            return Result<LegalEntity>.Failure("PLATFORM_DUPLICATE_LEGAL_ENTITY_CODE", $"Legal entity code '{normalizedCode}' already exists in tenant scope.");
+        }
+
         var entity = new LegalEntity(
             Guid.NewGuid(),
             ctx.TenantId,
-            code.Trim().ToUpperInvariant(),
+            normalizedCode,
             name.Trim(),
             taxId?.Trim(),
-            string.IsNullOrWhiteSpace(baseCurrency) ? "IDR" : baseCurrency.Trim().ToUpperInvariant(),
+            normalizedCurrency,
             true,
             0,
             clock.UtcNow,
-            createdBy);
+            string.IsNullOrWhiteSpace(createdBy) ? "system" : createdBy.Trim());
 
         await repository.AddLegalEntityAsync(entity, cancellationToken);
-        await RecordAuditAsync(ctx, "platform.legal_entity.created", "LegalEntity", entity.Id.ToString(), null, AuditRedactor.RedactObject(entity), null, cancellationToken);
+        await RecordAuditAsync(ctx, "platform.legal_entity.created", "LegalEntity", entity.Id.ToString(), null, JsonSerializer.Serialize(entity), null, cancellationToken);
         return Result<LegalEntity>.Success(entity);
     }
 
@@ -129,26 +143,48 @@ public sealed class PlatformService(IPlatformRepository repository, IClock clock
         string createdBy,
         CancellationToken cancellationToken = default)
     {
+        if (ctx.TenantId == Guid.Empty)
+        {
+            return Result<Branch>.Failure("TENANT_REQUIRED", "Authenticated tenant context is required.");
+        }
+
+        if (legalEntityId == Guid.Empty || string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(name))
+        {
+            return Result<Branch>.Failure("PLATFORM_INVALID_BRANCH", "LegalEntityId, branch code, and name are required.");
+        }
+
         var legalEntity = await repository.GetLegalEntityAsync(ctx.TenantId, legalEntityId, cancellationToken);
         if (legalEntity is null)
         {
             return Result<Branch>.Failure("PLATFORM_LEGAL_ENTITY_NOT_FOUND", "Legal entity not found in tenant scope.");
         }
 
+        if (!legalEntity.IsActive)
+        {
+            return Result<Branch>.Failure("PLATFORM_LEGAL_ENTITY_INACTIVE", "Cannot create branch under an inactive legal entity.");
+        }
+
+        var normalizedCode = code.Trim().ToUpperInvariant();
+        var existingBranches = await repository.ListBranchesAsync(ctx.TenantId, legalEntity.Id, cancellationToken);
+        if (existingBranches.Any(b => string.Equals(b.Code, normalizedCode, StringComparison.OrdinalIgnoreCase)))
+        {
+            return Result<Branch>.Failure("PLATFORM_DUPLICATE_BRANCH_CODE", $"Branch code '{normalizedCode}' already exists under legal entity '{legalEntity.Code}'.");
+        }
+
         var branch = new Branch(
             Guid.NewGuid(),
             ctx.TenantId,
             legalEntity.Id,
-            code.Trim().ToUpperInvariant(),
+            normalizedCode,
             name.Trim(),
             string.IsNullOrWhiteSpace(timezoneIana) ? "Asia/Jakarta" : timezoneIana.Trim(),
             true,
             0,
             clock.UtcNow,
-            createdBy);
+            string.IsNullOrWhiteSpace(createdBy) ? "system" : createdBy.Trim());
 
         await repository.AddBranchAsync(branch, cancellationToken);
-        await RecordAuditAsync(ctx, "platform.branch.created", "Branch", branch.Id.ToString(), null, AuditRedactor.RedactObject(branch), null, cancellationToken);
+        await RecordAuditAsync(ctx, "platform.branch.created", "Branch", branch.Id.ToString(), null, JsonSerializer.Serialize(branch), null, cancellationToken);
         return Result<Branch>.Success(branch);
     }
 
@@ -160,25 +196,47 @@ public sealed class PlatformService(IPlatformRepository repository, IClock clock
         string createdBy,
         CancellationToken cancellationToken = default)
     {
+        if (ctx.TenantId == Guid.Empty)
+        {
+            return Result<Warehouse>.Failure("TENANT_REQUIRED", "Authenticated tenant context is required.");
+        }
+
+        if (branchId == Guid.Empty || string.IsNullOrWhiteSpace(code) || string.IsNullOrWhiteSpace(name))
+        {
+            return Result<Warehouse>.Failure("PLATFORM_INVALID_WAREHOUSE", "BranchId, warehouse code, and name are required.");
+        }
+
         var branch = await repository.GetBranchAsync(ctx.TenantId, branchId, cancellationToken);
         if (branch is null)
         {
             return Result<Warehouse>.Failure("PLATFORM_BRANCH_NOT_FOUND", "Branch not found in tenant scope.");
         }
 
+        if (!branch.IsActive)
+        {
+            return Result<Warehouse>.Failure("PLATFORM_BRANCH_INACTIVE", "Cannot create warehouse under an inactive branch.");
+        }
+
+        var normalizedCode = code.Trim().ToUpperInvariant();
+        var existingWarehouses = await repository.ListWarehousesAsync(ctx.TenantId, branch.Id, cancellationToken);
+        if (existingWarehouses.Any(w => string.Equals(w.Code, normalizedCode, StringComparison.OrdinalIgnoreCase)))
+        {
+            return Result<Warehouse>.Failure("PLATFORM_DUPLICATE_WAREHOUSE_CODE", $"Warehouse code '{normalizedCode}' already exists under branch '{branch.Code}'.");
+        }
+
         var warehouse = new Warehouse(
             Guid.NewGuid(),
             ctx.TenantId,
             branch.Id,
-            code.Trim().ToUpperInvariant(),
+            normalizedCode,
             name.Trim(),
             true,
             0,
             clock.UtcNow,
-            createdBy);
+            string.IsNullOrWhiteSpace(createdBy) ? "system" : createdBy.Trim());
 
         await repository.AddWarehouseAsync(warehouse, cancellationToken);
-        await RecordAuditAsync(ctx, "platform.warehouse.created", "Warehouse", warehouse.Id.ToString(), null, AuditRedactor.RedactObject(warehouse), null, cancellationToken);
+        await RecordAuditAsync(ctx, "platform.warehouse.created", "Warehouse", warehouse.Id.ToString(), null, JsonSerializer.Serialize(warehouse), null, cancellationToken);
         return Result<Warehouse>.Success(warehouse);
     }
 
