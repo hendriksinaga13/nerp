@@ -20,6 +20,9 @@ public sealed class PostgresDistributionRepository(PostgresDocumentStore store) 
     public Task<VehicleRecord?> GetVehicleByPlateAsync(Guid tenantId, string plateNumber, CancellationToken ct = default) =>
         store.GetByNaturalKeyAsync<VehicleRecord>(tenantId, Mod, "vehicle", plateNumber.Trim().ToUpperInvariant(), ct);
 
+    public async Task<IReadOnlyList<VehicleRecord>> ListVehiclesAsync(Guid tenantId, CancellationToken ct = default) =>
+        (await store.ListAsync<VehicleRecord>(tenantId, Mod, "vehicle", ct)).OrderBy(v => v.PlateNumber).ToList();
+
     public Task SaveVehicleAsync(VehicleRecord vehicle, CancellationToken ct = default) =>
         store.UpsertAsync(vehicle.TenantId, Mod, "vehicle", vehicle.Id.ToString("D"), vehicle, naturalKey: vehicle.PlateNumber.Trim().ToUpperInvariant(), ct: ct);
 
@@ -29,11 +32,17 @@ public sealed class PostgresDistributionRepository(PostgresDocumentStore store) 
     public Task<RouteRecord?> GetRouteByCodeAsync(Guid tenantId, string code, CancellationToken ct = default) =>
         store.GetByNaturalKeyAsync<RouteRecord>(tenantId, Mod, "route", code.Trim().ToUpperInvariant(), ct);
 
+    public async Task<IReadOnlyList<RouteRecord>> ListRoutesAsync(Guid tenantId, CancellationToken ct = default) =>
+        (await store.ListAsync<RouteRecord>(tenantId, Mod, "route", ct)).OrderBy(r => r.Code).ToList();
+
     public Task SaveRouteAsync(RouteRecord route, CancellationToken ct = default) =>
         store.UpsertAsync(route.TenantId, Mod, "route", route.Id.ToString("D"), route, naturalKey: route.Code.Trim().ToUpperInvariant(), ct: ct);
 
     public Task<DispatchManifestRecord?> GetManifestByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default) =>
         store.GetByIdAsync<DispatchManifestRecord>(tenantId, Mod, "manifest", id.ToString("D"), ct);
+
+    public async Task<IReadOnlyList<DispatchManifestRecord>> ListManifestsAsync(Guid tenantId, CancellationToken ct = default) =>
+        (await store.ListAsync<DispatchManifestRecord>(tenantId, Mod, "manifest", ct)).OrderByDescending(m => m.DispatchedAtUtc).ToList();
 
     public async Task<IReadOnlyList<DispatchManifestRecord>> ListActiveManifestsByVehicleAsync(Guid tenantId, Guid vehicleId, CancellationToken ct = default)
     {

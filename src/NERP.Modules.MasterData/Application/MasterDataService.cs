@@ -29,6 +29,7 @@ public interface IMasterDataRepository
     Task SaveConversionAsync(ProductUomConversion conversion, CancellationToken ct = default);
 
     Task<ProductBarcode?> GetBarcodeAsync(Guid tenantId, string barcode, CancellationToken ct = default);
+    Task<IReadOnlyList<ProductBarcode>> ListBarcodesAsync(Guid tenantId, CancellationToken ct = default);
     Task SaveBarcodeAsync(ProductBarcode barcode, CancellationToken ct = default);
 
     Task<CustomerRecord?> GetCustomerByCodeAsync(Guid tenantId, string code, CancellationToken ct = default);
@@ -45,6 +46,7 @@ public interface IMasterDataRepository
     Task SavePriceListAsync(PriceListRecord priceList, CancellationToken ct = default);
 
     Task<IReadOnlyList<PriceListItemRecord>> ListPriceListItemsAsync(Guid tenantId, Guid priceListId, Guid productId, CancellationToken ct = default);
+    Task<IReadOnlyList<PriceListItemRecord>> ListPriceListItemsByPriceListAsync(Guid tenantId, Guid priceListId, CancellationToken ct = default);
     Task SavePriceListItemAsync(PriceListItemRecord item, CancellationToken ct = default);
 }
 
@@ -123,7 +125,8 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
         ProductTrackingMode trackingMode,
         string taxClassCode,
         string actor,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? primaryBarcode = null)
     {
         if (string.IsNullOrWhiteSpace(sku) || string.IsNullOrWhiteSpace(name))
         {
@@ -151,6 +154,12 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
             return Result<ProductRecord>.Failure("MD_UOM_NOT_FOUND", "Base UOM not found in tenant scope.");
         }
 
+        var normalizedBarcode = string.IsNullOrWhiteSpace(primaryBarcode) ? null : primaryBarcode.Trim();
+        if (normalizedBarcode is not null && await repository.GetBarcodeAsync(tenantId, normalizedBarcode, ct) is not null)
+        {
+            return Result<ProductRecord>.Failure("MD_DUPLICATE_BARCODE", $"Barcode '{normalizedBarcode}' already exists in this tenant.");
+        }
+
         var product = new ProductRecord(
             Guid.NewGuid(),
             tenantId,
@@ -167,6 +176,11 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
             actor);
 
         await repository.SaveProductAsync(product, ct);
+        if (normalizedBarcode is not null)
+        {
+            await repository.SaveBarcodeAsync(new ProductBarcode(Guid.NewGuid(), tenantId, product.Id, baseUomId, normalizedBarcode, true), ct);
+        }
+
         return Result<ProductRecord>.Success(product);
     }
 
@@ -445,12 +459,22 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
             return Result<PriceListItemRecord>.Failure("MD_PRICELIST_INACTIVE", "Price list is inactive.");
         }
 
+        var effectiveUomId = uomId;
+        if (effectiveUomId == Guid.Empty)
+        {
+            var prod = await repository.GetProductByIdAsync(tenantId, productId, ct);
+            if (prod is not null)
+            {
+                effectiveUomId = prod.BaseUomId;
+            }
+        }
+
         var item = new PriceListItemRecord(
             Guid.NewGuid(),
             tenantId,
             priceListId,
             productId,
-            uomId,
+            effectiveUomId,
             new Money(unitPrice, pl.CurrencyCode),
             validFromUtc,
             validToUtc,
@@ -605,9 +629,11 @@ public sealed class MasterDataService(IMasterDataRepository repository, IClock c
     public Task<IReadOnlyList<ProductCategory>> ListCategoriesAsync(Guid tenantId, CancellationToken ct = default) => repository.ListCategoriesAsync(tenantId, ct);
     public Task<IReadOnlyList<ProductBrand>> ListBrandsAsync(Guid tenantId, CancellationToken ct = default) => repository.ListBrandsAsync(tenantId, ct);
     public Task<IReadOnlyList<ProductRecord>> ListProductsAsync(Guid tenantId, CancellationToken ct = default) => repository.ListProductsAsync(tenantId, ct);
+    public Task<IReadOnlyList<ProductBarcode>> ListBarcodesAsync(Guid tenantId, CancellationToken ct = default) => repository.ListBarcodesAsync(tenantId, ct);
     public Task<IReadOnlyList<CustomerRecord>> ListCustomersAsync(Guid tenantId, CancellationToken ct = default) => repository.ListCustomersAsync(tenantId, ct);
     public Task<IReadOnlyList<SupplierRecord>> ListSuppliersAsync(Guid tenantId, CancellationToken ct = default) => repository.ListSuppliersAsync(tenantId, ct);
     public Task<IReadOnlyList<PriceListRecord>> ListPriceListsAsync(Guid tenantId, CancellationToken ct = default) => repository.ListPriceListsAsync(tenantId, ct);
+    public Task<IReadOnlyList<PriceListItemRecord>> ListPriceListItemsByPriceListAsync(Guid tenantId, Guid priceListId, CancellationToken ct = default) => repository.ListPriceListItemsByPriceListAsync(tenantId, priceListId, ct);
 
     private static bool TryNormalizeCurrencyCode(string? currencyCode, out string normalized)
     {

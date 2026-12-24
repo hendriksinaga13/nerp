@@ -5,17 +5,17 @@
         <StackPanel DockPanel.Dock="Top" Margin="0,0,0,12">
             <TextBlock Text="Procurement (Procure-to-Pay)" FontSize="18" FontWeight="Bold" Margin="0,0,0,8" />
             <WrapPanel Margin="0,0,0,8">
-                <StackPanel Margin="0,0,10,6" Width="180">
-                    <TextBlock Text="Legal Entity ID" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
-                    <TextBox Text="{Binding LegalEntityId, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                <StackPanel Margin="0,0,10,6" Width="190">
+                    <TextBlock Text="Perusahaan (Legal Entity)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                    <ComboBox ItemsSource="{Binding LegalEntityLookups}" SelectedItem="{Binding SelectedLegalEntity}" DisplayMemberPath="DisplayLabel" Padding="4" />
                 </StackPanel>
                 <StackPanel Margin="0,0,10,6" Width="180">
-                    <TextBlock Text="Branch ID" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
-                    <TextBox Text="{Binding BranchId, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                    <TextBlock Text="Cabang (Branch)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                    <ComboBox ItemsSource="{Binding BranchLookups}" SelectedItem="{Binding SelectedBranch}" DisplayMemberPath="DisplayLabel" Padding="4" />
                 </StackPanel>
-                <StackPanel Margin="0,0,10,6" Width="180">
-                    <TextBlock Text="Warehouse ID" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
-                    <TextBox Text="{Binding WarehouseId, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                <StackPanel Margin="0,0,10,6" Width="190">
+                    <TextBlock Text="Gudang (Warehouse)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                    <ComboBox ItemsSource="{Binding WarehouseLookups}" SelectedItem="{Binding SelectedWarehouse}" DisplayMemberPath="DisplayLabel" Padding="4" />
                 </StackPanel>
                 <StackPanel Margin="0,0,10,6" Width="210">
                     <TextBlock Text="Supplier (Lookup)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
@@ -25,7 +25,7 @@
                     <TextBlock Text="Produk (Lookup)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
                     <ComboBox ItemsSource="{Binding ProductLookups}" SelectedItem="{Binding SelectedProduct}" DisplayMemberPath="DisplayLabel" Padding="4" />
                 </StackPanel>
-                <StackPanel Margin="0,0,10,6" Width="90">
+                <StackPanel Margin="0,0,10,6" Width="85">
                     <TextBlock Text="Qty" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
                     <TextBox Text="{Binding Quantity, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
                 </StackPanel>
@@ -35,7 +35,7 @@
                 </StackPanel>
             </WrapPanel>
             <StackPanel Orientation="Horizontal">
-                <Button Content="Buat PO Baru (F2)" Command="{Binding CreatePoCommand}" Padding="12,6" FontWeight="SemiBold" Margin="0,0,8,0" />
+                <Button Content="Buat PO Baru (Ctrl+S)" Command="{Binding CreatePoCommand}" Padding="12,6" FontWeight="SemiBold" Margin="0,0,8,0" />
                 <Button Content="Approve PO Terpilih (SoD)" Command="{Binding ApproveSelectedPoCommand}" Padding="12,6" Margin="0,0,8,0" />
                 <Button Content="Refresh (F5)" Command="{Binding RefreshCommand}" Padding="12,6" />
             </StackPanel>
@@ -46,7 +46,7 @@
                   Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}">
             <DataGrid.Columns>
                 <DataGridTextColumn Header="No. PO" Binding="{Binding DocNumber}" Width="160" />
-                <DataGridTextColumn Header="Supplier ID" Binding="{Binding SupplierId}" Width="220" />
+                <DataGridTextColumn Header="Supplier" Binding="{Binding SupplierDisplay}" Width="240" />
                 <DataGridTextColumn Header="Mata Uang" Binding="{Binding CurrencyCode}" Width="90" />
                 <DataGridTextColumn Header="Total" Binding="{Binding TotalAmount, StringFormat=N2}" Width="140" />
                 <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="*" />

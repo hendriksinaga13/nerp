@@ -6,18 +6,18 @@
 
 ---
 
-## Summary Counts (Post-Wave 2)
+## Summary Counts (Post-Wave 3)
 
 | Severity | Open | Fixed | Target Remediation Waves |
 | :--- | :-: | :-: | :--- |
-| **P0 — Kritis (Blocker)** | 11 | 31 | Wave 1 (`13 FIXED`), Wave 2 (`18 FIXED`), Wave 3 (`5`), Wave 4 (`6`) |
-| **P1 — Tinggi (High)** | 12 | 33 | Wave 0 (`6 FIXED`), Wave 1 (`12 FIXED`), Wave 2 (`15 FIXED`), Wave 3 (`7`), Wave 4 (`5`) |
+| **P0 — Kritis (Blocker)** | 6 | 36 | Wave 1 (`13 FIXED`), Wave 2 (`18 FIXED`), Wave 3 (`5 FIXED`), Wave 4 (`6`) |
+| **P1 — Tinggi (High)** | 5 | 40 | Wave 0 (`6 FIXED`), Wave 1 (`12 FIXED`), Wave 2 (`15 FIXED`), Wave 3 (`7 FIXED`), Wave 4 (`5`) |
 | **P2 — Menengah (Medium)** | 28 | 0 | Wave 5 (`v3.1.1`) |
 | **P3 — Rendah (Low)** | 20 | 0 | Wave 5 (`v3.1.1`) |
 
 ---
 
-## P0 — KRITIS (42 Groups — 31 VERIFIED_FIXED across Waves 1–2)
+## P0 — KRITIS (42 Groups — 36 VERIFIED_FIXED across Waves 1–3)
 
 | ID | Domain | Evidence (`file:line`) | Defect Summary | Target Wave | Status |
 | :--- | :--- | :--- | :--- | :-: | :-: |
@@ -51,11 +51,11 @@
 | `BUG-P0-28` | SFA Sync | `SfaSyncService.cs`, `PostgresSfaSyncRepository.cs`, `SfaSyncEndpoints.cs` | Server-side Non-LWW `aggregateId`/`expectedVersion` check, future clock-skew rejection, cumulative offline exposure cap, resolved ticket lock (`409`) (`DOM-006`). | Wave 2 | `VERIFIED_FIXED` |
 | `BUG-P0-29` | Tax/Promo | `CompliancePromotionsService.cs`, `PostgresCompliancePromotionsRepository.cs` | PPh 22 collection `+` vs PPh 23 `-`, exact multiply-before-divide DPP Nilai Lain, case-insensitive PG lookups, `BuyXGetY` free-unit & zero-price budget guard (`DOM-007`, `PG-001`). | Wave 2 | `VERIFIED_FIXED` |
 | `BUG-P0-30` | Domain NRE | All 12 domain services & `IntegrationsBiService.cs` | Comprehensive null/empty/negative input guards and `SemaphoreSlim` concurrency locks across all 12 modules (`DOM-004..007`). | Wave 2 | `VERIFIED_FIXED` |
-| `BUG-P0-31` | Desktop DTO | `NerpDesktopApiClient.cs` vs `MasterDataEndpoints`/`InventoryEndpoints`/`SfaSyncEntities` | 7 silent DTO mismatches: `primaryBarcode`/`barcode`/`standardPrice`/`Version=0`, `creditLimit` vs `creditLimitAmount`, PriceList `uomId` & dates, `avgUnitCost` & `sourceDoc*`, SFA `commandType`/`isResolved`, integer enums `"0"`/`"1"`. | Wave 3 | `OPEN` |
-| `BUG-P0-32` | Desktop WPF | `CoreErpTabViewModels.cs:440,562,734,911`, `ShellViewModel.cs:205-222` | `LoadLookupsAsync()` never called in production WPF; operational dropdowns permanently empty. | Wave 3 | `OPEN` |
-| `BUG-P0-33` | Desktop WPF | `InventoryView`, `ProcurementView`, `SalesO2cView`, `FinanceGlView` | Raw `Guid` inputs/columns required across 4 operational tabs; `ListWarehousesAsync()` missing. | Wave 3 | `OPEN` |
-| `BUG-P0-34` | Desktop WPF | `ViewModelBase.cs:71`, `App.xaml.cs`, `NerpDesktopApiClient.cs:188,216,711,728,779` | Unhandled `async void` & HTTP/JSON exceptions crash WPF process fatally. | Wave 3 | `OPEN` |
-| `BUG-P0-35` | Desktop WPF | `WmsView`, `DistributionView`, `IndonesiaTaxView`, `SfaConflictsView`, `ExecutiveBiView` | 5 of 10 module tabs are non-functional stubs, missing commands/resolve actions, or synthetic data. | Wave 3 | `OPEN` |
+| `BUG-P0-31` | Desktop DTO | `NerpDesktopApiClient.cs`, `MasterDataEndpoints.cs`, `MasterDataService.cs` | Fixed all 7 silent DTO mismatches: atomic `Barcode` + enriched `StandardPrice` + `Version=0`, `creditLimitAmount`, PriceList `uomId` & `validFrom/ToUtc`, `avgUnitCost` & `sourceDocType/Id`, SFA `commandType`/`isResolved`, readable enum names (`DESK-014`, `PG-001`). | Wave 3 | `VERIFIED_FIXED` |
+| `BUG-P0-32` | Desktop WPF | `ShellViewModel.cs`, `CoreErpTabViewModels.cs`, `ExtendedErpTabViewModels.cs` | `OpenOrFocusTab` auto-propagates Org context and invokes `RefreshTabAsync()` (serialized via `SemaphoreSlim`) across all 12 tabs (`DESK-014`, `DESK-015`). | Wave 3 | `VERIFIED_FIXED` |
+| `BUG-P0-33` | Desktop WPF | `InventoryView`, `ProcurementView`, `SalesO2cView`, `FinanceGlView`, `CoreErpTabViewModels.cs` | Added `ListWarehousesAsync()`, Zero-GUID Org/Warehouse/Period ComboBoxes and human-readable DataGrid display columns across all 4 core operational tabs (`DESK-014`). | Wave 3 | `VERIFIED_FIXED` |
+| `BUG-P0-34` | Desktop WPF | `ViewModelBase.cs`, `App.xaml.cs`, `MainWindow.xaml.cs`, `NerpDesktopApiClient.cs` | Crash-safe `AsyncRelayCommand`, global WPF exception hooks (`DispatcherUnhandledException`/`UnobservedTaskException`/`AppDomain`), safe `async void` guards, and full HTTP/JSON `try/catch` in `NerpDesktopApiClient` (`DESK-015`). | Wave 3 | `VERIFIED_FIXED` |
+| `BUG-P0-35` | Desktop WPF | `WmsView`, `DistributionView`, `IndonesiaTaxView`, `SfaConflictsView`, `ExecutiveBiView`, `ExtendedErpTabViewModels.cs` | Replaced all 5 stub/partial tabs with full live API workflows (WMS Bin/Putaway/FEFO Pick/Cycle Count, Distribution Fleet/Routes/Manifest/POD, interactive Indonesia Tax & Coretax, SFA Conflict Resolution, BI editable aging & live Report Lineage) (`DESK-015`). | Wave 3 | `VERIFIED_FIXED` |
 | `BUG-P0-36` | Android SFA | `mobile/nerp-sfa-android/.../SfaRepository.kt:145` | Runtime `IllegalArgumentException` parsing `CustomerRecord.creditLimit` `JsonObject` as primitive. | Wave 4 | `OPEN` |
 | `BUG-P0-37` | Android SFA | `mobile/nerp-sfa-android/.../SfaApiDtos.kt:55`, `SfaRepository.kt:314-320` | Integer `SyncEventOutcome.Status` falls into `else -> APPLIED`, silently violating ADR-012 Non-LWW. | Wave 4 | `OPEN` |
 | `BUG-P0-38` | Worker | `src/NERP.Worker/Program.cs:8-32`, `NERP.Worker/Dockerfile:13` | No-op stub worker + Dockerfile uses `dotnet/runtime:8.0` lacking `Microsoft.AspNetCore.App` (startup crash). | Wave 4 | `OPEN` |
@@ -66,11 +66,11 @@
 
 ---
 
-## P1 — TINGGI (Summary Tracker — 45 Groups — 33 VERIFIED_FIXED across Waves 0–2)
+## P1 — TINGGI (Summary Tracker — 45 Groups — 40 VERIFIED_FIXED across Waves 0–3)
 - **`BUG-P1-01..06` (Wave 0 — `VERIFIED_FIXED`)**: Refreshed `docs/audit/*`, filtered Audit Trail Viewer, `/api/v1/system/diagnostics` & DB mode badge in WPF (`PR #23`).
 - **`BUG-P1-07..18` (Wave 1 — `VERIFIED_FIXED`)**: `AuditRedactor` `TaxId`/NPWP + `"nik"` boundary + JSON fallback; `ChangePasswordAsync` session revocation & reuse guard; inactive tenant & `device.UserId` binding; duplicate username `409`; `/ready` real PG `CanConnectAsync`; `UseForwardedHeaders()` + CORS + security headers + expanded rate limits; `POST /finance/settlements` AP vs AR authorization (`SEC-007`, `SEC-008`, `PG-001`).
 - **`BUG-P1-19..33` (Wave 2 — `VERIFIED_FIXED`)**: All null/empty/`ArgumentException`/ISO-3 currency guards across 12 modules; mandatory SoD on `ApproveInvoiceVarianceAsync`, `ApproveDiscountAsync`, `ReleaseCreditHoldAsync` + base-currency FX bypass guard; MWA negative-stock recovery fix; multi-currency balance/settlement mismatch guard (`409`); `ResolveEffectivePriceAsync(uomId)`; Procurement/Sales state machine hardening & remaining uninvoiced `OpenSalesOrderExposure`; Transfer `ExpiryDate` & `CostingMethod` preservation; Finance active accounts / non-overlapping periods / safe `TryGetValue` reports; WMS `ExpiryDate` conflict guard / `BIN|LOT` scan / duplicate packing slip block; Distribution duplicate plate/route & active vehicle busy lock; SFA bounded grace hours & `LocalSequence` validation; Indonesia Tax newest PPh rule / Coretax CSV formula injection guard & `<PPhCode>` XML + `Issued`-only export / promo validation & tie-breakers; BI granular aging bucket `ContentSha256` & true async `PostgresIntegrationsBiRepository` + `PostgresCompliancePromotionsRepository` (`PROC-003`, `SALES-001`, `DOM-004..007`, `PG-001`).
-- **`BUG-P1-34..40` (Wave 3)**: Missing WPF Admin screens (Org Hierarchy, IAM Users/Devices/Change-Password, Approval Inbox); top-bar `LegalEntity`/`Branch` ID sync & non-admin 403; keyboard bindings (`F5`/`Ctrl+S`/`Enter`/`IsDefault`) & DPAPI session restore; `LocalServerBootstrapper` `127.0.0.1` binding & lifecycle cleanup; Windows Installer PostgreSQL setup UX + `PrepareToInstall`/`[UninstallRun]` stop `NERP.Api.exe`; `JALANKAN-NERP.bat` secure password & no plaintext secret leak; `windows-installer.yml` tag versioning.
+- **`BUG-P1-34..40` (Wave 3 — `VERIFIED_FIXED`)**: Added live `AdminApprovalTabViewModel`/`AdminApprovalView` (`Alt+M`: Org Hierarchy CRUD, IAM Users/Devices/Revoke/Change-Password, SoD Approval Inbox); top-bar `LookupItemDto` LegalEntity/Branch/Warehouse ID sync + graceful non-admin 403 suppression; global `F5`/`Ctrl+S`/`Enter`/`IsDefault` bindings + DPAPI `TryRestoreSessionAsync()`; `LocalServerBootstrapper` loopback `127.0.0.1` binding + `ShutdownLocalServer()` on exit; Inno Setup optional PostgreSQL 16 wizard page + `PrepareToInstall` & `[UninstallRun]` stop `NERP.Api.exe` + ACL-restricted `server-secrets.json`; `JALANKAN-NERP.bat` `-AsSecureString` & zero CLI secret leaks; `windows-installer.yml` dynamic tag versioning (`DESK-014..016`, `PKG-002`, `PG-001`).
 - **`BUG-P1-41..45` (Wave 4)**: Relational migration Wave DB-2 for remaining 8 JSONB modules + composite `(tenant_id, id)` FKs + missing indexes + append-only `GRANT SELECT, INSERT`; Android SFA Wave 1 completion (product picker, multi-line cart, JWT refresh, WorkManager cancel on 401, Gradle wrapper + CI); Caddy limits/headers/route restriction; Docker `./src` mount & DR drill script fixes.
 
 ---

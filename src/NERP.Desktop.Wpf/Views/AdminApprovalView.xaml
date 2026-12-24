@@ -1,0 +1,191 @@
+<UserControl x:Class="NERP.Desktop.Wpf.Views.AdminApprovalView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <DockPanel Margin="12">
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+            <TextBlock Text="Admin &amp; Approval Console — Organisasi, IAM &amp; SoD Approval Inbox" FontSize="18" FontWeight="Bold" Margin="0,0,0,8" />
+            <StackPanel Orientation="Horizontal">
+                <Button Content="Refresh Semua (F5)" Command="{Binding RefreshAllCommand}" Padding="12,6" />
+                <TextBlock Text="{Binding StatusMessage}" VerticalAlignment="Center" Margin="12,0,0,0" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" TextWrapping="Wrap" />
+            </StackPanel>
+        </StackPanel>
+
+        <TabControl Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}">
+            <!-- 1. ORG HIERARCHY -->
+            <TabItem Header="1. Hierarki Organisasi (PT / Cabang / Gudang)">
+                <Grid Margin="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="10" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="10" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <DockPanel Grid.Column="0">
+                        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                            <TextBlock Text="Perusahaan (Legal Entity)" FontWeight="Bold" Margin="0,0,0,6" />
+                            <TextBlock Text="Kode PT *" FontSize="11" />
+                            <TextBox Text="{Binding NewLeCode, UpdateSourceTrigger=PropertyChanged}" Padding="5" Margin="0,0,0,4" />
+                            <TextBlock Text="Nama Perusahaan *" FontSize="11" />
+                            <TextBox Text="{Binding NewLeName, UpdateSourceTrigger=PropertyChanged}" Padding="5" Margin="0,0,0,4" />
+                            <TextBlock Text="NPWP (Opsional)" FontSize="11" />
+                            <TextBox Text="{Binding NewLeTaxId, UpdateSourceTrigger=PropertyChanged}" Padding="5" Margin="0,0,0,6" />
+                            <Button Content="+ Tambah Perusahaan" Command="{Binding CreateLegalEntityCommand}" Padding="10,6" />
+                        </StackPanel>
+                        <ListBox ItemsSource="{Binding LegalEntities}" SelectedItem="{Binding SelectedLegalEntity}" DisplayMemberPath="DisplayLabel" />
+                    </DockPanel>
+
+                    <DockPanel Grid.Column="2">
+                        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                            <TextBlock Text="Cabang (Branch)" FontWeight="Bold" Margin="0,0,0,6" />
+                            <TextBlock Text="Induk Perusahaan" FontSize="11" />
+                            <ComboBox ItemsSource="{Binding LegalEntities}" SelectedItem="{Binding SelectedLegalEntity}" DisplayMemberPath="DisplayLabel" Margin="0,0,0,4" />
+                            <TextBlock Text="Kode Cabang *" FontSize="11" />
+                            <TextBox Text="{Binding NewBranchCode, UpdateSourceTrigger=PropertyChanged}" Padding="5" Margin="0,0,0,4" />
+                            <TextBlock Text="Nama Cabang *" FontSize="11" />
+                            <TextBox Text="{Binding NewBranchName, UpdateSourceTrigger=PropertyChanged}" Padding="5" Margin="0,0,0,6" />
+                            <Button Content="+ Tambah Cabang" Command="{Binding CreateBranchCommand}" Padding="10,6" />
+                        </StackPanel>
+                        <ListBox ItemsSource="{Binding Branches}" SelectedItem="{Binding SelectedBranch}" DisplayMemberPath="DisplayLabel" />
+                    </DockPanel>
+
+                    <DockPanel Grid.Column="4">
+                        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                            <TextBlock Text="Gudang (Warehouse)" FontWeight="Bold" Margin="0,0,0,6" />
+                            <TextBlock Text="Induk Cabang" FontSize="11" />
+                            <ComboBox ItemsSource="{Binding Branches}" SelectedItem="{Binding SelectedBranch}" DisplayMemberPath="DisplayLabel" Margin="0,0,0,4" />
+                            <TextBlock Text="Kode Gudang *" FontSize="11" />
+                            <TextBox Text="{Binding NewWarehouseCode, UpdateSourceTrigger=PropertyChanged}" Padding="5" Margin="0,0,0,4" />
+                            <TextBlock Text="Nama Gudang *" FontSize="11" />
+                            <TextBox Text="{Binding NewWarehouseName, UpdateSourceTrigger=PropertyChanged}" Padding="5" Margin="0,0,0,6" />
+                            <Button Content="+ Tambah Gudang" Command="{Binding CreateWarehouseCommand}" Padding="10,6" />
+                        </StackPanel>
+                        <ListBox ItemsSource="{Binding Warehouses}" DisplayMemberPath="DisplayLabel" />
+                    </DockPanel>
+                </Grid>
+            </TabItem>
+
+            <!-- 2. IAM USERS, DEVICES & PASSWORD -->
+            <TabItem Header="2. IAM Users, Devices &amp; Ganti Password">
+                <Grid Margin="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="1.2*" />
+                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <DockPanel Grid.Column="0">
+                        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                            <TextBlock Text="Buat User Baru (Scoped RBAC)" FontWeight="Bold" Margin="0,0,0,6" />
+                            <WrapPanel>
+                                <StackPanel Margin="0,0,8,6" Width="125">
+                                    <TextBlock Text="Username *" FontSize="11" />
+                                    <TextBox Text="{Binding NewUsername, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,8,6" Width="165">
+                                    <TextBlock Text="Email *" FontSize="11" />
+                                    <TextBox Text="{Binding NewUserEmail, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,8,6" Width="135">
+                                    <TextBlock Text="Password Awal *" FontSize="11" />
+                                    <PasswordBox Padding="5" PasswordChanged="OnNewUserPasswordChanged" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,8,6" Width="115">
+                                    <TextBlock Text="Role Code" FontSize="11" />
+                                    <TextBox Text="{Binding NewRoleCode, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,8,6" Width="280">
+                                    <TextBlock Text="Permissions (CSV)" FontSize="11" />
+                                    <TextBox Text="{Binding NewPermissionsCsv, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                                </StackPanel>
+                                <Button Content="+ Buat User" Command="{Binding CreateUserCommand}" Padding="12,6" VerticalAlignment="Bottom" Margin="0,0,0,6" FontWeight="SemiBold" />
+                            </WrapPanel>
+                        </StackPanel>
+
+                        <DataGrid ItemsSource="{Binding Users}" AutoGenerateColumns="False" IsReadOnly="True"
+                                  Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Username" Binding="{Binding Username}" Width="140" />
+                                <DataGridTextColumn Header="Email" Binding="{Binding Email}" Width="*" />
+                                <DataGridCheckBoxColumn Header="Aktif" Binding="{Binding IsActive}" Width="60" />
+                                <DataGridCheckBoxColumn Header="Wajib Ganti Pass" Binding="{Binding MustChangePassword}" Width="110" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </DockPanel>
+
+                    <DockPanel Grid.Column="2">
+                        <Border DockPanel.Dock="Top" Padding="10" Margin="0,0,0,10" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="4">
+                            <StackPanel>
+                                <TextBlock Text="Ganti Password Saya" FontWeight="Bold" Margin="0,0,0,6" />
+                                <TextBlock Text="Password Saat Ini" FontSize="11" />
+                                <PasswordBox Padding="5" Margin="0,0,0,4" PasswordChanged="OnCurrentPasswordChanged" />
+                                <TextBlock Text="Password Baru (min. 10 karakter)" FontSize="11" />
+                                <PasswordBox Padding="5" Margin="0,0,0,4" PasswordChanged="OnNewPasswordChanged" />
+                                <TextBlock Text="Konfirmasi Password Baru" FontSize="11" />
+                                <PasswordBox Padding="5" Margin="0,0,0,6" PasswordChanged="OnConfirmNewPasswordChanged" />
+                                <Button Content="Ubah Password" Command="{Binding ChangePasswordCommand}" Padding="10,6" HorizontalAlignment="Left" />
+                            </StackPanel>
+                        </Border>
+
+                        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,6">
+                            <TextBlock Text="Sesi Device Aktif" FontWeight="Bold" VerticalAlignment="Center" />
+                            <Button Content="Cabut Device Terpilih (Revoke)" Command="{Binding RevokeSelectedDeviceCommand}" Padding="10,4" Margin="10,0,0,0" />
+                        </StackPanel>
+
+                        <DataGrid ItemsSource="{Binding Devices}" SelectedItem="{Binding SelectedDevice}" AutoGenerateColumns="False" IsReadOnly="True"
+                                  Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Device Name" Binding="{Binding DeviceName}" Width="140" />
+                                <DataGridTextColumn Header="Status" Binding="{Binding StatusLabel}" Width="*" />
+                                <DataGridTextColumn Header="Last Seen" Binding="{Binding LastSeenUtc, StringFormat='MM-dd HH:mm'}" Width="95" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </DockPanel>
+                </Grid>
+            </TabItem>
+
+            <!-- 3. APPROVAL INBOX -->
+            <TabItem Header="3. Approval Inbox (SoD)">
+                <Grid Margin="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <DockPanel Grid.Column="0">
+                        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
+                            <TextBlock Text="Purchase Orders Pending Approval" FontWeight="Bold" VerticalAlignment="Center" />
+                            <Button Content="Approve PO Terpilih (SoD)" Command="{Binding ApproveSelectedPoCommand}" Padding="10,5" Margin="12,0,0,0" FontWeight="SemiBold" />
+                        </StackPanel>
+                        <DataGrid ItemsSource="{Binding PendingPurchaseOrders}" SelectedItem="{Binding SelectedPendingPo}" AutoGenerateColumns="False" IsReadOnly="True"
+                                  Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="No. PO" Binding="{Binding DocNumber}" Width="140" />
+                                <DataGridTextColumn Header="Total" Binding="{Binding TotalAmount, StringFormat=N2}" Width="130" />
+                                <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="*" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </DockPanel>
+
+                    <DockPanel Grid.Column="2">
+                        <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="0,0,0,8">
+                            <TextBlock Text="Sales Orders (Diskon / Credit Hold)" FontWeight="Bold" VerticalAlignment="Center" />
+                            <Button Content="Approve Diskon" Command="{Binding ApproveSelectedDiscountCommand}" Padding="10,5" Margin="10,0,6,0" FontWeight="SemiBold" />
+                            <Button Content="Release Credit Hold" Command="{Binding ReleaseSelectedCreditHoldCommand}" Padding="10,5" />
+                        </StackPanel>
+                        <DataGrid ItemsSource="{Binding PendingSalesOrders}" SelectedItem="{Binding SelectedPendingSales}" AutoGenerateColumns="False" IsReadOnly="True"
+                                  Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="No. SO" Binding="{Binding DocNumber}" Width="140" />
+                                <DataGridTextColumn Header="Total" Binding="{Binding TotalAmount, StringFormat=N2}" Width="130" />
+                                <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="*" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </DockPanel>
+                </Grid>
+            </TabItem>
+        </TabControl>
+    </DockPanel>
+</UserControl>

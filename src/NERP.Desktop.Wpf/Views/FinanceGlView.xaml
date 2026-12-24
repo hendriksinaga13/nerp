@@ -5,9 +5,9 @@
         <StackPanel DockPanel.Dock="Top" Margin="0,0,0,12">
             <TextBlock Text="Finance, Treasury &amp; General Ledger" FontSize="18" FontWeight="Bold" Margin="0,0,0,8" />
             <WrapPanel Margin="0,0,0,8">
-                <StackPanel Margin="0,0,10,6" Width="180">
-                    <TextBlock Text="Legal Entity ID" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
-                    <TextBox Text="{Binding LegalEntityId, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                <StackPanel Margin="0,0,10,6" Width="200">
+                    <TextBlock Text="Perusahaan (Legal Entity)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                    <ComboBox ItemsSource="{Binding LegalEntityLookups}" SelectedItem="{Binding SelectedLegalEntity}" DisplayMemberPath="DisplayLabel" Padding="4" />
                 </StackPanel>
                 <StackPanel Margin="0,0,10,6" Width="210">
                     <TextBlock Text="Akun Debit (COA Lookup)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
@@ -29,11 +29,15 @@
                     <TextBlock Text="Keterangan Jurnal" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
                     <TextBox Text="{Binding Description, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
                 </StackPanel>
+                <StackPanel Margin="0,0,10,6" Width="180">
+                    <TextBlock Text="Periode Fiskal" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                    <ComboBox ItemsSource="{Binding FiscalPeriods}" SelectedItem="{Binding SelectedFiscalPeriod}" DisplayMemberPath="DisplayLabel" Padding="4" />
+                </StackPanel>
             </WrapPanel>
             <StackPanel Orientation="Horizontal">
                 <Button Content="Post Jurnal Seimbang (Ctrl+S)" Command="{Binding PostJournalCommand}" Padding="12,6" FontWeight="SemiBold" Margin="0,0,8,0" />
                 <Button Content="Muat Trial Balance (F5)" Command="{Binding LoadTrialBalanceCommand}" Padding="12,6" Margin="0,0,8,0" />
-                <Button Content="Reopen Period (RBAC)" IsEnabled="{Binding CanReopenPeriod}" Padding="12,6" />
+                <Button Content="Reopen Period Terpilih (RBAC)" Command="{Binding ReopenSelectedPeriodCommand}" Padding="12,6" />
             </StackPanel>
             <TextBlock Text="{Binding StatusMessage}" Foreground="{DynamicResource AccentBrush}" Margin="0,8,0,0" />
         </StackPanel>

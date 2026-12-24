@@ -36,6 +36,9 @@ public sealed class InMemoryIdentityRepository : IIdentityRepository
         return Task.FromResult(_users.TryGetValue(userId, out var u) && u.TenantId == tenantId ? u : null);
     }
 
+    public Task<IReadOnlyList<UserRecord>> ListUsersAsync(Guid tenantId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<UserRecord>>(tenantId == Guid.Empty ? [] : _users.Values.Where(u => u.TenantId == tenantId).OrderBy(u => u.Username).ToList());
+
     public Task SaveUserAsync(UserRecord user, CancellationToken cancellationToken = default)
     {
         _users[user.Id] = user;
@@ -108,6 +111,9 @@ public sealed class InMemoryIdentityRepository : IIdentityRepository
 
         return Task.FromResult(_devices.TryGetValue(deviceId, out var d) && d.TenantId == tenantId ? d : null);
     }
+
+    public Task<IReadOnlyList<DeviceSessionRecord>> ListDevicesAsync(Guid tenantId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<DeviceSessionRecord>>(tenantId == Guid.Empty ? [] : _devices.Values.Where(d => d.TenantId == tenantId).OrderByDescending(d => d.LastSeenUtc).ToList());
 
     public Task SaveDeviceAsync(DeviceSessionRecord device, CancellationToken cancellationToken = default)
     {

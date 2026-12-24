@@ -83,11 +83,27 @@ public static class WmsDistributionEndpoints
                 return Results.Created($"/api/v1/wms/cycle-counts/{res.Value.Id}", res.Value);
             }));
 
+        wms.MapGet("/bins", async (HttpContext http, Guid? warehouseId, WarehouseService service, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.WmsRead, warehouseId, async p =>
+                Results.Ok(await service.ListBinsAsync(p.TenantId, warehouseId, ct))));
+
+        wms.MapGet("/putaway", async (HttpContext http, Guid? warehouseId, WarehouseService service, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.WmsRead, warehouseId, async p =>
+                Results.Ok(await service.ListPutawayTasksAsync(p.TenantId, warehouseId, ct))));
+
+        wms.MapGet("/picks", async (HttpContext http, Guid? warehouseId, WarehouseService service, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.WmsRead, warehouseId, async p =>
+                Results.Ok(await service.ListPickTasksAsync(p.TenantId, warehouseId, ct))));
+
         wms.MapGet("/bin-stocks", async (HttpContext http, Guid warehouseId, Guid productId, WarehouseService service, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.WmsRead, warehouseId, async p =>
                 Results.Ok(await service.ListProductBinStocksAsync(p.TenantId, warehouseId, productId, ct))));
 
         var dist = v1.MapGroup("/distribution");
+
+        dist.MapGet("/vehicles", async (HttpContext http, DistributionService service, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.DistributionRead, null, async p =>
+                Results.Ok(await service.ListVehiclesAsync(p.TenantId, ct))));
 
         dist.MapPost("/vehicles", async (HttpContext http, CreateVehicleRequest req, DistributionService service, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.DistributionWrite, null, async p =>
@@ -96,12 +112,20 @@ public static class WmsDistributionEndpoints
                 return res.IsSuccess ? Results.Created($"/api/v1/distribution/vehicles/{res.Value!.Id}", res.Value) : MapError(http, res.Error!.Code, res.Error.Message);
             }));
 
+        dist.MapGet("/routes", async (HttpContext http, DistributionService service, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.DistributionRead, null, async p =>
+                Results.Ok(await service.ListRoutesAsync(p.TenantId, ct))));
+
         dist.MapPost("/routes", async (HttpContext http, CreateRouteRequest req, DistributionService service, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.DistributionWrite, null, async p =>
             {
                 var res = await service.CreateRouteAsync(p.TenantId, req.Code, req.Name, req.TerritoryCode, ct);
                 return res.IsSuccess ? Results.Created($"/api/v1/distribution/routes/{res.Value!.Id}", res.Value) : MapError(http, res.Error!.Code, res.Error.Message);
             }));
+
+        dist.MapGet("/manifests", async (HttpContext http, DistributionService service, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.DistributionRead, null, async p =>
+                Results.Ok(await service.ListManifestsAsync(p.TenantId, ct))));
 
         dist.MapPost("/manifests", async (HttpContext http, CreateManifestRequest req, DistributionService service, PlatformService platform, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.DistributionDispatch, req.WarehouseId, async p =>

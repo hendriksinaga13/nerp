@@ -44,6 +44,9 @@
         <DataTemplate DataType="{x:Type vm:AuditDiagnosticsTabViewModel}">
             <views:AuditDiagnosticsView />
         </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:AdminApprovalTabViewModel}">
+            <views:AdminApprovalView />
+        </DataTemplate>
     </Window.Resources>
     <Window.InputBindings>
         <KeyBinding Key="D1" Modifiers="Alt" Command="{Binding OpenModuleCommand}" CommandParameter="masterdata" />
@@ -57,6 +60,9 @@
         <KeyBinding Key="D9" Modifiers="Alt" Command="{Binding OpenModuleCommand}" CommandParameter="sfa" />
         <KeyBinding Key="D0" Modifiers="Alt" Command="{Binding OpenModuleCommand}" CommandParameter="bi" />
         <KeyBinding Key="A" Modifiers="Alt" Command="{Binding OpenModuleCommand}" CommandParameter="audit" />
+        <KeyBinding Key="M" Modifiers="Alt" Command="{Binding OpenModuleCommand}" CommandParameter="admin" />
+        <KeyBinding Key="F5" Command="{Binding RefreshActiveTabCommand}" />
+        <KeyBinding Key="S" Modifiers="Control" Command="{Binding SaveActiveTabCommand}" />
         <KeyBinding Key="T" Modifiers="Control+Shift" Command="{Binding ToggleThemeCommand}" />
     </Window.InputBindings>
 
@@ -64,19 +70,20 @@
         <!-- Main Authenticated Shell: Sidebar + Multi-Tab Workspace -->
         <Grid Visibility="{Binding IsAuthenticated, Converter={StaticResource BoolToVis}}">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="240" />
+                <ColumnDefinition Width="250" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
             <!-- Sidebar Navigation (RBAC-filtered) -->
             <Border Grid.Column="0" Background="{DynamicResource SidebarBrush}" Padding="14">
                 <DockPanel>
-                    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,16">
+                    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,12">
                         <TextBlock Text="NERP Enterprise V3" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource SidebarTextBrush}" />
-                        <TextBlock Text="{Binding CurrentUsername, StringFormat='User: {0}'}" FontSize="12" Foreground="#94A3B8" Margin="0,4,0,2" />
-                        <TextBlock Text="{Binding DatabaseModeBadge}" FontSize="11" Foreground="{DynamicResource SidebarTextBrush}" Opacity="0.85" TextWrapping="Wrap" Margin="0,0,0,10" />
-                        <ComboBox ItemsSource="{Binding LegalEntities}" SelectedItem="{Binding SelectedLegalEntity}" Margin="0,0,0,6" />
-                        <ComboBox ItemsSource="{Binding Branches}" SelectedItem="{Binding SelectedBranch}" />
+                        <TextBlock Text="{Binding CurrentUsername, StringFormat='User: {0}'}" FontSize="12" Foreground="{DynamicResource MutedTextBrush}" Margin="0,4,0,2" />
+                        <TextBlock Text="{Binding DatabaseModeBadge}" FontSize="11" Foreground="{DynamicResource SidebarTextBrush}" Opacity="0.85" TextWrapping="Wrap" Margin="0,0,0,8" />
+                        <ComboBox ItemsSource="{Binding LegalEntityLookups}" SelectedItem="{Binding SelectedLegalEntityItem}" DisplayMemberPath="DisplayLabel" Margin="0,0,0,6" ToolTip="Perusahaan (Legal Entity)" />
+                        <ComboBox ItemsSource="{Binding BranchLookups}" SelectedItem="{Binding SelectedBranchItem}" DisplayMemberPath="DisplayLabel" Margin="0,0,0,6" ToolTip="Cabang (Branch)" />
+                        <ComboBox ItemsSource="{Binding WarehouseLookups}" SelectedItem="{Binding SelectedWarehouseItem}" DisplayMemberPath="DisplayLabel" ToolTip="Gudang Aktif (Warehouse)" />
                     </StackPanel>
 
                     <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
@@ -84,22 +91,24 @@
                         <Button Content="Logout" Command="{Binding LogoutCommand}" Padding="8,6" />
                     </StackPanel>
 
-                    <ItemsControl ItemsSource="{Binding NavigationItems}">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <Button Command="{Binding DataContext.OpenModuleCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                        CommandParameter="{Binding ModuleKey}"
-                                        Visibility="{Binding IsVisible, Converter={StaticResource BoolToVis}}"
-                                        HorizontalContentAlignment="Stretch"
-                                        Padding="10,8" Margin="0,0,0,6">
-                                    <DockPanel>
-                                        <TextBlock Text="{Binding ShortcutHint}" DockPanel.Dock="Right" FontSize="11" Opacity="0.7" />
-                                        <TextBlock Text="{Binding Label}" FontWeight="SemiBold" />
-                                    </DockPanel>
-                                </Button>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <ItemsControl ItemsSource="{Binding NavigationItems}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Button Command="{Binding DataContext.OpenModuleCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                            CommandParameter="{Binding ModuleKey}"
+                                            Visibility="{Binding IsVisible, Converter={StaticResource BoolToVis}}"
+                                            HorizontalContentAlignment="Stretch"
+                                            Padding="10,7" Margin="0,0,0,5">
+                                        <DockPanel>
+                                            <TextBlock Text="{Binding ShortcutHint}" DockPanel.Dock="Right" FontSize="11" Opacity="0.7" />
+                                            <TextBlock Text="{Binding Label}" FontWeight="SemiBold" />
+                                        </DockPanel>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
                 </DockPanel>
             </Border>
 
@@ -115,7 +124,7 @@
                         <StackPanel>
                             <TextBlock Foreground="{DynamicResource ErrorTextBrush}" FontWeight="Bold"
                                        Text="{Binding ProblemBanner.Title}" />
-                            <TextBlock Foreground="{DynamicResource ErrorTextBrush}" Text="{Binding ProblemBanner.Detail}" />
+                            <TextBlock Foreground="{DynamicResource ErrorTextBrush}" Text="{Binding ProblemBanner.Detail}" TextWrapping="Wrap" />
                             <TextBlock Foreground="{DynamicResource ErrorTextBrush}" FontSize="11"
                                        Text="{Binding ProblemBanner.CorrelationId, StringFormat='CorrelationId (Lapor IT/L1): {0}'}" />
                         </StackPanel>
@@ -158,10 +167,10 @@
                     <TextBox Text="{Binding Username, UpdateSourceTrigger=PropertyChanged}" Padding="6" Margin="0,4,0,8" />
 
                     <TextBlock Text="Password" FontSize="12" />
-                    <PasswordBox x:Name="LoginPasswordBox" Padding="6" Margin="0,4,0,8" PasswordChanged="OnPasswordChanged" />
+                    <PasswordBox x:Name="LoginPasswordBox" Padding="6" Margin="0,4,0,8" PasswordChanged="OnPasswordChanged" KeyDown="OnLoginPasswordKeyDown" />
 
                     <TextBlock Text="{Binding ValidationError}" Foreground="{DynamicResource ErrorTextBrush}" TextWrapping="Wrap" Margin="0,0,0,10" />
-                    <Button Content="Masuk (Enter)" Command="{Binding LoginCommand}" Padding="10,8" FontWeight="Bold" />
+                    <Button Content="Masuk (Enter)" Command="{Binding LoginCommand}" IsDefault="True" Padding="10,8" FontWeight="Bold" />
                 </StackPanel>
             </Border>
         </Grid>
@@ -181,6 +190,7 @@
                 </StackPanel>
             </Border>
         </Grid>
+
         <!-- First-Run Zero-Code Company & Admin Setup Wizard Overlay -->
         <Grid Background="#CC0F172A" Visibility="{Binding FirstRunSetup.IsOpen, Converter={StaticResource BoolToVis}}">
             <Border Width="440" Padding="24" CornerRadius="10" Background="{DynamicResource SurfaceBrush}" HorizontalAlignment="Center" VerticalAlignment="Center">
@@ -204,7 +214,7 @@
                     <PasswordBox Padding="6" Margin="0,3,0,8" PasswordChanged="OnSetupPasswordChanged" />
 
                     <TextBlock Text="Konfirmasi Password Admin" FontSize="12" />
-                    <PasswordBox Padding="6" Margin="0,3,0,8" PasswordChanged="OnSetupConfirmPasswordChanged" />
+                    <PasswordBox Padding="6" Margin="0,3,0,8" PasswordChanged="OnSetupConfirmPasswordChanged" KeyDown="OnSetupConfirmPasswordKeyDown" />
 
                     <TextBlock Text="{Binding StatusMessage}" Foreground="{DynamicResource ErrorTextBrush}" TextWrapping="Wrap" Margin="0,0,0,10" />
                     <Button Content="Selesaikan Setup &amp; Mulai" Command="{Binding CompleteSetupCommand}" Padding="10,8" FontWeight="Bold" />

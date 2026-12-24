@@ -66,6 +66,9 @@ public static class Phase10ComplianceIntegrationsBiEndpoints
     {
         var tax = v1.MapGroup("/tax");
 
+        tax.MapGet("/rules", async (HttpContext http, CompliancePromotionsService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.TaxManage, async p => Results.Ok(await svc.ListTaxRulesAsync(p.TenantId, ct))));
+
         tax.MapPost("/rules", async (HttpContext http, CreateTaxRuleRequest req, CompliancePromotionsService svc, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.TaxManage, async p =>
             {
@@ -74,6 +77,9 @@ public static class Phase10ComplianceIntegrationsBiEndpoints
                     req.DppFactorNumerator, req.DppFactorDenominator, req.EffectiveFromUtc, req.EffectiveToUtc, ct);
                 return res.IsSuccess ? Results.Ok(res.Value) : Problem(http, StatusCodes.Status400BadRequest, res.Error!.Code, res.Error.Message);
             }));
+
+        tax.MapGet("/faktur-pajak", async (HttpContext http, CompliancePromotionsService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.TaxManage, async p => Results.Ok(await svc.ListTaxInvoicesAsync(p.TenantId, ct))));
 
         tax.MapPost("/faktur-pajak", async (HttpContext http, IssueFakturPajakRequest req, CompliancePromotionsService svc, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.TaxManage, async p =>

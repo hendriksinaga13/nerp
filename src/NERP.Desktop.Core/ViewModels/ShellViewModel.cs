@@ -24,6 +24,12 @@ public abstract class WorkspaceTabViewModel : ViewModelBase
     }
 
     public virtual void OnBarcodeScanned(string barcode) { }
+
+    public virtual void ApplyOrganizationContext(Guid? legalEntityId, Guid? branchId, Guid? warehouseId) { }
+
+    public virtual Task RefreshTabAsync() => Task.CompletedTask;
+
+    public virtual Task PrimarySaveAsync() => Task.CompletedTask;
 }
 
 public sealed class NavigationItemViewModel : ViewModelBase
@@ -110,6 +116,9 @@ public sealed class ShellViewModel : ViewModelBase
     private string _databaseModeBadge = "DB: Belum terhubung";
     private string _selectedLegalEntity = string.Empty;
     private string _selectedBranch = string.Empty;
+    private LookupItemDto? _selectedLegalEntityItem;
+    private LookupItemDto? _selectedBranchItem;
+    private LookupItemDto? _selectedWarehouseItem;
     private WorkspaceTabViewModel? _activeTab;
     private ProblemBannerState _problemBanner = ProblemBannerState.Hidden;
 
@@ -157,7 +166,8 @@ public sealed class ShellViewModel : ViewModelBase
             new("distribution", "Distribution & POD", "distribution:read", "Alt+8"),
             new("sfa", "SFA Sync & Conflicts", "sfa:sync:read", "Alt+9"),
             new("bi", "Executive BI", "bi:report:read", "Alt+0"),
-            new("audit", "Audit & Diagnostik", "platform:audit:read", "Alt+A")
+            new("audit", "Audit & Diagnostik", "platform:audit:read", "Alt+A"),
+            new("admin", "Admin & Approval", "platform:org:read", "Alt+M")
         ];
 
         OpenModuleCommand = new RelayCommand(p => { if (p is string key) OpenOrFocusTab(key); });
@@ -165,6 +175,8 @@ public sealed class ShellViewModel : ViewModelBase
         ToggleThemeCommand = new RelayCommand(() => IsDarkTheme = !IsDarkTheme);
         DismissProblemBannerCommand = new RelayCommand(() => ProblemBanner = ProblemBannerState.Hidden);
         LogoutCommand = new RelayCommand(Logout);
+        RefreshActiveTabCommand = new AsyncRelayCommand(RefreshActiveTabAsync);
+        SaveActiveTabCommand = new AsyncRelayCommand(SaveActiveTabAsync);
     }
 
     public LoginViewModel Login { get; }
@@ -175,23 +187,143 @@ public sealed class ShellViewModel : ViewModelBase
     public ObservableCollection<WorkspaceTabViewModel> OpenTabs { get; } = [];
     public ObservableCollection<string> LegalEntities { get; } = [];
     public ObservableCollection<string> Branches { get; } = [];
+    public ObservableCollection<LookupItemDto> LegalEntityLookups { get; } = [];
+    public ObservableCollection<LookupItemDto> BranchLookups { get; } = [];
+    public ObservableCollection<LookupItemDto> WarehouseLookups { get; } = [];
 
     public RelayCommand OpenModuleCommand { get; }
     public RelayCommand CloseTabCommand { get; }
     public RelayCommand ToggleThemeCommand { get; }
     public RelayCommand DismissProblemBannerCommand { get; }
     public RelayCommand LogoutCommand { get; }
+    public AsyncRelayCommand RefreshActiveTabCommand { get; }
+    public AsyncRelayCommand SaveActiveTabCommand { get; }
 
     public bool IsAuthenticated { get => _isAuthenticated; private set => SetProperty(ref _isAuthenticated, value); }
     public bool IsDarkTheme { get => _isDarkTheme; set => SetProperty(ref _isDarkTheme, value); }
     public string CurrentUsername { get => _currentUsername; private set => SetProperty(ref _currentUsername, value); }
     public string DatabaseModeBadge { get => _databaseModeBadge; private set => SetProperty(ref _databaseModeBadge, value); }
-    public string SelectedLegalEntity { get => _selectedLegalEntity; set => SetProperty(ref _selectedLegalEntity, value); }
-    public string SelectedBranch { get => _selectedBranch; set => SetProperty(ref _selectedBranch, value); }
+
+    public Guid? SelectedLegalEntityId => SelectedLegalEntityItem?.Id;
+    public Guid? SelectedBranchId => SelectedBranchItem?.Id;
+    public Guid? SelectedWarehouseId => SelectedWarehouseItem?.Id;
+
+    public LookupItemDto? SelectedLegalEntityItem
+    {
+        get => _selectedLegalEntityItem;
+        set
+        {
+            if (SetProperty(ref _selectedLegalEntityItem, value))
+            {
+                if (value is not null && !string.Equals(_selectedLegalEntity, value.Name, StringComparison.Ordinal))
+                {
+                    _selectedLegalEntity = value.Name;
+                    OnPropertyChanged(nameof(SelectedLegalEntity));
+                }
+                OnPropertyChanged(nameof(SelectedLegalEntityId));
+                PropagateOrgContextToOpenTabs();
+            }
+        }
+    }
+
+    public LookupItemDto? SelectedBranchItem
+    {
+        get => _selectedBranchItem;
+        set
+        {
+            if (SetProperty(ref _selectedBranchItem, value))
+            {
+                if (value is not null && !string.Equals(_selectedBranch, value.Name, StringComparison.Ordinal))
+                {
+                    _selectedBranch = value.Name;
+                    OnPropertyChanged(nameof(SelectedBranch));
+                }
+                OnPropertyChanged(nameof(SelectedBranchId));
+                PropagateOrgContextToOpenTabs();
+            }
+        }
+    }
+
+    public LookupItemDto? SelectedWarehouseItem
+    {
+        get => _selectedWarehouseItem;
+        set
+        {
+            if (SetProperty(ref _selectedWarehouseItem, value))
+            {
+                OnPropertyChanged(nameof(SelectedWarehouseId));
+                PropagateOrgContextToOpenTabs();
+            }
+        }
+    }
+
+    public string SelectedLegalEntity
+    {
+        get => _selectedLegalEntity;
+        set
+        {
+            if (SetProperty(ref _selectedLegalEntity, value))
+            {
+                var match = LegalEntityLookups.FirstOrDefault(x => string.Equals(x.Name, value, StringComparison.Ordinal));
+                if (match is not null && !Equals(_selectedLegalEntityItem, match))
+                {
+                    _selectedLegalEntityItem = match;
+                    OnPropertyChanged(nameof(SelectedLegalEntityItem));
+                    OnPropertyChanged(nameof(SelectedLegalEntityId));
+                    PropagateOrgContextToOpenTabs();
+                }
+            }
+        }
+    }
+
+    public string SelectedBranch
+    {
+        get => _selectedBranch;
+        set
+        {
+            if (SetProperty(ref _selectedBranch, value))
+            {
+                var match = BranchLookups.FirstOrDefault(x => string.Equals(x.Name, value, StringComparison.Ordinal));
+                if (match is not null && !Equals(_selectedBranchItem, match))
+                {
+                    _selectedBranchItem = match;
+                    OnPropertyChanged(nameof(SelectedBranchItem));
+                    OnPropertyChanged(nameof(SelectedBranchId));
+                    PropagateOrgContextToOpenTabs();
+                }
+            }
+        }
+    }
+
     public WorkspaceTabViewModel? ActiveTab { get => _activeTab; set => SetProperty(ref _activeTab, value); }
     public ProblemBannerState ProblemBanner { get => _problemBanner; private set => SetProperty(ref _problemBanner, value); }
 
     public bool HasPermission(string permission) => _permissions.Contains(permission);
+
+    public void ShowUnexpectedError(Exception ex)
+    {
+        ProblemBanner = new ProblemBannerState(true, 0, "UNEXPECTED_UI_ERROR", ex.Message, string.Empty);
+    }
+
+    public async Task<bool> TryRestoreSessionAsync()
+    {
+        var saved = _tokenStore.Load();
+        if (saved is null || string.IsNullOrWhiteSpace(saved.AccessToken))
+            return false;
+
+        _api.BaseUrl = Login.ServerUrl;
+        var meRes = await _api.GetMeAsync(suppressProblemBanner: true);
+        if (!meRes.IsSuccess || meRes.Value is null)
+        {
+            _tokenStore.Clear();
+            return false;
+        }
+
+        var me = meRes.Value;
+        ActivateAuthenticatedSession(me.Username, me.Permissions);
+        await LoadOrganizationContextAsync();
+        return true;
+    }
 
     public WorkspaceTabViewModel? OpenOrFocusTab(string moduleKey)
     {
@@ -214,19 +346,35 @@ public sealed class ShellViewModel : ViewModelBase
             "sales" => new SalesO2cTabViewModel(_api, HasPermission("sales:credit:override"), SensitiveActionModal),
             "finance" => new FinanceGlTabViewModel(_api, HasPermission("finance:period:reopen"), SensitiveActionModal),
             "tax" => new IndonesiaTaxTabViewModel(_api, SelectedLegalEntity),
-            "wms" => new WmsTabViewModel(),
-            "distribution" => new DistributionTabViewModel(),
-            "sfa" => new SfaConflictsTabViewModel(_api),
+            "wms" => new WmsTabViewModel(_api),
+            "distribution" => new DistributionTabViewModel(_api),
+            "sfa" => new SfaConflictsTabViewModel(_api, HasPermission("sfa:conflict:resolve")),
             "bi" => new ExecutiveBiTabViewModel(_api),
             "audit" => new AuditDiagnosticsTabViewModel(_api),
+            "admin" => CreateAdminTab(),
             _ => throw new ArgumentOutOfRangeException(nameof(moduleKey))
         };
 
+        created.ApplyOrganizationContext(SelectedLegalEntityId, SelectedBranchId, SelectedWarehouseId);
         OpenTabs.Add(created);
         ActiveTab = created;
-        if (created is AuditDiagnosticsTabViewModel auditTab)
-            _ = auditTab.RefreshAllAsync();
+        _ = created.RefreshTabAsync();
         return created;
+    }
+
+    private AdminApprovalTabViewModel CreateAdminTab()
+    {
+        var tab = new AdminApprovalTabViewModel(
+            _api,
+            SensitiveActionModal,
+            canWriteOrg: HasPermission("platform:org:write"),
+            canManageUsers: HasPermission("iam:user:write"),
+            canRevokeDevices: HasPermission("iam:device:revoke"),
+            canApprovePo: HasPermission("procurement:po:approve"),
+            canApproveDiscount: HasPermission("sales:discount:approve"),
+            canOverrideCredit: HasPermission("sales:credit:override"));
+        tab.OrganizationChanged += (_, _) => _ = LoadOrganizationContextAsync();
+        return tab;
     }
 
     public void CloseTab(WorkspaceTabViewModel tab)
@@ -241,6 +389,18 @@ public sealed class ShellViewModel : ViewModelBase
 
     public void SimulateSessionExpiry() => Login.IsReLoginModal = true;
 
+    public async Task RefreshActiveTabAsync()
+    {
+        if (ActiveTab is not null)
+            await ActiveTab.RefreshTabAsync();
+    }
+
+    public async Task SaveActiveTabAsync()
+    {
+        if (ActiveTab is not null)
+            await ActiveTab.PrimarySaveAsync();
+    }
+
     public void Logout()
     {
         _tokenStore.Clear();
@@ -248,8 +408,20 @@ public sealed class ShellViewModel : ViewModelBase
         OpenTabs.Clear();
         LegalEntities.Clear();
         Branches.Clear();
+        LegalEntityLookups.Clear();
+        BranchLookups.Clear();
+        WarehouseLookups.Clear();
+        _selectedLegalEntityItem = null;
+        _selectedBranchItem = null;
+        _selectedWarehouseItem = null;
         SelectedLegalEntity = string.Empty;
         SelectedBranch = string.Empty;
+        OnPropertyChanged(nameof(SelectedLegalEntityItem));
+        OnPropertyChanged(nameof(SelectedBranchItem));
+        OnPropertyChanged(nameof(SelectedWarehouseItem));
+        OnPropertyChanged(nameof(SelectedLegalEntityId));
+        OnPropertyChanged(nameof(SelectedBranchId));
+        OnPropertyChanged(nameof(SelectedWarehouseId));
         ActiveTab = null;
         CurrentUsername = string.Empty;
         DatabaseModeBadge = "DB: Belum terhubung";
@@ -267,28 +439,51 @@ public sealed class ShellViewModel : ViewModelBase
             if (infoRes.IsSuccess && infoRes.Value is not null)
                 DatabaseModeBadge = $"DB: {infoRes.Value.PersistenceMode}";
 
-            var leRes = await _api.ListLegalEntitiesAsync();
+            var leRes = await _api.ListLegalEntitiesAsync(suppressProblemBanner: true);
             LegalEntities.Clear();
+            LegalEntityLookups.Clear();
             if (leRes.IsSuccess && leRes.Value is not null && leRes.Value.Count > 0)
             {
                 foreach (var le in leRes.Value)
+                {
+                    LegalEntityLookups.Add(le);
                     LegalEntities.Add(le.Name);
-                SelectedLegalEntity = LegalEntities.FirstOrDefault() ?? string.Empty;
+                }
+                SelectedLegalEntityItem = LegalEntityLookups.FirstOrDefault(x => x.Id == _selectedLegalEntityItem?.Id)
+                                          ?? LegalEntityLookups.FirstOrDefault();
             }
             else if (!string.IsNullOrWhiteSpace(Login.TenantCode))
             {
-                LegalEntities.Add(Login.TenantCode.Trim().ToUpperInvariant());
-                SelectedLegalEntity = LegalEntities.FirstOrDefault() ?? string.Empty;
+                var fallbackName = Login.TenantCode.Trim().ToUpperInvariant();
+                LegalEntities.Add(fallbackName);
+                SelectedLegalEntity = fallbackName;
             }
 
-            var brRes = await _api.ListBranchesAsync();
+            var brRes = await _api.ListBranchesAsync(suppressProblemBanner: true);
             Branches.Clear();
+            BranchLookups.Clear();
             if (brRes.IsSuccess && brRes.Value is not null && brRes.Value.Count > 0)
             {
                 foreach (var br in brRes.Value)
+                {
+                    BranchLookups.Add(br);
                     Branches.Add(br.Name);
-                SelectedBranch = Branches.FirstOrDefault() ?? string.Empty;
+                }
+                SelectedBranchItem = BranchLookups.FirstOrDefault(x => x.Id == _selectedBranchItem?.Id)
+                                     ?? BranchLookups.FirstOrDefault();
             }
+
+            var whRes = await _api.ListWarehousesAsync(suppressProblemBanner: true);
+            WarehouseLookups.Clear();
+            if (whRes.IsSuccess && whRes.Value is not null && whRes.Value.Count > 0)
+            {
+                foreach (var wh in whRes.Value)
+                    WarehouseLookups.Add(wh);
+                SelectedWarehouseItem = WarehouseLookups.FirstOrDefault(x => x.Id == _selectedWarehouseItem?.Id)
+                                        ?? WarehouseLookups.FirstOrDefault();
+            }
+
+            PropagateOrgContextToOpenTabs();
         }
         finally
         {
@@ -296,23 +491,32 @@ public sealed class ShellViewModel : ViewModelBase
         }
     }
 
+    private void PropagateOrgContextToOpenTabs()
+    {
+        foreach (var tab in OpenTabs)
+            tab.ApplyOrganizationContext(SelectedLegalEntityId, SelectedBranchId, SelectedWarehouseId);
+    }
+
     private void OnLoginSucceeded(object? sender, AuthSessionDto session)
     {
+        ActivateAuthenticatedSession(session.Username, session.Permissions);
+        _ = LoadOrganizationContextAsync();
+    }
+
+    private void ActivateAuthenticatedSession(string username, IReadOnlyList<string> permissions)
+    {
         _permissions.Clear();
-        foreach (var p in session.Permissions)
+        foreach (var p in permissions)
             _permissions.Add(p);
 
-        CurrentUsername = session.Username;
+        CurrentUsername = username;
         IsAuthenticated = true;
         ProblemBanner = ProblemBannerState.Hidden;
         RefreshNavVisibility();
-        _ = LoadOrganizationContextAsync();
 
         if (OpenTabs.Count == 0 && NavigationItems.FirstOrDefault(n => n.IsVisible) is { } firstNav)
         {
-            var tab = OpenOrFocusTab(firstNav.ModuleKey);
-            if (tab is MasterDataTabViewModel md)
-                _ = md.RefreshAsync();
+            OpenOrFocusTab(firstNav.ModuleKey);
         }
     }
 

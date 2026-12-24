@@ -208,6 +208,62 @@ public static class PlatformIdentityEndpoints
             });
         });
 
+        v1.MapGet("/iam/users", async (HttpContext http, IdentityService identity, CancellationToken ct) =>
+        {
+            var principal = http.GetNerpPrincipal();
+            if (principal is null)
+            {
+                return Problem(http, StatusCodes.Status401Unauthorized, "AUTH_REQUIRED", "Authentication is required.");
+            }
+
+            if (!ScopedAuthorizationEvaluator.IsAuthorized(principal, PermissionCodes.IamUserRead, principal.TenantId))
+            {
+                return Problem(http, StatusCodes.Status403Forbidden, "FORBIDDEN", "Missing iam:user:read permission.");
+            }
+
+            var users = await identity.ListUsersAsync(principal.TenantId, ct);
+            return Results.Ok(users.Select(u => new
+            {
+                u.Id,
+                u.Username,
+                u.Email,
+                u.IsActive,
+                u.MustChangePassword,
+                u.CreatedAtUtc,
+                u.CreatedBy
+            }));
+        });
+
+        v1.MapGet("/iam/devices", async (HttpContext http, IdentityService identity, CancellationToken ct) =>
+        {
+            var principal = http.GetNerpPrincipal();
+            if (principal is null)
+            {
+                return Problem(http, StatusCodes.Status401Unauthorized, "AUTH_REQUIRED", "Authentication is required.");
+            }
+
+            var canRead = ScopedAuthorizationEvaluator.IsAuthorized(principal, PermissionCodes.IamUserRead, principal.TenantId)
+                          || ScopedAuthorizationEvaluator.IsAuthorized(principal, PermissionCodes.IamDeviceRevoke, principal.TenantId);
+            if (!canRead)
+            {
+                return Problem(http, StatusCodes.Status403Forbidden, "FORBIDDEN", "Missing iam:user:read or iam:device:revoke permission.");
+            }
+
+            var devices = await identity.ListDevicesAsync(principal.TenantId, ct);
+            return Results.Ok(devices.Select(d => new
+            {
+                d.Id,
+                d.UserId,
+                d.DeviceKey,
+                d.DeviceName,
+                d.IsRevoked,
+                d.RevokedAtUtc,
+                d.RevokedReason,
+                d.LastSeenUtc,
+                d.CreatedAtUtc
+            }));
+        });
+
         // Scoped user creation (requires iam:user:write + strict scope/privilege subset checks, BUG-P0-02)
         v1.MapPost("/iam/users", async (HttpContext http, CreateScopedUserRequest req, IdentityService identity, CancellationToken ct) =>
         {

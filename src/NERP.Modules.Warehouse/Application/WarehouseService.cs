@@ -8,6 +8,7 @@ public interface IWarehouseRepository
 {
     Task<WarehouseBin?> GetBinByCodeAsync(Guid tenantId, Guid warehouseId, string binCode, CancellationToken ct = default);
     Task<WarehouseBin?> GetBinByIdAsync(Guid tenantId, Guid binId, CancellationToken ct = default);
+    Task<IReadOnlyList<WarehouseBin>> ListBinsAsync(Guid tenantId, Guid? warehouseId = null, CancellationToken ct = default);
     Task SaveBinAsync(WarehouseBin bin, CancellationToken ct = default);
 
     Task<BinStockRecord?> GetBinStockAsync(Guid tenantId, Guid binId, Guid productId, string lotNo, CancellationToken ct = default);
@@ -15,9 +16,11 @@ public interface IWarehouseRepository
     Task SaveBinStockAsync(BinStockRecord stock, CancellationToken ct = default);
 
     Task<PutawayTaskRecord?> GetPutawayAsync(Guid tenantId, Guid taskId, CancellationToken ct = default);
+    Task<IReadOnlyList<PutawayTaskRecord>> ListPutawayTasksAsync(Guid tenantId, Guid? warehouseId = null, CancellationToken ct = default);
     Task SavePutawayAsync(PutawayTaskRecord task, CancellationToken ct = default);
 
     Task<PickTaskRecord?> GetPickTaskAsync(Guid tenantId, Guid taskId, CancellationToken ct = default);
+    Task<IReadOnlyList<PickTaskRecord>> ListPickTasksAsync(Guid tenantId, Guid? warehouseId = null, CancellationToken ct = default);
     Task SavePickTaskAsync(PickTaskRecord task, CancellationToken ct = default);
 
     Task<PackingSlipRecord?> GetPackingSlipByPickTaskAsync(Guid tenantId, Guid pickTaskId, CancellationToken ct = default);
@@ -350,6 +353,15 @@ public sealed class WarehouseService(IWarehouseRepository repository, IClock clo
         return Result<CycleCountRecord>.Success(record);
     }
 
+    public Task<IReadOnlyList<WarehouseBin>> ListBinsAsync(Guid tenantId, Guid? warehouseId = null, CancellationToken ct = default) =>
+        repository.ListBinsAsync(tenantId, warehouseId, ct);
+
+    public Task<IReadOnlyList<PutawayTaskRecord>> ListPutawayTasksAsync(Guid tenantId, Guid? warehouseId = null, CancellationToken ct = default) =>
+        repository.ListPutawayTasksAsync(tenantId, warehouseId, ct);
+
+    public Task<IReadOnlyList<PickTaskRecord>> ListPickTasksAsync(Guid tenantId, Guid? warehouseId = null, CancellationToken ct = default) =>
+        repository.ListPickTasksAsync(tenantId, warehouseId, ct);
+
     public Task<IReadOnlyList<BinStockRecord>> ListProductBinStocksAsync(Guid tenantId, Guid warehouseId, Guid productId, CancellationToken ct = default) =>
         repository.ListProductBinStocksAsync(tenantId, warehouseId, productId, ct);
 
@@ -371,6 +383,11 @@ public sealed class InMemoryWarehouseRepository : IWarehouseRepository
     public Task<WarehouseBin?> GetBinByIdAsync(Guid tenantId, Guid binId, CancellationToken ct = default) =>
         Task.FromResult(tenantId != Guid.Empty && _bins.TryGetValue(binId, out var b) && b.TenantId == tenantId ? b : null);
 
+    public Task<IReadOnlyList<WarehouseBin>> ListBinsAsync(Guid tenantId, Guid? warehouseId = null, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<WarehouseBin>>(tenantId == Guid.Empty ? [] : _bins.Values
+            .Where(b => b.TenantId == tenantId && (!warehouseId.HasValue || b.WarehouseId == warehouseId.Value))
+            .OrderBy(b => b.ZoneCode).ThenBy(b => b.BinCode).ToList());
+
     public Task SaveBinAsync(WarehouseBin bin, CancellationToken ct = default) { _bins[bin.Id] = bin; return Task.CompletedTask; }
 
     public Task<BinStockRecord?> GetBinStockAsync(Guid tenantId, Guid binId, Guid productId, string lotNo, CancellationToken ct = default) =>
@@ -384,10 +401,20 @@ public sealed class InMemoryWarehouseRepository : IWarehouseRepository
     public Task<PutawayTaskRecord?> GetPutawayAsync(Guid tenantId, Guid taskId, CancellationToken ct = default) =>
         Task.FromResult(tenantId != Guid.Empty && _putaways.TryGetValue(taskId, out var t) && t.TenantId == tenantId ? t : null);
 
+    public Task<IReadOnlyList<PutawayTaskRecord>> ListPutawayTasksAsync(Guid tenantId, Guid? warehouseId = null, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<PutawayTaskRecord>>(tenantId == Guid.Empty ? [] : _putaways.Values
+            .Where(t => t.TenantId == tenantId && (!warehouseId.HasValue || t.WarehouseId == warehouseId.Value))
+            .ToList());
+
     public Task SavePutawayAsync(PutawayTaskRecord task, CancellationToken ct = default) { _putaways[task.Id] = task; return Task.CompletedTask; }
 
     public Task<PickTaskRecord?> GetPickTaskAsync(Guid tenantId, Guid taskId, CancellationToken ct = default) =>
         Task.FromResult(tenantId != Guid.Empty && _picks.TryGetValue(taskId, out var t) && t.TenantId == tenantId ? t : null);
+
+    public Task<IReadOnlyList<PickTaskRecord>> ListPickTasksAsync(Guid tenantId, Guid? warehouseId = null, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<PickTaskRecord>>(tenantId == Guid.Empty ? [] : _picks.Values
+            .Where(t => t.TenantId == tenantId && (!warehouseId.HasValue || t.WarehouseId == warehouseId.Value))
+            .ToList());
 
     public Task SavePickTaskAsync(PickTaskRecord task, CancellationToken ct = default) { _picks[task.Id] = task; return Task.CompletedTask; }
 

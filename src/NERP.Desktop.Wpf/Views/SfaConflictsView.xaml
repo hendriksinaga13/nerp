@@ -3,20 +3,34 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <DockPanel Margin="12">
         <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
-            <TextBlock Text="SFA Offline Sync — Antrean ConflictReview (Non-LWW)" FontSize="18" FontWeight="Bold" Margin="0,0,0,6" />
-            <StackPanel Orientation="Horizontal">
+            <TextBlock Text="SFA Offline Sync — Antrean ConflictReview (Non-LWW)" FontSize="18" FontWeight="Bold" Margin="0,0,0,8" />
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                 <Button Content="Refresh Antrean Konflik (F5)" Command="{Binding RefreshCommand}" Padding="12,6" />
-                <TextBlock Text="{Binding StatusMessage}" VerticalAlignment="Center" Margin="12,0,0,0" Foreground="{DynamicResource AccentBrush}" />
+                <TextBlock Text="{Binding StatusMessage}" VerticalAlignment="Center" Margin="12,0,0,0" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" />
             </StackPanel>
+
+            <Border Padding="10" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="4">
+                <WrapPanel>
+                    <StackPanel Margin="0,0,10,4" Width="210">
+                        <TextBlock Text="Aksi Resolusi Supervisor" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                        <ComboBox ItemsSource="{Binding ResolutionActions}" SelectedItem="{Binding SelectedResolutionAction}" Padding="4" />
+                    </StackPanel>
+                    <StackPanel Margin="0,0,10,4" Width="320">
+                        <TextBlock Text="Alasan Resolusi (Wajib min. 5 karakter untuk Audit)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                        <TextBox Text="{Binding ResolutionReason, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                    </StackPanel>
+                    <Button Content="Selesaikan Konflik Terpilih" Command="{Binding ResolveConflictCommand}" Padding="14,6" VerticalAlignment="Bottom" Margin="0,0,0,4" FontWeight="SemiBold" />
+                </WrapPanel>
+            </Border>
         </StackPanel>
-        <DataGrid ItemsSource="{Binding OpenConflicts}" AutoGenerateColumns="False" IsReadOnly="True"
+
+        <DataGrid ItemsSource="{Binding OpenConflicts}" SelectedItem="{Binding SelectedConflict}" AutoGenerateColumns="False" IsReadOnly="True"
                   Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}">
             <DataGrid.Columns>
-                <DataGridTextColumn Header="Ticket ID" Binding="{Binding Id}" Width="210" />
-                <DataGridTextColumn Header="Device ID" Binding="{Binding DeviceId}" Width="210" />
-                <DataGridTextColumn Header="Entitas" Binding="{Binding EntityType}" Width="140" />
+                <DataGridTextColumn Header="Command / Entitas" Binding="{Binding EntityType}" Width="190" />
                 <DataGridTextColumn Header="Alasan Konflik" Binding="{Binding Reason}" Width="*" />
-                <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="100" />
+                <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="105" />
+                <DataGridTextColumn Header="Device ID" Binding="{Binding DeviceId}" Width="220" />
             </DataGrid.Columns>
         </DataGrid>
     </DockPanel>

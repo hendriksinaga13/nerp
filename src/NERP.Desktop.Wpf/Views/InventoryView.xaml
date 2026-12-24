@@ -5,11 +5,11 @@
         <StackPanel DockPanel.Dock="Top" Margin="0,0,0,12">
             <TextBlock Text="Inventory &amp; Append-Only Stock Ledger" FontSize="18" FontWeight="Bold" Margin="0,0,0,8" />
             <WrapPanel Margin="0,0,0,8">
-                <StackPanel Margin="0,0,10,6" Width="210">
-                    <TextBlock Text="Warehouse ID" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
-                    <TextBox Text="{Binding WarehouseId, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                <StackPanel Margin="0,0,10,6" Width="220">
+                    <TextBlock Text="Gudang (Warehouse Lookup)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                    <ComboBox ItemsSource="{Binding WarehouseLookups}" SelectedItem="{Binding SelectedWarehouse}" DisplayMemberPath="DisplayLabel" Padding="4" />
                 </StackPanel>
-                <StackPanel Margin="0,0,10,6" Width="230">
+                <StackPanel Margin="0,0,10,6" Width="240">
                     <TextBlock Text="Produk (Lookup)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
                     <ComboBox ItemsSource="{Binding ProductLookups}" SelectedItem="{Binding SelectedProduct}" DisplayMemberPath="DisplayLabel" Padding="4" />
                 </StackPanel>
@@ -33,11 +33,12 @@
         <DataGrid ItemsSource="{Binding Balances}" AutoGenerateColumns="False" IsReadOnly="True"
                   Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}">
             <DataGrid.Columns>
-                <DataGridTextColumn Header="Warehouse ID" Binding="{Binding WarehouseId}" Width="220" />
-                <DataGridTextColumn Header="Product ID" Binding="{Binding ProductId}" Width="220" />
-                <DataGridTextColumn Header="On-Hand" Binding="{Binding OnHandQty, StringFormat=N2}" Width="100" />
-                <DataGridTextColumn Header="Reserved" Binding="{Binding ReservedQty, StringFormat=N2}" Width="100" />
-                <DataGridTextColumn Header="Available" Binding="{Binding AvailableQty, StringFormat=N2}" Width="100" />
+                <DataGridTextColumn Header="Gudang" Binding="{Binding WarehouseDisplay}" Width="210" />
+                <DataGridTextColumn Header="Produk" Binding="{Binding ProductDisplay}" Width="230" />
+                <DataGridTextColumn Header="Lot" Binding="{Binding LotNo}" Width="110" />
+                <DataGridTextColumn Header="On-Hand" Binding="{Binding OnHandQty, StringFormat=N2}" Width="95" />
+                <DataGridTextColumn Header="Reserved" Binding="{Binding ReservedQty, StringFormat=N2}" Width="95" />
+                <DataGridTextColumn Header="Available" Binding="{Binding AvailableQty, StringFormat=N2}" Width="95" />
                 <DataGridTextColumn Header="Avg Cost" Binding="{Binding AverageUnitCost, StringFormat=N2}" Width="*" />
             </DataGrid.Columns>
         </DataGrid>

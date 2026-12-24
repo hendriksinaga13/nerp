@@ -666,5 +666,6 @@ public sealed class FinanceService(IFinanceRepository repository, IClock clock)
     }
 
     public Task<IReadOnlyList<AccountRecord>> ListAccountsAsync(Guid tenantId, Guid legalEntityId, CancellationToken ct = default) => repository.ListAccountsAsync(tenantId, legalEntityId, ct);
+    public Task<IReadOnlyList<FiscalPeriodRecord>> ListPeriodsAsync(Guid tenantId, Guid legalEntityId, CancellationToken ct = default) => repository.ListPeriodsAsync(tenantId, legalEntityId, ct);
     public Task<IReadOnlyList<JournalEntryRecord>> ListJournalsAsync(Guid tenantId, Guid legalEntityId, CancellationToken ct = default) => repository.ListJournalsAsync(tenantId, legalEntityId, ct);
 }

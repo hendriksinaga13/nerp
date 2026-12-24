@@ -2,25 +2,73 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <DockPanel Margin="12">
-        <TextBlock DockPanel.Dock="Top" Text="Pajak Indonesia (PPN 11%/12% DPP Nilai Lain, PPh &amp; Coretax)" FontSize="18" FontWeight="Bold" Margin="0,0,0,10" />
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+            <TextBlock Text="Pajak Indonesia (PPN 11%/12% DPP Nilai Lain, PPh &amp; Coretax)" FontSize="18" FontWeight="Bold" Margin="0,0,0,8" />
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                <Button Content="Refresh (F5)" Command="{Binding RefreshCommand}" Padding="10,6" Margin="0,0,8,0" />
+                <Button Content="1-Klik Aturan Default (PPN 12% DPP 11/12 &amp; PPh 23)" Command="{Binding SeedDefaultTaxRulesCommand}" Padding="10,6" Margin="0,0,8,0" />
+                <Button Content="Ekspor Coretax CSV &amp; XML" Command="{Binding ExportCoretaxCommand}" Padding="10,6" />
+                <TextBlock Text="{Binding StatusMessage}" VerticalAlignment="Center" Margin="12,0,0,0" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" TextWrapping="Wrap" />
+            </StackPanel>
+
+            <Border Padding="10" Margin="0,0,0,8" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="4">
+                <StackPanel>
+                    <TextBlock Text="Terbitkan Faktur Pajak Baru (PPN / DPP Nilai Lain / PPh)" FontWeight="Bold" Margin="0,0,0,6" />
+                    <WrapPanel>
+                        <StackPanel Margin="0,0,10,6" Width="165">
+                            <TextBlock Text="Nomor NSFP *" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                            <TextBox Text="{Binding NsfpNumber, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,10,6" Width="140">
+                            <TextBlock Text="No. Invoice *" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                            <TextBox Text="{Binding SourceInvoiceNumber, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,10,6" Width="160">
+                            <TextBlock Text="NPWP Penjual" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                            <TextBox Text="{Binding SellerNpwp, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,10,6" Width="160">
+                            <TextBlock Text="NPWP Pembeli" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                            <TextBox Text="{Binding BuyerNpwp, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,10,6" Width="180">
+                            <TextBlock Text="Nama Pembeli *" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                            <TextBox Text="{Binding BuyerName, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,10,6" Width="125">
+                            <TextBlock Text="DPP / Harga Jual *" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                            <TextBox Text="{Binding TaxBaseAmount, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,10,6" Width="110">
+                            <TextBlock Text="Kode PPh (Opsional)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                            <TextBox Text="{Binding PphRuleCode, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                        </StackPanel>
+                        <Button Content="+ Terbitkan Faktur (Ctrl+S)" Command="{Binding IssueFakturCommand}" Padding="12,6" VerticalAlignment="Bottom" Margin="0,0,0,6" FontWeight="SemiBold" />
+                    </WrapPanel>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+
         <Grid>
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="1.2*" />
+                <ColumnDefinition Width="1.25*" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
 
-            <DataGrid Grid.Column="0" ItemsSource="{Binding IssuedInvoices}" AutoGenerateColumns="False" IsReadOnly="True" Margin="0,0,10,0">
+            <DataGrid Grid.Column="0" ItemsSource="{Binding IssuedInvoices}" AutoGenerateColumns="False" IsReadOnly="True" Margin="0,0,10,0"
+                      Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}">
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="NSFP" Binding="{Binding NsfpNumber}" Width="160" />
                     <DataGridTextColumn Header="Pembeli" Binding="{Binding BuyerName}" Width="*" />
-                    <DataGridTextColumn Header="DPP Nilai Lain" Binding="{Binding DppNilaiLainAmount, StringFormat=N0}" Width="120" />
-                    <DataGridTextColumn Header="PPN" Binding="{Binding PpnAmount, StringFormat=N0}" Width="110" />
-                    <DataGridTextColumn Header="Total" Binding="{Binding TotalPayableAmount, StringFormat=N0}" Width="120" />
+                    <DataGridTextColumn Header="DPP Nilai Lain" Binding="{Binding DppNilaiLainAmount, StringFormat=N0}" Width="115" />
+                    <DataGridTextColumn Header="PPN" Binding="{Binding PpnAmount, StringFormat=N0}" Width="105" />
+                    <DataGridTextColumn Header="PPh" Binding="{Binding PphAmount, StringFormat=N0}" Width="95" />
+                    <DataGridTextColumn Header="Total" Binding="{Binding TotalPayableAmount, StringFormat=N0}" Width="115" />
                 </DataGrid.Columns>
             </DataGrid>
 
             <TextBox Grid.Column="1" Text="{Binding LastA4Preview, Mode=OneWay}" IsReadOnly="True"
-                     FontFamily="Consolas" VerticalScrollBarVisibility="Auto"
+                     FontFamily="Consolas" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
                      Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource PrimaryTextBrush}" />
         </Grid>
     </DockPanel>

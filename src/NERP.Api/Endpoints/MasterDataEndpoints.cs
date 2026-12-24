@@ -18,7 +18,8 @@ public sealed record CreateProductRequest(
     Guid BrandId,
     Guid BaseUomId,
     ProductTrackingMode TrackingMode = ProductTrackingMode.None,
-    string TaxClassCode = "STANDARD");
+    string TaxClassCode = "STANDARD",
+    string? Barcode = null);
 
 public sealed record UpdateProductRequest(string Name, long ExpectedVersion);
 public sealed record AddUomConversionRequest(Guid FromUomId, Guid ToUomId, decimal Factor);
@@ -93,12 +94,77 @@ public static class MasterDataEndpoints
             }));
 
         md.MapGet("/products", async (HttpContext http, MasterDataService service, CancellationToken ct) =>
-            await WithAuthAsync(http, PermissionCodes.MasterDataRead, async p => Results.Ok(await service.ListProductsAsync(p.TenantId, ct))));
+            await WithAuthAsync(http, PermissionCodes.MasterDataRead, async p =>
+            {
+                var products = await service.ListProductsAsync(p.TenantId, ct);
+                var barcodes = await service.ListBarcodesAsync(p.TenantId, ct);
+                var primaryBarcodeByProduct = barcodes
+                    .GroupBy(b => b.ProductId)
+                    .ToDictionary(
+                        g => g.Key,
+                        g => g.OrderByDescending(x => x.IsPrimary).First().Barcode);
+
+                var priceLists = await service.ListPriceListsAsync(p.TenantId, ct);
+                var defaultPl = priceLists.FirstOrDefault(pl => pl.IsActive && pl.IsDefault)
+                                ?? priceLists.FirstOrDefault(pl => pl.IsActive);
+
+                Dictionary<Guid, IReadOnlyList<PriceListItemRecord>> priceItemsByProduct = new();
+                if (defaultPl is not null)
+                {
+                    var allItems = await service.ListPriceListItemsByPriceListAsync(p.TenantId, defaultPl.Id, ct);
+                    priceItemsByProduct = allItems
+                        .GroupBy(i => i.ProductId)
+                        .ToDictionary(g => g.Key, g => (IReadOnlyList<PriceListItemRecord>)g.ToList());
+                }
+
+                var now = DateTimeOffset.UtcNow;
+                var enriched = products.Select(prod =>
+                {
+                    primaryBarcodeByProduct.TryGetValue(prod.Id, out var primaryBarcode);
+                    decimal stdPrice = 0m;
+                    if (priceItemsByProduct.TryGetValue(prod.Id, out var pItems))
+                    {
+                        var active = pItems
+                            .Where(i => i.ValidFromUtc <= now && (!i.ValidToUtc.HasValue || now <= i.ValidToUtc.Value))
+                            .OrderByDescending(i => i.UomId == prod.BaseUomId)
+                            .ThenByDescending(i => i.ValidFromUtc)
+                            .FirstOrDefault()
+                            ?? pItems.OrderByDescending(i => i.ValidFromUtc).FirstOrDefault();
+                        if (active is not null)
+                        {
+                            stdPrice = active.UnitPrice.Amount;
+                        }
+                    }
+
+                    return new
+                    {
+                        prod.Id,
+                        prod.TenantId,
+                        prod.Sku,
+                        prod.Name,
+                        prod.CategoryId,
+                        prod.BrandId,
+                        prod.BaseUomId,
+                        prod.TrackingMode,
+                        prod.TaxClassCode,
+                        prod.IsActive,
+                        prod.Version,
+                        prod.CreatedAtUtc,
+                        prod.CreatedBy,
+                        prod.UpdatedAtUtc,
+                        prod.UpdatedBy,
+                        barcode = primaryBarcode,
+                        standardPrice = stdPrice
+                    };
+                });
+
+                return Results.Ok(enriched);
+            }));
 
         md.MapPost("/products", async (HttpContext http, CreateProductRequest req, MasterDataService service, PlatformService platform, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.MasterDataWrite, async p =>
             {
-                var res = await service.CreateProductAsync(p.TenantId, req.Sku, req.Name, req.CategoryId, req.BrandId, req.BaseUomId, req.TrackingMode, req.TaxClassCode, p.Username, ct);
+                var res = await service.CreateProductAsync(p.TenantId, req.Sku, req.Name, req.CategoryId, req.BrandId, req.BaseUomId, req.TrackingMode, req.TaxClassCode, p.Username, ct, req.Barcode);
                 if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
                 await AuditAsync(http, p, platform, "masterdata.product.created", "Product", res.Value!.Id.ToString(), res.Value, ct);
                 return Results.Created($"/api/v1/masterdata/products/{res.Value.Id}", res.Value);

@@ -5,17 +5,17 @@
         <StackPanel DockPanel.Dock="Top" Margin="0,0,0,12">
             <TextBlock Text="Sales (Order-to-Cash) &amp; A4/Half-A4 Print Preview" FontSize="18" FontWeight="Bold" Margin="0,0,0,8" />
             <WrapPanel Margin="0,0,0,8">
-                <StackPanel Margin="0,0,10,6" Width="170">
-                    <TextBlock Text="Legal Entity ID" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
-                    <TextBox Text="{Binding LegalEntityId, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                <StackPanel Margin="0,0,10,6" Width="180">
+                    <TextBlock Text="Perusahaan (Legal Entity)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                    <ComboBox ItemsSource="{Binding LegalEntityLookups}" SelectedItem="{Binding SelectedLegalEntity}" DisplayMemberPath="DisplayLabel" Padding="4" />
                 </StackPanel>
                 <StackPanel Margin="0,0,10,6" Width="170">
-                    <TextBlock Text="Branch ID" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
-                    <TextBox Text="{Binding BranchId, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                    <TextBlock Text="Cabang (Branch)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                    <ComboBox ItemsSource="{Binding BranchLookups}" SelectedItem="{Binding SelectedBranch}" DisplayMemberPath="DisplayLabel" Padding="4" />
                 </StackPanel>
-                <StackPanel Margin="0,0,10,6" Width="170">
-                    <TextBlock Text="Warehouse ID" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
-                    <TextBox Text="{Binding WarehouseId, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                <StackPanel Margin="0,0,10,6" Width="180">
+                    <TextBlock Text="Gudang (Warehouse)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                    <ComboBox ItemsSource="{Binding WarehouseLookups}" SelectedItem="{Binding SelectedWarehouse}" DisplayMemberPath="DisplayLabel" Padding="4" />
                 </StackPanel>
                 <StackPanel Margin="0,0,10,6" Width="200">
                     <TextBlock Text="Customer (Lookup)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
@@ -39,7 +39,7 @@
                 </StackPanel>
             </WrapPanel>
             <StackPanel Orientation="Horizontal">
-                <Button Content="Buat Sales Order (F2)" Command="{Binding CreateOrderCommand}" Padding="12,6" FontWeight="SemiBold" Margin="0,0,8,0" />
+                <Button Content="Buat Sales Order (Ctrl+S)" Command="{Binding CreateOrderCommand}" Padding="12,6" FontWeight="SemiBold" Margin="0,0,8,0" />
                 <Button Content="Preview Invoice (A4/Half-A4)" Command="{Binding PreviewSelectedInvoiceCommand}" Padding="12,6" Margin="0,0,8,0" />
                 <Button Content="Release Credit Hold (RBAC)" Command="{Binding ReleaseCreditHoldCommand}" Padding="12,6" Margin="0,0,8,0" />
                 <Button Content="Refresh (F5)" Command="{Binding RefreshCommand}" Padding="12,6" />
@@ -57,7 +57,7 @@
                       Margin="0,0,10,0" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}">
                 <DataGrid.Columns>
                     <DataGridTextColumn Header="No. SO" Binding="{Binding DocNumber}" Width="150" />
-                    <DataGridTextColumn Header="Customer ID" Binding="{Binding CustomerId}" Width="200" />
+                    <DataGridTextColumn Header="Customer" Binding="{Binding CustomerDisplay}" Width="210" />
                     <DataGridTextColumn Header="Total" Binding="{Binding TotalAmount, StringFormat=N2}" Width="130" />
                     <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="*" />
                 </DataGrid.Columns>

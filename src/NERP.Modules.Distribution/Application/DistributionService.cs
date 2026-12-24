@@ -10,13 +10,16 @@ public interface IDistributionRepository
     Task<string> NextManifestNumberAsync(Guid tenantId, int year, CancellationToken ct = default);
     Task<VehicleRecord?> GetVehicleByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default);
     Task<VehicleRecord?> GetVehicleByPlateAsync(Guid tenantId, string plateNumber, CancellationToken ct = default);
+    Task<IReadOnlyList<VehicleRecord>> ListVehiclesAsync(Guid tenantId, CancellationToken ct = default);
     Task SaveVehicleAsync(VehicleRecord vehicle, CancellationToken ct = default);
 
     Task<RouteRecord?> GetRouteByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default);
     Task<RouteRecord?> GetRouteByCodeAsync(Guid tenantId, string code, CancellationToken ct = default);
+    Task<IReadOnlyList<RouteRecord>> ListRoutesAsync(Guid tenantId, CancellationToken ct = default);
     Task SaveRouteAsync(RouteRecord route, CancellationToken ct = default);
 
     Task<DispatchManifestRecord?> GetManifestByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default);
+    Task<IReadOnlyList<DispatchManifestRecord>> ListManifestsAsync(Guid tenantId, CancellationToken ct = default);
     Task<IReadOnlyList<DispatchManifestRecord>> ListActiveManifestsByVehicleAsync(Guid tenantId, Guid vehicleId, CancellationToken ct = default);
     Task SaveManifestAsync(DispatchManifestRecord manifest, CancellationToken ct = default);
 
@@ -215,6 +218,9 @@ public sealed class DistributionService(IDistributionRepository repository, IClo
         }
     }
 
+    public Task<IReadOnlyList<VehicleRecord>> ListVehiclesAsync(Guid tenantId, CancellationToken ct = default) => repository.ListVehiclesAsync(tenantId, ct);
+    public Task<IReadOnlyList<RouteRecord>> ListRoutesAsync(Guid tenantId, CancellationToken ct = default) => repository.ListRoutesAsync(tenantId, ct);
+    public Task<IReadOnlyList<DispatchManifestRecord>> ListManifestsAsync(Guid tenantId, CancellationToken ct = default) => repository.ListManifestsAsync(tenantId, ct);
     public Task<IReadOnlyList<OutboxMessage>> ListOutboxAsync(Guid tenantId, CancellationToken ct = default) => repository.ListOutboxAsync(tenantId, ct);
 }
 
@@ -239,6 +245,9 @@ public sealed class InMemoryDistributionRepository : IDistributionRepository
     public Task<VehicleRecord?> GetVehicleByPlateAsync(Guid tenantId, string plateNumber, CancellationToken ct = default) =>
         Task.FromResult(tenantId == Guid.Empty ? null : _vehicles.Values.FirstOrDefault(v => v.TenantId == tenantId && string.Equals(v.PlateNumber, plateNumber, StringComparison.OrdinalIgnoreCase)));
 
+    public Task<IReadOnlyList<VehicleRecord>> ListVehiclesAsync(Guid tenantId, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<VehicleRecord>>(tenantId == Guid.Empty ? [] : _vehicles.Values.Where(v => v.TenantId == tenantId).OrderBy(v => v.PlateNumber).ToList());
+
     public Task SaveVehicleAsync(VehicleRecord vehicle, CancellationToken ct = default) { _vehicles[vehicle.Id] = vehicle; return Task.CompletedTask; }
 
     public Task<RouteRecord?> GetRouteByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default) =>
@@ -247,10 +256,16 @@ public sealed class InMemoryDistributionRepository : IDistributionRepository
     public Task<RouteRecord?> GetRouteByCodeAsync(Guid tenantId, string code, CancellationToken ct = default) =>
         Task.FromResult(tenantId == Guid.Empty ? null : _routes.Values.FirstOrDefault(r => r.TenantId == tenantId && string.Equals(r.Code, code, StringComparison.OrdinalIgnoreCase)));
 
+    public Task<IReadOnlyList<RouteRecord>> ListRoutesAsync(Guid tenantId, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<RouteRecord>>(tenantId == Guid.Empty ? [] : _routes.Values.Where(r => r.TenantId == tenantId).OrderBy(r => r.Code).ToList());
+
     public Task SaveRouteAsync(RouteRecord route, CancellationToken ct = default) { _routes[route.Id] = route; return Task.CompletedTask; }
 
     public Task<DispatchManifestRecord?> GetManifestByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default) =>
         Task.FromResult(tenantId != Guid.Empty && _manifests.TryGetValue(id, out var m) && m.TenantId == tenantId ? m : null);
+
+    public Task<IReadOnlyList<DispatchManifestRecord>> ListManifestsAsync(Guid tenantId, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<DispatchManifestRecord>>(tenantId == Guid.Empty ? [] : _manifests.Values.Where(m => m.TenantId == tenantId).OrderByDescending(m => m.DispatchedAtUtc).ToList());
 
     public Task<IReadOnlyList<DispatchManifestRecord>> ListActiveManifestsByVehicleAsync(Guid tenantId, Guid vehicleId, CancellationToken ct = default) =>
         Task.FromResult<IReadOnlyList<DispatchManifestRecord>>(tenantId == Guid.Empty ? [] : _manifests.Values.Where(m => m.TenantId == tenantId && m.VehicleId == vehicleId && m.Status == ManifestStatus.Dispatched).ToList());

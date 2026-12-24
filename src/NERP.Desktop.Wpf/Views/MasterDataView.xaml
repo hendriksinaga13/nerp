@@ -142,8 +142,11 @@
                     <DataGrid ItemsSource="{Binding Customers}" AutoGenerateColumns="False" IsReadOnly="True"
                               Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="Kode" Binding="{Binding Code}" Width="140" />
+                            <DataGridTextColumn Header="Kode" Binding="{Binding Code}" Width="130" />
                             <DataGridTextColumn Header="Nama Pelanggan" Binding="{Binding Name}" Width="*" />
+                            <DataGridTextColumn Header="Limit Kredit" Binding="{Binding CreditLimitAmount, StringFormat=N0}" Width="150" />
+                            <DataGridTextColumn Header="Mata Uang" Binding="{Binding CurrencyCode}" Width="85" />
+                            <DataGridTextColumn Header="Termin (Hari)" Binding="{Binding PaymentTermsDays}" Width="105" />
                         </DataGrid.Columns>
                     </DataGrid>
                 </DockPanel>
@@ -170,8 +173,10 @@
                     <DataGrid ItemsSource="{Binding Suppliers}" AutoGenerateColumns="False" IsReadOnly="True"
                               Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}">
                         <DataGrid.Columns>
-                            <DataGridTextColumn Header="Kode" Binding="{Binding Code}" Width="140" />
+                            <DataGridTextColumn Header="Kode" Binding="{Binding Code}" Width="130" />
                             <DataGridTextColumn Header="Nama Pemasok" Binding="{Binding Name}" Width="*" />
+                            <DataGridTextColumn Header="Mata Uang" Binding="{Binding CurrencyCode}" Width="85" />
+                            <DataGridTextColumn Header="Termin (Hari)" Binding="{Binding PaymentTermsDays}" Width="105" />
                         </DataGrid.Columns>
                     </DataGrid>
                 </DockPanel>
@@ -202,7 +207,11 @@
                             </StackPanel>
                             <StackPanel Margin="0,0,10,6">
                                 <TextBlock Text="Pilih Produk" FontSize="11" />
-                                <ComboBox Width="220" ItemsSource="{Binding ProductLookups}" SelectedItem="{Binding SelectedPriceProduct}" DisplayMemberPath="DisplayLabel" />
+                                <ComboBox Width="210" ItemsSource="{Binding ProductLookups}" SelectedItem="{Binding SelectedPriceProduct}" DisplayMemberPath="DisplayLabel" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,10,6">
+                                <TextBlock Text="Satuan (UOM)" FontSize="11" />
+                                <ComboBox Width="130" ItemsSource="{Binding Uoms}" SelectedItem="{Binding SelectedPriceUom}" DisplayMemberPath="DisplayLabel" />
                             </StackPanel>
                             <StackPanel Margin="0,0,10,6">
                                 <TextBlock Text="Harga Jual (Rp)" FontSize="11" />
