@@ -489,6 +489,168 @@ public sealed class PostgresHrRepository(IDbContextFactory<NerpPostgresDbContext
         await db.SaveChangesAsync(ct);
     }
 
+    // Pillar 6: Benefits Administration
+    public async Task<BenefitPlanRecord?> GetBenefitPlanByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return null;
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.HrBenefitPlans.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Id == id, ct);
+    }
+
+    public async Task<BenefitPlanRecord?> GetBenefitPlanByCodeAsync(Guid tenantId, string code, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty || string.IsNullOrWhiteSpace(code)) return null;
+        var norm = code.Trim().ToUpperInvariant();
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.HrBenefitPlans.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Code.ToUpper() == norm, ct);
+    }
+
+    public async Task<IReadOnlyList<BenefitPlanRecord>> ListBenefitPlansAsync(Guid tenantId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.HrBenefitPlans.AsNoTracking().Where(x => x.TenantId == tenantId).OrderBy(x => x.Code).ToListAsync(ct);
+    }
+
+    public async Task SaveBenefitPlanAsync(BenefitPlanRecord plan, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var exists = await db.HrBenefitPlans.AsNoTracking().AnyAsync(x => x.TenantId == plan.TenantId && x.Id == plan.Id, ct);
+        if (!exists) db.HrBenefitPlans.Add(plan);
+        else db.HrBenefitPlans.Update(plan);
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<EmployeeBenefitEnrollmentRecord>> ListBenefitEnrollmentsAsync(Guid tenantId, Guid? employeeId, bool activeOnly = false, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var q = db.HrBenefitEnrollments.AsNoTracking().Where(x => x.TenantId == tenantId);
+        if (employeeId.HasValue) q = q.Where(x => x.EmployeeId == employeeId.Value);
+        if (activeOnly) q = q.Where(x => x.IsActive);
+        return await q.OrderByDescending(x => x.EffectiveFrom).ToListAsync(ct);
+    }
+
+    public async Task SaveBenefitEnrollmentAsync(EmployeeBenefitEnrollmentRecord enrollment, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var exists = await db.HrBenefitEnrollments.AsNoTracking().AnyAsync(x => x.TenantId == enrollment.TenantId && x.Id == enrollment.Id, ct);
+        if (!exists) db.HrBenefitEnrollments.Add(enrollment);
+        else db.HrBenefitEnrollments.Update(enrollment);
+        await db.SaveChangesAsync(ct);
+    }
+
+    // Pillar 7: Multi-Territory Payroll
+    public async Task<PayrollPolicyRecord?> GetPayrollPolicyByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return null;
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.HrPayrollPolicies.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Id == id, ct);
+    }
+
+    public async Task<PayrollPolicyRecord?> GetPayrollPolicyByCodeAsync(Guid tenantId, string code, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty || string.IsNullOrWhiteSpace(code)) return null;
+        var norm = code.Trim().ToUpperInvariant();
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.HrPayrollPolicies.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Code.ToUpper() == norm, ct);
+    }
+
+    public async Task<IReadOnlyList<PayrollPolicyRecord>> ListPayrollPoliciesAsync(Guid tenantId, Guid? territoryId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var q = db.HrPayrollPolicies.AsNoTracking().Where(x => x.TenantId == tenantId);
+        if (territoryId.HasValue) q = q.Where(x => x.TerritoryId == territoryId.Value);
+        return await q.OrderBy(x => x.Code).ToListAsync(ct);
+    }
+
+    public async Task SavePayrollPolicyAsync(PayrollPolicyRecord policy, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var exists = await db.HrPayrollPolicies.AsNoTracking().AnyAsync(x => x.TenantId == policy.TenantId && x.Id == policy.Id, ct);
+        if (!exists) db.HrPayrollPolicies.Add(policy);
+        else db.HrPayrollPolicies.Update(policy);
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<Pph21TerBracketRecord>> ListPph21TerBracketsAsync(Guid tenantId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.HrPph21TerBrackets.AsNoTracking()
+            .Where(x => x.TenantId == tenantId)
+            .OrderBy(x => x.TerCategory)
+            .ThenBy(x => x.MinGrossMonthly)
+            .ToListAsync(ct);
+    }
+
+    public async Task SavePph21TerBracketAsync(Pph21TerBracketRecord bracket, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        db.HrPph21TerBrackets.Add(bracket);
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task<PayrollRunRecord?> GetPayrollRunByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return null;
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.HrPayrollRuns.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Id == id, ct);
+    }
+
+    public async Task<PayrollRunRecord?> GetPayrollRunByScopeAsync(Guid tenantId, Guid legalEntityId, Guid territoryId, string periodCode, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty || string.IsNullOrWhiteSpace(periodCode)) return null;
+        var norm = periodCode.Trim().ToUpperInvariant();
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.HrPayrollRuns.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.TenantId == tenantId
+                                      && x.LegalEntityId == legalEntityId
+                                      && x.TerritoryId == territoryId
+                                      && x.PeriodCode.ToUpper() == norm, ct);
+    }
+
+    public async Task<IReadOnlyList<PayrollRunRecord>> ListPayrollRunsAsync(Guid tenantId, string? periodCode, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var q = db.HrPayrollRuns.AsNoTracking().Where(x => x.TenantId == tenantId);
+        if (!string.IsNullOrWhiteSpace(periodCode))
+        {
+            var norm = periodCode.Trim().ToUpperInvariant();
+            q = q.Where(x => x.PeriodCode.ToUpper() == norm);
+        }
+        return await q.OrderByDescending(x => x.CalculatedAtUtc).ToListAsync(ct);
+    }
+
+    public async Task SavePayrollRunAsync(PayrollRunRecord run, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var exists = await db.HrPayrollRuns.AsNoTracking().AnyAsync(x => x.TenantId == run.TenantId && x.Id == run.Id, ct);
+        if (!exists) db.HrPayrollRuns.Add(run);
+        else db.HrPayrollRuns.Update(run);
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task<IReadOnlyList<PayrollItemRecord>> ListPayrollItemsAsync(Guid tenantId, Guid payrollRunId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.HrPayrollItems.AsNoTracking()
+            .Where(x => x.TenantId == tenantId && x.PayrollRunId == payrollRunId)
+            .OrderBy(x => x.EmployeeCode)
+            .ToListAsync(ct);
+    }
+
+    public async Task AddPayrollItemsAsync(IReadOnlyList<PayrollItemRecord> items, CancellationToken ct = default)
+    {
+        if (items.Count == 0) return;
+        await using var db = await factory.CreateDbContextAsync(ct);
+        db.HrPayrollItems.AddRange(items);
+        await db.SaveChangesAsync(ct);
+    }
+
     public async Task AddOutboxAsync(OutboxMessage message, CancellationToken ct = default)
     {
         await using var db = await factory.CreateDbContextAsync(ct);

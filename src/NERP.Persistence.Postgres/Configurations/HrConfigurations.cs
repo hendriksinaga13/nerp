@@ -306,3 +306,161 @@ public sealed class LeaveRequestRecordConfiguration : IEntityTypeConfiguration<L
         b.Property(x => x.DecisionNotes).HasColumnName("decision_notes");
     }
 }
+
+public sealed class BenefitPlanRecordConfiguration : IEntityTypeConfiguration<BenefitPlanRecord>
+{
+    public void Configure(EntityTypeBuilder<BenefitPlanRecord> b)
+    {
+        b.ToTable("benefit_plans", "hr");
+        b.HasKey(x => x.Id);
+        b.Property(x => x.Id).HasColumnName("id");
+        b.Property(x => x.TenantId).HasColumnName("tenant_id");
+        b.Property(x => x.Code).HasColumnName("code").HasMaxLength(32).IsRequired();
+        b.Property(x => x.Name).HasColumnName("name").HasMaxLength(160).IsRequired();
+        b.Property(x => x.PlanType).HasColumnName("plan_type").HasConversion<string>().HasMaxLength(32);
+        b.Property(x => x.EmployerMonthlyContribution).HasColumnName("employer_monthly_contribution").HasColumnType("numeric(18,4)");
+        b.Property(x => x.EmployeeMonthlyContribution).HasColumnName("employee_monthly_contribution").HasColumnType("numeric(18,4)");
+        b.Property(x => x.IsTaxable).HasColumnName("is_taxable");
+        b.Property(x => x.CurrencyCode).HasColumnName("currency_code").HasMaxLength(8).IsRequired();
+        b.Property(x => x.IsActive).HasColumnName("is_active");
+        b.Property(x => x.CreatedAtUtc).HasColumnName("created_at_utc");
+    }
+}
+
+public sealed class EmployeeBenefitEnrollmentRecordConfiguration : IEntityTypeConfiguration<EmployeeBenefitEnrollmentRecord>
+{
+    public void Configure(EntityTypeBuilder<EmployeeBenefitEnrollmentRecord> b)
+    {
+        b.ToTable("employee_benefit_enrollments", "hr");
+        b.HasKey(x => x.Id);
+        b.Property(x => x.Id).HasColumnName("id");
+        b.Property(x => x.TenantId).HasColumnName("tenant_id");
+        b.Property(x => x.EmployeeId).HasColumnName("employee_id");
+        b.Property(x => x.BenefitPlanId).HasColumnName("benefit_plan_id");
+        b.Property(x => x.EffectiveFrom).HasColumnName("effective_from");
+        b.Property(x => x.EffectiveTo).HasColumnName("effective_to");
+        b.Property(x => x.DependentCount).HasColumnName("dependent_count");
+        b.Property(x => x.IsActive).HasColumnName("is_active");
+        b.Property(x => x.CreatedAtUtc).HasColumnName("created_at_utc");
+        b.Property(x => x.CreatedBy).HasColumnName("created_by").HasMaxLength(128).IsRequired();
+    }
+}
+
+public sealed class PayrollPolicyRecordConfiguration : IEntityTypeConfiguration<PayrollPolicyRecord>
+{
+    public void Configure(EntityTypeBuilder<PayrollPolicyRecord> b)
+    {
+        b.ToTable("payroll_policies", "hr");
+        b.HasKey(x => x.Id);
+        b.Property(x => x.Id).HasColumnName("id");
+        b.Property(x => x.TenantId).HasColumnName("tenant_id");
+        b.Property(x => x.TerritoryId).HasColumnName("territory_id");
+        b.Property(x => x.Code).HasColumnName("code").HasMaxLength(32).IsRequired();
+        b.Property(x => x.Name).HasColumnName("name").HasMaxLength(160).IsRequired();
+        b.Property(x => x.BpjsKesEmployerRate).HasColumnName("bpjs_kes_employer_rate").HasColumnType("numeric(18,4)");
+        b.Property(x => x.BpjsKesEmployeeRate).HasColumnName("bpjs_kes_employee_rate").HasColumnType("numeric(18,4)");
+        b.Property(x => x.BpjsKesSalaryCap).HasColumnName("bpjs_kes_salary_cap").HasColumnType("numeric(18,4)");
+        b.Property(x => x.BpjsJhtEmployerRate).HasColumnName("bpjs_jht_employer_rate").HasColumnType("numeric(18,4)");
+        b.Property(x => x.BpjsJhtEmployeeRate).HasColumnName("bpjs_jht_employee_rate").HasColumnType("numeric(18,4)");
+        b.Property(x => x.BpjsJpEmployerRate).HasColumnName("bpjs_jp_employer_rate").HasColumnType("numeric(18,4)");
+        b.Property(x => x.BpjsJpEmployeeRate).HasColumnName("bpjs_jp_employee_rate").HasColumnType("numeric(18,4)");
+        b.Property(x => x.BpjsJpSalaryCap).HasColumnName("bpjs_jp_salary_cap").HasColumnType("numeric(18,4)");
+        b.Property(x => x.BpjsJkkEmployerRate).HasColumnName("bpjs_jkk_employer_rate").HasColumnType("numeric(18,4)");
+        b.Property(x => x.BpjsJkmEmployerRate).HasColumnName("bpjs_jkm_employer_rate").HasColumnType("numeric(18,4)");
+        b.Property(x => x.OvertimeFirstHourMultiplier).HasColumnName("overtime_first_hour_multiplier").HasColumnType("numeric(18,4)");
+        b.Property(x => x.OvertimeSubsequentMultiplier).HasColumnName("overtime_subsequent_multiplier").HasColumnType("numeric(18,4)");
+        b.Property(x => x.EnablePph21Ter).HasColumnName("enable_pph21_ter");
+        b.Property(x => x.SalaryExpenseAccountCode).HasColumnName("salary_expense_account_code").HasMaxLength(32).IsRequired();
+        b.Property(x => x.BpjsCompanyExpenseAccountCode).HasColumnName("bpjs_company_expense_account_code").HasMaxLength(32).IsRequired();
+        b.Property(x => x.Pph21PayableAccountCode).HasColumnName("pph21_payable_account_code").HasMaxLength(32).IsRequired();
+        b.Property(x => x.BpjsPayableAccountCode).HasColumnName("bpjs_payable_account_code").HasMaxLength(32).IsRequired();
+        b.Property(x => x.NetSalaryPayableAccountCode).HasColumnName("net_salary_payable_account_code").HasMaxLength(32).IsRequired();
+        b.Property(x => x.IsActive).HasColumnName("is_active");
+        b.Property(x => x.CreatedAtUtc).HasColumnName("created_at_utc");
+    }
+}
+
+public sealed class Pph21TerBracketRecordConfiguration : IEntityTypeConfiguration<Pph21TerBracketRecord>
+{
+    public void Configure(EntityTypeBuilder<Pph21TerBracketRecord> b)
+    {
+        b.ToTable("pph21_ter_brackets", "hr");
+        b.HasKey(x => x.Id);
+        b.Property(x => x.Id).HasColumnName("id");
+        b.Property(x => x.TenantId).HasColumnName("tenant_id");
+        b.Property(x => x.TerCategory).HasColumnName("ter_category").HasMaxLength(8).IsRequired();
+        b.Property(x => x.MinGrossMonthly).HasColumnName("min_gross_monthly").HasColumnType("numeric(18,4)");
+        b.Property(x => x.MaxGrossMonthly).HasColumnName("max_gross_monthly").HasColumnType("numeric(18,4)");
+        b.Property(x => x.TaxRatePercent).HasColumnName("tax_rate_percent").HasColumnType("numeric(18,4)");
+        b.Property(x => x.CreatedAtUtc).HasColumnName("created_at_utc");
+    }
+}
+
+public sealed class PayrollRunRecordConfiguration : IEntityTypeConfiguration<PayrollRunRecord>
+{
+    public void Configure(EntityTypeBuilder<PayrollRunRecord> b)
+    {
+        b.ToTable("payroll_runs", "hr");
+        b.HasKey(x => x.Id);
+        b.Property(x => x.Id).HasColumnName("id");
+        b.Property(x => x.TenantId).HasColumnName("tenant_id");
+        b.Property(x => x.LegalEntityId).HasColumnName("legal_entity_id");
+        b.Property(x => x.TerritoryId).HasColumnName("territory_id");
+        b.Property(x => x.PolicyId).HasColumnName("policy_id");
+        b.Property(x => x.PeriodCode).HasColumnName("period_code").HasMaxLength(16).IsRequired();
+        b.Property(x => x.PeriodStart).HasColumnName("period_start");
+        b.Property(x => x.PeriodEnd).HasColumnName("period_end");
+        b.Property(x => x.CurrencyCode).HasColumnName("currency_code").HasMaxLength(8).IsRequired();
+        b.Property(x => x.Status).HasColumnName("status").HasConversion<string>().HasMaxLength(32);
+        b.Property(x => x.EmployeeCount).HasColumnName("employee_count");
+        b.Property(x => x.TotalGrossPay).HasColumnName("total_gross_pay").HasColumnType("numeric(18,4)");
+        b.Property(x => x.TotalOvertimePay).HasColumnName("total_overtime_pay").HasColumnType("numeric(18,4)");
+        b.Property(x => x.TotalBenefitEmployer).HasColumnName("total_benefit_employer").HasColumnType("numeric(18,4)");
+        b.Property(x => x.TotalBenefitEmployee).HasColumnName("total_benefit_employee").HasColumnType("numeric(18,4)");
+        b.Property(x => x.TotalBpjsEmployer).HasColumnName("total_bpjs_employer").HasColumnType("numeric(18,4)");
+        b.Property(x => x.TotalBpjsEmployee).HasColumnName("total_bpjs_employee").HasColumnType("numeric(18,4)");
+        b.Property(x => x.TotalPph21Tax).HasColumnName("total_pph21_tax").HasColumnType("numeric(18,4)");
+        b.Property(x => x.TotalNetPay).HasColumnName("total_net_pay").HasColumnType("numeric(18,4)");
+        b.Property(x => x.FinanceJournalEntryId).HasColumnName("finance_journal_entry_id");
+        b.Property(x => x.CalculatedBy).HasColumnName("calculated_by").HasMaxLength(128).IsRequired();
+        b.Property(x => x.CalculatedAtUtc).HasColumnName("calculated_at_utc");
+        b.Property(x => x.ApprovedBy).HasColumnName("approved_by").HasMaxLength(128);
+        b.Property(x => x.ApprovedAtUtc).HasColumnName("approved_at_utc");
+    }
+}
+
+public sealed class PayrollItemRecordConfiguration : IEntityTypeConfiguration<PayrollItemRecord>
+{
+    public void Configure(EntityTypeBuilder<PayrollItemRecord> b)
+    {
+        b.ToTable("payroll_items", "hr");
+        b.HasKey(x => x.Id);
+        b.Property(x => x.Id).HasColumnName("id");
+        b.Property(x => x.TenantId).HasColumnName("tenant_id");
+        b.Property(x => x.PayrollRunId).HasColumnName("payroll_run_id");
+        b.Property(x => x.EmployeeId).HasColumnName("employee_id");
+        b.Property(x => x.EmployeeCode).HasColumnName("employee_code").HasMaxLength(32).IsRequired();
+        b.Property(x => x.EmployeeName).HasColumnName("employee_name").HasMaxLength(200).IsRequired();
+        b.Property(x => x.PtkpStatus).HasColumnName("ptkp_status").HasConversion<string>().HasMaxLength(16);
+        b.Property(x => x.BaseSalary).HasColumnName("base_salary").HasColumnType("numeric(18,4)");
+        b.Property(x => x.OvertimeHours).HasColumnName("overtime_hours").HasColumnType("numeric(18,4)");
+        b.Property(x => x.OvertimePay).HasColumnName("overtime_pay").HasColumnType("numeric(18,4)");
+        b.Property(x => x.UnpaidLeaveDays).HasColumnName("unpaid_leave_days").HasColumnType("numeric(18,4)");
+        b.Property(x => x.UnpaidLeaveDeduction).HasColumnName("unpaid_leave_deduction").HasColumnType("numeric(18,4)");
+        b.Property(x => x.TaxableBenefits).HasColumnName("taxable_benefits").HasColumnType("numeric(18,4)");
+        b.Property(x => x.NonTaxableBenefits).HasColumnName("non_taxable_benefits").HasColumnType("numeric(18,4)");
+        b.Property(x => x.GrossPay).HasColumnName("gross_pay").HasColumnType("numeric(18,4)");
+        b.Property(x => x.BpjsKesEmployer).HasColumnName("bpjs_kes_employer").HasColumnType("numeric(18,4)");
+        b.Property(x => x.BpjsKesEmployee).HasColumnName("bpjs_kes_employee").HasColumnType("numeric(18,4)");
+        b.Property(x => x.BpjsTkEmployer).HasColumnName("bpjs_tk_employer").HasColumnType("numeric(18,4)");
+        b.Property(x => x.BpjsTkEmployee).HasColumnName("bpjs_tk_employee").HasColumnType("numeric(18,4)");
+        b.Property(x => x.BenefitEmployer).HasColumnName("benefit_employer").HasColumnType("numeric(18,4)");
+        b.Property(x => x.BenefitEmployee).HasColumnName("benefit_employee").HasColumnType("numeric(18,4)");
+        b.Property(x => x.Pph21TerCategory).HasColumnName("pph21_ter_category").HasMaxLength(8).IsRequired();
+        b.Property(x => x.Pph21TerRatePercent).HasColumnName("pph21_ter_rate_percent").HasColumnType("numeric(18,4)");
+        b.Property(x => x.Pph21Tax).HasColumnName("pph21_tax").HasColumnType("numeric(18,4)");
+        b.Property(x => x.TotalDeductions).HasColumnName("total_deductions").HasColumnType("numeric(18,4)");
+        b.Property(x => x.NetTakeHomePay).HasColumnName("net_take_home_pay").HasColumnType("numeric(18,4)");
+        b.Property(x => x.CreatedAtUtc).HasColumnName("created_at_utc");
+    }
+}

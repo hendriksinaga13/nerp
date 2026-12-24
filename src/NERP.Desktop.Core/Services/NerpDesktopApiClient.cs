@@ -321,7 +321,7 @@ public sealed record SystemDiagnosticsDto(
     int OpenSfaConflictCount,
     IReadOnlyList<DiagnosticCheckRowDto> Checks);
 
-public sealed class NerpDesktopApiClient
+public sealed partial class NerpDesktopApiClient
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly HttpClient _http;

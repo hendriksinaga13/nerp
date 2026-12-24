@@ -262,6 +262,76 @@ public static class HrEndpoints
                 await AuditAsync(http, p, platform, "hr.leave_request.rejected", "LeaveRequest", res.Value!.Id.ToString(), res.Value, ct);
                 return Results.Ok(res.Value);
             }));
+
+        // Pillar 6: Benefits Administration
+        hr.MapGet("/benefits/plans", async (HttpContext http, HrPayrollService payroll, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrRead, async p =>
+                Results.Ok(await payroll.ListBenefitPlansAsync(p.TenantId, ct))));
+
+        hr.MapPost("/benefits/plans", async (HttpContext http, CreateBenefitPlanCommand req, HrPayrollService payroll, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrBenefitsManage, async p =>
+            {
+                var res = await payroll.CreateBenefitPlanAsync(p.TenantId, req, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "hr.benefit_plan.created", "BenefitPlan", res.Value!.Id.ToString(), res.Value, ct);
+                return Results.Created($"/api/v1/hr/benefits/plans/{res.Value.Id}", res.Value);
+            }));
+
+        hr.MapGet("/benefits/enrollments", async (HttpContext http, Guid? employeeId, HrPayrollService payroll, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrRead, async p =>
+                Results.Ok(await payroll.ListBenefitEnrollmentsAsync(p.TenantId, employeeId, ct))));
+
+        hr.MapPost("/benefits/enrollments", async (HttpContext http, EnrollEmployeeBenefitCommand req, HrPayrollService payroll, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrBenefitsManage, async p =>
+            {
+                var res = await payroll.EnrollEmployeeBenefitAsync(p.TenantId, req, p.Username, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "hr.benefit_enrollment.created", "EmployeeBenefitEnrollment", res.Value!.Id.ToString(), res.Value, ct);
+                return Results.Created($"/api/v1/hr/benefits/enrollments/{res.Value.Id}", res.Value);
+            }));
+
+        // Pillar 7: Multi-Territory Payroll & Finance GL Integration
+        hr.MapGet("/payroll/policies", async (HttpContext http, Guid? territoryId, HrPayrollService payroll, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrPayrollRead, async p =>
+                Results.Ok(await payroll.ListPayrollPoliciesAsync(p.TenantId, territoryId, ct))));
+
+        hr.MapPost("/payroll/policies", async (HttpContext http, CreatePayrollPolicyCommand req, HrPayrollService payroll, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrPayrollRun, async p =>
+            {
+                var res = await payroll.CreatePayrollPolicyAsync(p.TenantId, req, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "hr.payroll_policy.created", "PayrollPolicy", res.Value!.Id.ToString(), res.Value, ct);
+                return Results.Created($"/api/v1/hr/payroll/policies/{res.Value.Id}", res.Value);
+            }));
+
+        hr.MapGet("/payroll/runs", async (HttpContext http, string? periodCode, HrPayrollService payroll, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrPayrollRead, async p =>
+                Results.Ok(await payroll.ListPayrollRunsAsync(p.TenantId, periodCode, ct))));
+
+        hr.MapGet("/payroll/runs/{runId:guid}", async (HttpContext http, Guid runId, HrPayrollService payroll, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrPayrollRead, async p =>
+            {
+                var detail = await payroll.GetPayrollRunDetailAsync(p.TenantId, runId, ct);
+                return detail is null ? MapError(http, "NOT_FOUND", "Payroll run not found.") : Results.Ok(detail);
+            }));
+
+        hr.MapPost("/payroll/runs/calculate", async (HttpContext http, CalculatePayrollRunCommand req, HrPayrollService payroll, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrPayrollRun, async p =>
+            {
+                var res = await payroll.CalculatePayrollRunAsync(p.TenantId, req, p.Username, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "hr.payroll.calculated", "PayrollRun", res.Value!.Run.Id.ToString(), res.Value.Run, ct);
+                return Results.Created($"/api/v1/hr/payroll/runs/{res.Value.Run.Id}", res.Value);
+            }));
+
+        hr.MapPost("/payroll/runs/{runId:guid}/approve-and-post", async (HttpContext http, Guid runId, HrPayrollService payroll, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrPayrollApprove, async p =>
+            {
+                var res = await payroll.ApproveAndPostPayrollRunAsync(p.TenantId, runId, p.Username, http.TraceIdentifier, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "hr.payroll.approved_and_posted", "PayrollRun", res.Value!.Run.Id.ToString(), res.Value.Run, ct);
+                return Results.Ok(res.Value);
+            }));
     }
 
     private static async Task<IResult> WithAuthAsync(HttpContext http, string permission, Func<AuthenticatedPrincipal, Task<IResult>> action)

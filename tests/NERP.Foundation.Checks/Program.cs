@@ -153,6 +153,8 @@ public static class Program
         RunCheck("SQL-010: PostgreSQL HR migration 001 defines 14 relational tables, composite tenant FKs, NUMERIC(18,4) & fail-closed FORCE RLS", CheckHrSqlMigration001);
         await RunAsyncCheck("HR-001: Wave HR-1 Pillars 1-3 (Multi-Territory UMP/UMK Guard, Core HRIS, Assignments, WFM Budgets/Rosters, PII Audit Redaction & Cross-Tenant Isolation)", CheckWaveHr1CoreWfmAndPrivacyAsync);
         await RunAsyncCheck("HR-002: Wave HR-1 Pillars 4-5 (Attendance Check-In/Out Late/OT, Overtime SoD 403, Leave Overlap 409, Balance Guard 409 & Leave SoD 403)", CheckWaveHr1AttendanceOvertimeLeaveSodAsync);
+        await RunAsyncCheck("HR-003: Wave HR-2 Pillars 6-7 (Benefits, Multi-Territory Payroll BPJS + PPh 21 TER A/B/C + 1/173 Overtime, SoD 403, Auto-GL Trial Balance & Slip Gaji A4)", CheckWaveHr2BenefitsPayrollGlAndPayslipAsync);
+        await RunAsyncCheck("DESK-017: Wave HR-2 Desktop WPF HRMS & Payroll (Alt+H, HrmsTabViewModel Live API, 4 Sub-Tabs, Zero-GUID & 100% DynamicResource XAML)", CheckWaveHr2DesktopHrmsPhase1Async);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -3785,6 +3787,28 @@ public static class Program
             using var pgHrEmps = await host1.Client.SendAsync(host1.AuthGet("/api/v1/hr/employees", refreshedAccessToken));
             AssertTrue(pgHrEmps.StatusCode == HttpStatusCode.OK && (await pgHrEmps.Content.ReadFromJsonAsync<JsonElement>()).GetArrayLength() >= 1,
                 "Live PG16 hr.employees relational query failed.");
+
+            // Wave HR-2 Live PG16 Coverage (hr.benefit_plans, hr.payroll_policies, hr.payroll_runs, append-only hr.payroll_items):
+            var pgBenId = await host1.PostAndGetIdAsync("/api/v1/hr/benefits/plans", refreshedAccessToken, new
+            {
+                code = "BEN-PG", name = "Health PG16", planType = 1, employerMonthlyContribution = 250_000m,
+                employeeMonthlyContribution = 50_000m, isTaxable = true, currencyCode = "IDR"
+            });
+            await host1.PostAndGetIdAsync("/api/v1/hr/benefits/enrollments", refreshedAccessToken, new
+            {
+                employeeId = pgHrEmpId, benefitPlanId = pgBenId, effectiveFrom = "2026-01-01", dependentCount = 1
+            });
+            var pgPolId = await host1.PostAndGetIdAsync("/api/v1/hr/payroll/policies", refreshedAccessToken, new
+            {
+                territoryId = pgHrTerrId, code = "POL-PG", name = "Indonesia PG16 Statutory"
+            });
+            using var pgCalcResp = await host1.Client.SendAsync(host1.AuthPost("/api/v1/hr/payroll/runs/calculate", refreshedAccessToken, new
+            {
+                legalEntityId = leId, territoryId = pgHrTerrId, policyId = pgPolId,
+                periodCode = "2026-04", periodStart = "2026-04-01", periodEnd = "2026-04-30"
+            }));
+            AssertTrue(pgCalcResp.StatusCode == HttpStatusCode.Created,
+                $"Live PG16 hr.payroll_runs/items calculation failed: {(int)pgCalcResp.StatusCode} {await pgCalcResp.Content.ReadAsStringAsync()}");
         }
 
         // Instance #2 (Simulated Server Restart!): FirstRunSetupGate MUST remain permanently locked via DB (BUG-P0-06)
@@ -5595,8 +5619,10 @@ public static class Program
                    && sql.Contains("FOREIGN KEY (tenant_id, territory_id)", StringComparison.Ordinal),
             "SQL-010 missing FORCE RLS, NUMERIC(18,4), or composite tenant FK invariants.");
         AssertTrue(portable.Contains("CREATE TABLE IF NOT EXISTS hr.employees", StringComparison.Ordinal)
-                   && portable.Contains("17 Migrations", StringComparison.Ordinal),
-            "deploy/nerp-v3-portable-bootstrap.sql must include HR migration 001 (17 Migrations).");
+                   && portable.Contains("CREATE TABLE IF NOT EXISTS hr.payroll_items", StringComparison.Ordinal)
+                   && portable.Contains("REVOKE UPDATE, DELETE ON hr.payroll_items FROM nerp_app", StringComparison.Ordinal)
+                   && portable.Contains("18 Migrations", StringComparison.Ordinal),
+            "deploy/nerp-v3-portable-bootstrap.sql must include HR migrations 001 & 002 (18 Migrations) and immutable hr.payroll_items REVOKE.");
     }
 
     private static async Task CheckWaveHr1CoreWfmAndPrivacyAsync()
@@ -5819,6 +5845,180 @@ public static class Program
                    && bal.GetProperty("pendingDays").GetDecimal() == 0m
                    && bal.GetProperty("remainingDays").GetDecimal() == 2m,
             $"Expected Taken=3, Pending=0, Remaining=2; got {bal}");
+    }
+
+    private static async Task CheckWaveHr2BenefitsPayrollGlAndPayslipAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("HR-PAY-1", "PT Payroll Nusantara", "pay_approver", "app@pay.id", "PayStrongPass!2026");
+        var approver = await host.LoginAsync("HR-PAY-1", "pay_approver", "PayStrongPass!2026", "dev-pay-app", "Approver");
+
+        // Create dedicated Payroll Runner user to prove SoD (Runner != Approver)
+        using var runnerCreate = await host.Client.SendAsync(host.AuthPost("/api/v1/iam/users", approver.AccessToken, new
+        {
+            username = "pay_runner", email = "run@pay.id", password = "PayStrongPass!2026", roleCode = "PAY_RUNNER",
+            permissions = new[]
+            {
+                PermissionCodes.HrRead, PermissionCodes.HrPayrollRead, PermissionCodes.HrPayrollRun,
+                PermissionCodes.HrPayrollApprove, PermissionCodes.HrBenefitsManage, PermissionCodes.HrAttendanceWrite
+            }
+        }));
+        AssertTrue(runnerCreate.StatusCode == HttpStatusCode.Created, "Create payroll runner failed.");
+        var runner = await host.LoginAsync("HR-PAY-1", "pay_runner", "PayStrongPass!2026", "dev-pay-run", "Runner");
+
+        // 1. Setup Finance LegalEntity, Open Fiscal Period (2026-04), and 5 Payroll COA Accounts
+        var leId = await host.PostAndGetIdAsync("/api/v1/platform/legal-entities", approver.AccessToken, new
+        {
+            code = "PT-PAY", name = "PT Payroll Nusantara", taxId = "01.111.222.3-444.000", baseCurrencyCode = "IDR"
+        });
+        await host.PostAndGetIdAsync("/api/v1/finance/periods", approver.AccessToken, new
+        {
+            legalEntityId = leId, code = "2026-04", startDateUtc = "2026-04-01T00:00:00Z", endDateUtc = "2026-04-30T23:59:59Z"
+        });
+        await host.PostAndGetIdAsync("/api/v1/finance/accounts", approver.AccessToken, new { legalEntityId = leId, code = "5210", name = "Beban Gaji & Tunjangan", type = (int)AccountType.Expense });
+        await host.PostAndGetIdAsync("/api/v1/finance/accounts", approver.AccessToken, new { legalEntityId = leId, code = "5220", name = "Beban BPJS Perusahaan", type = (int)AccountType.Expense });
+        await host.PostAndGetIdAsync("/api/v1/finance/accounts", approver.AccessToken, new { legalEntityId = leId, code = "2130", name = "Utang PPh 21", type = (int)AccountType.Liability });
+        await host.PostAndGetIdAsync("/api/v1/finance/accounts", approver.AccessToken, new { legalEntityId = leId, code = "2140", name = "Utang BPJS & Benefit", type = (int)AccountType.Liability });
+        await host.PostAndGetIdAsync("/api/v1/finance/accounts", approver.AccessToken, new { legalEntityId = leId, code = "2150", name = "Utang Gaji Bersih", type = (int)AccountType.Liability });
+
+        // 2. Setup HR Territory, Dept, Position, Employee (Rp 10,000,000, TK0 -> TER A), Benefit Plan & Approved Overtime (2h)
+        var terrId = await host.PostAndGetIdAsync("/api/v1/hr/territories", approver.AccessToken, new
+        {
+            code = "ID-DKI", name = "DKI Jakarta", countryCode = "ID", regionName = "DKI Jakarta",
+            currencyCode = "IDR", timeZoneId = "Asia/Jakarta", minimumWageMonthly = 5_396_761m,
+            standardWeeklyHours = 40m, overtimeDivisor = 173m
+        });
+        var deptId = await host.PostAndGetIdAsync("/api/v1/hr/departments", approver.AccessToken, new { legalEntityId = leId, code = "ENG", name = "Engineering" });
+        var posId = await host.PostAndGetIdAsync("/api/v1/hr/positions", approver.AccessToken, new
+        {
+            departmentId = deptId, code = "SR-ENG", title = "Senior Engineer", gradeLevel = "E3",
+            minSalaryMonthly = 8_000_000m, maxSalaryMonthly = 20_000_000m
+        });
+        var empId = await host.PostAndGetIdAsync("/api/v1/hr/employees", approver.AccessToken, new
+        {
+            legalEntityId = leId, territoryId = terrId, departmentId = deptId, positionId = posId,
+            employeeCode = "EMP-PAY-1", fullName = "Raka Pratama", workEmail = "raka@pay.id",
+            dateOfBirth = "1991-08-17", hireDate = "2026-01-01", employmentType = 1, ptkpStatus = 1, // TK0 -> TER A
+            baseSalaryMonthly = 10_000_000m
+        });
+
+        var planId = await host.PostAndGetIdAsync("/api/v1/hr/benefits/plans", runner.AccessToken, new
+        {
+            code = "HEALTH-VIP", name = "Asuransi Rawat Inap", planType = 1,
+            employerMonthlyContribution = 400_000m, employeeMonthlyContribution = 100_000m, isTaxable = true, currencyCode = "IDR"
+        });
+        await host.PostAndGetIdAsync("/api/v1/hr/benefits/enrollments", runner.AccessToken, new
+        {
+            employeeId = empId, benefitPlanId = planId, effectiveFrom = "2026-01-01", dependentCount = 0
+        });
+
+        var otId = await host.PostAndGetIdAsync("/api/v1/hr/overtime-requests", runner.AccessToken, new
+        {
+            employeeId = empId, workDate = "2026-04-15", requestedHours = 2m, reason = "Release deploy"
+        });
+        using var otApprove = await host.Client.SendAsync(host.AuthPost($"/api/v1/hr/overtime-requests/{otId}/approve", approver.AccessToken, new { notes = "OK" }));
+        AssertTrue(otApprove.StatusCode == HttpStatusCode.OK, "Overtime approval failed.");
+
+        var policyId = await host.PostAndGetIdAsync("/api/v1/hr/payroll/policies", runner.AccessToken, new
+        {
+            territoryId = terrId, code = "POL-ID-2026", name = "Indonesia BPJS + PPh 21 TER"
+        });
+
+        // 3. Runner calculates Payroll Run for 2026-04 -> verify BPJS, 1/173 Overtime, Benefits & PPh 21 TER A
+        using var calcResp = await host.Client.SendAsync(host.AuthPost("/api/v1/hr/payroll/runs/calculate", runner.AccessToken, new
+        {
+            legalEntityId = leId, territoryId = terrId, policyId,
+            periodCode = "2026-04", periodStart = "2026-04-01", periodEnd = "2026-04-30"
+        }));
+        AssertTrue(calcResp.StatusCode == HttpStatusCode.Created, $"Payroll calculate failed: {(int)calcResp.StatusCode} {await calcResp.Content.ReadAsStringAsync()}");
+        var calcJson = await calcResp.Content.ReadFromJsonAsync<JsonElement>();
+        var runId = calcJson.GetProperty("run").GetProperty("id").GetGuid();
+        var item = calcJson.GetProperty("items")[0];
+        AssertTrue(item.GetProperty("overtimePay").GetDecimal() > 200_000m, "1/173 overtime pay must be calculated (>200k for 2h on 10M).");
+        AssertTrue(item.GetProperty("bpjsKesEmployee").GetDecimal() == 100_000m, "BPJS Kesehatan employee 1% of 10M must be 100,000.");
+        AssertTrue(item.GetProperty("pph21TerCategory").GetString() == "A"
+                   && item.GetProperty("pph21Tax").GetDecimal() > 0m,
+            "PPh 21 TER Category A tax must be > 0 for 10M+ gross.");
+
+        // 4. SoD Guard: Runner CANNOT self-approve & post their own payroll run -> 403 HR_SOD_VIOLATION
+        using var selfPost = await host.Client.SendAsync(host.AuthPost($"/api/v1/hr/payroll/runs/{runId}/approve-and-post", runner.AccessToken, new { }));
+        AssertTrue(selfPost.StatusCode == HttpStatusCode.Forbidden,
+            $"Payroll SoD must block self-approval with 403, got {(int)selfPost.StatusCode}.");
+
+        // 5. Approver approves & auto-posts balanced GL Journal into NERP.Modules.Finance!
+        using var postResp = await host.Client.SendAsync(host.AuthPost($"/api/v1/hr/payroll/runs/{runId}/approve-and-post", approver.AccessToken, new { }));
+        AssertTrue(postResp.StatusCode == HttpStatusCode.OK, $"Payroll approve-and-post failed: {(int)postResp.StatusCode} {await postResp.Content.ReadAsStringAsync()}");
+        var postJson = await postResp.Content.ReadFromJsonAsync<JsonElement>();
+        var jvId = postJson.GetProperty("run").GetProperty("financeJournalEntryId").GetGuid();
+        AssertTrue(jvId != Guid.Empty, "Approved payroll run must link to a posted Finance JournalEntryId.");
+
+        // 6. Verify Live Finance Trial Balance is strictly balanced (TotalDebit == TotalCredit > 0)
+        using var tbResp = await host.Client.SendAsync(host.AuthGet($"/api/v1/finance/reports/trial-balance?legalEntityId={leId}", approver.AccessToken));
+        AssertTrue(tbResp.StatusCode == HttpStatusCode.OK, "Finance trial balance query failed.");
+        var tbJson = await tbResp.Content.ReadFromJsonAsync<JsonElement>();
+        var totalDr = tbJson.GetProperty("totalDebit").GetDecimal();
+        var totalCr = tbJson.GetProperty("totalCredit").GetDecimal();
+        AssertTrue(totalDr > 0m && totalDr == totalCr, $"Auto-posted Payroll GL must balance in Trial Balance: Dr={totalDr}, Cr={totalCr}.");
+
+        // 7. Verify Slip Gaji A4 Builder
+        var payslip = A4DocumentBuilder.BuildPayslipA4(
+            "PT Payroll Nusantara", "2026-04", "EMP-PAY-1", "Raka Pratama", "TK0", "IDR",
+            10_000_000m, item.GetProperty("overtimePay").GetDecimal(), item.GetProperty("grossPay").GetDecimal(),
+            item.GetProperty("bpjsKesEmployee").GetDecimal() + item.GetProperty("bpjsTkEmployee").GetDecimal(),
+            item.GetProperty("benefitEmployee").GetDecimal(), item.GetProperty("pph21Tax").GetDecimal(),
+            "A", item.GetProperty("pph21TerRatePercent").GetDecimal(), item.GetProperty("netTakeHomePay").GetDecimal());
+        var preview = A4DocumentBuilder.RenderPlainPreview(payslip);
+        AssertTrue(preview.Contains("SLIP GAJI KARYAWAN", StringComparison.Ordinal)
+                   && preview.Contains("PAYSLIP-2026-04-EMP-PAY-1", StringComparison.Ordinal)
+                   && preview.Contains("PPh 21 TER A", StringComparison.Ordinal),
+            "Slip Gaji A4 preview missing expected statutory content.");
+    }
+
+    private static async Task CheckWaveHr2DesktopHrmsPhase1Async()
+    {
+        var repoRoot = FindRepoRoot();
+        var hrmsXamlPath = Path.Combine(repoRoot, "src", "NERP.Desktop.Wpf", "Views", "HrmsView.xaml");
+        var mainXamlPath = Path.Combine(repoRoot, "src", "NERP.Desktop.Wpf", "MainWindow.xaml");
+        AssertTrue(File.Exists(hrmsXamlPath), "Missing src/NERP.Desktop.Wpf/Views/HrmsView.xaml.");
+
+        var hrmsXaml = File.ReadAllText(hrmsXamlPath);
+        var mainXaml = File.ReadAllText(mainXamlPath);
+
+        AssertTrue(mainXaml.Contains("vm:HrmsTabViewModel", StringComparison.Ordinal)
+                   && mainXaml.Contains("views:HrmsView", StringComparison.Ordinal)
+                   && mainXaml.Contains("Key=\"H\" Modifiers=\"Alt\"", StringComparison.Ordinal),
+            "MainWindow.xaml must map HrmsTabViewModel -> HrmsView and bind Alt+H.");
+        AssertTrue(!hrmsXaml.Contains("=\"#", StringComparison.Ordinal)
+                   && hrmsXaml.Contains("DynamicResource", StringComparison.Ordinal)
+                   && hrmsXaml.Contains("1. Core HRIS", StringComparison.Ordinal)
+                   && hrmsXaml.Contains("4. Payroll", StringComparison.Ordinal),
+            "HrmsView.xaml must use 100% DynamicResource (zero hardcoded hex) and contain all 4 Phase-1 sub-tabs.");
+
+        // Live API test of HrmsTabViewModel through ShellViewModel (Alt+H)
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DESK-HR", "PT Desktop HRMS", "hr_desk", "desk@hr.id", "DeskStrongPass!2026");
+        var tokenStore = new InMemoryTokenStore();
+        var api = new NerpDesktopApiClient(host.Client, tokenStore);
+        var shell = new ShellViewModel(api, tokenStore);
+        shell.Login.ServerUrl = host.Client.BaseAddress!.ToString();
+        shell.Login.TenantCode = "DESK-HR";
+        shell.Login.Username = "hr_desk";
+        shell.Login.Password = "DeskStrongPass!2026";
+        var loggedIn = await shell.Login.LoginAsync();
+        AssertTrue(loggedIn && shell.IsAuthenticated, "Desktop login failed for DESK-017.");
+
+        var tab = shell.OpenOrFocusTab("hrms") as HrmsTabViewModel;
+        AssertTrue(tab is not null, "ShellViewModel failed to open HrmsTabViewModel for 'hrms' (Alt+H).");
+        await tab!.CreateTerritoryAsync();
+        await tab.CreateDepartmentAsync();
+        await tab.CreatePositionAsync();
+        tab.NewEmpCode = "EMP-DESK-1";
+        tab.NewEmpName = "Lina Kusuma";
+        tab.NewEmpEmail = "lina@hr.id";
+        tab.NewEmpSalary = 9_000_000m;
+        await tab.CreateEmployeeAsync();
+        AssertTrue(tab.Territories.Count >= 1 && tab.Employees.Count >= 1,
+            $"HrmsTabViewModel live CRUD failed: Territories={tab.Territories.Count}, Employees={tab.Employees.Count}, Status={tab.StatusMessage}");
     }
 
     private static void RunCheck(string name, Action action)

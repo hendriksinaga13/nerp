@@ -279,6 +279,108 @@ public sealed class InMemoryHrRepository : IHrRepository
         return Task.CompletedTask;
     }
 
+    // Pillar 6: Benefits Administration
+    private readonly ConcurrentDictionary<(Guid TenantId, Guid Id), BenefitPlanRecord> _benefitPlans = new();
+    private readonly ConcurrentDictionary<(Guid TenantId, Guid Id), EmployeeBenefitEnrollmentRecord> _benefitEnrollments = new();
+    private readonly ConcurrentDictionary<(Guid TenantId, Guid Id), PayrollPolicyRecord> _payrollPolicies = new();
+    private readonly ConcurrentDictionary<(Guid TenantId, Guid Id), Pph21TerBracketRecord> _terBrackets = new();
+    private readonly ConcurrentDictionary<(Guid TenantId, Guid Id), PayrollRunRecord> _payrollRuns = new();
+    private readonly ConcurrentDictionary<(Guid TenantId, Guid Id), PayrollItemRecord> _payrollItems = new();
+
+    public Task<BenefitPlanRecord?> GetBenefitPlanByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default)
+        => Task.FromResult(_benefitPlans.TryGetValue((tenantId, id), out var v) ? v : null);
+
+    public Task<BenefitPlanRecord?> GetBenefitPlanByCodeAsync(Guid tenantId, string code, CancellationToken ct = default)
+        => Task.FromResult(_benefitPlans.Values.FirstOrDefault(x => x.TenantId == tenantId && x.Code.Equals(code, StringComparison.OrdinalIgnoreCase)));
+
+    public Task<IReadOnlyList<BenefitPlanRecord>> ListBenefitPlansAsync(Guid tenantId, CancellationToken ct = default)
+        => Task.FromResult<IReadOnlyList<BenefitPlanRecord>>(_benefitPlans.Values.Where(x => x.TenantId == tenantId).OrderBy(x => x.Code).ToList());
+
+    public Task SaveBenefitPlanAsync(BenefitPlanRecord plan, CancellationToken ct = default)
+    {
+        _benefitPlans[(plan.TenantId, plan.Id)] = plan;
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<EmployeeBenefitEnrollmentRecord>> ListBenefitEnrollmentsAsync(Guid tenantId, Guid? employeeId, bool activeOnly = false, CancellationToken ct = default)
+    {
+        var q = _benefitEnrollments.Values.Where(x => x.TenantId == tenantId);
+        if (employeeId.HasValue) q = q.Where(x => x.EmployeeId == employeeId.Value);
+        if (activeOnly) q = q.Where(x => x.IsActive);
+        return Task.FromResult<IReadOnlyList<EmployeeBenefitEnrollmentRecord>>(q.OrderByDescending(x => x.EffectiveFrom).ToList());
+    }
+
+    public Task SaveBenefitEnrollmentAsync(EmployeeBenefitEnrollmentRecord enrollment, CancellationToken ct = default)
+    {
+        _benefitEnrollments[(enrollment.TenantId, enrollment.Id)] = enrollment;
+        return Task.CompletedTask;
+    }
+
+    public Task<PayrollPolicyRecord?> GetPayrollPolicyByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default)
+        => Task.FromResult(_payrollPolicies.TryGetValue((tenantId, id), out var v) ? v : null);
+
+    public Task<PayrollPolicyRecord?> GetPayrollPolicyByCodeAsync(Guid tenantId, string code, CancellationToken ct = default)
+        => Task.FromResult(_payrollPolicies.Values.FirstOrDefault(x => x.TenantId == tenantId && x.Code.Equals(code, StringComparison.OrdinalIgnoreCase)));
+
+    public Task<IReadOnlyList<PayrollPolicyRecord>> ListPayrollPoliciesAsync(Guid tenantId, Guid? territoryId, CancellationToken ct = default)
+    {
+        var q = _payrollPolicies.Values.Where(x => x.TenantId == tenantId);
+        if (territoryId.HasValue) q = q.Where(x => x.TerritoryId == territoryId.Value);
+        return Task.FromResult<IReadOnlyList<PayrollPolicyRecord>>(q.OrderBy(x => x.Code).ToList());
+    }
+
+    public Task SavePayrollPolicyAsync(PayrollPolicyRecord policy, CancellationToken ct = default)
+    {
+        _payrollPolicies[(policy.TenantId, policy.Id)] = policy;
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<Pph21TerBracketRecord>> ListPph21TerBracketsAsync(Guid tenantId, CancellationToken ct = default)
+        => Task.FromResult<IReadOnlyList<Pph21TerBracketRecord>>(
+            _terBrackets.Values.Where(x => x.TenantId == tenantId).OrderBy(x => x.TerCategory).ThenBy(x => x.MinGrossMonthly).ToList());
+
+    public Task SavePph21TerBracketAsync(Pph21TerBracketRecord bracket, CancellationToken ct = default)
+    {
+        _terBrackets[(bracket.TenantId, bracket.Id)] = bracket;
+        return Task.CompletedTask;
+    }
+
+    public Task<PayrollRunRecord?> GetPayrollRunByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default)
+        => Task.FromResult(_payrollRuns.TryGetValue((tenantId, id), out var v) ? v : null);
+
+    public Task<PayrollRunRecord?> GetPayrollRunByScopeAsync(Guid tenantId, Guid legalEntityId, Guid territoryId, string periodCode, CancellationToken ct = default)
+        => Task.FromResult(_payrollRuns.Values.FirstOrDefault(x =>
+            x.TenantId == tenantId
+            && x.LegalEntityId == legalEntityId
+            && x.TerritoryId == territoryId
+            && x.PeriodCode.Equals(periodCode, StringComparison.OrdinalIgnoreCase)));
+
+    public Task<IReadOnlyList<PayrollRunRecord>> ListPayrollRunsAsync(Guid tenantId, string? periodCode, CancellationToken ct = default)
+    {
+        var q = _payrollRuns.Values.Where(x => x.TenantId == tenantId);
+        if (!string.IsNullOrWhiteSpace(periodCode)) q = q.Where(x => x.PeriodCode.Equals(periodCode.Trim(), StringComparison.OrdinalIgnoreCase));
+        return Task.FromResult<IReadOnlyList<PayrollRunRecord>>(q.OrderByDescending(x => x.CalculatedAtUtc).ToList());
+    }
+
+    public Task SavePayrollRunAsync(PayrollRunRecord run, CancellationToken ct = default)
+    {
+        _payrollRuns[(run.TenantId, run.Id)] = run;
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<PayrollItemRecord>> ListPayrollItemsAsync(Guid tenantId, Guid payrollRunId, CancellationToken ct = default)
+        => Task.FromResult<IReadOnlyList<PayrollItemRecord>>(
+            _payrollItems.Values.Where(x => x.TenantId == tenantId && x.PayrollRunId == payrollRunId).OrderBy(x => x.EmployeeCode).ToList());
+
+    public Task AddPayrollItemsAsync(IReadOnlyList<PayrollItemRecord> items, CancellationToken ct = default)
+    {
+        foreach (var item in items)
+        {
+            _payrollItems[(item.TenantId, item.Id)] = item;
+        }
+        return Task.CompletedTask;
+    }
+
     public Task AddOutboxAsync(OutboxMessage message, CancellationToken ct = default)
     {
         _outbox.Enqueue(message);

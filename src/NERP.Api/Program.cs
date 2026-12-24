@@ -141,6 +141,7 @@ public static class Program
         builder.Services.AddSingleton<NERP.Modules.Hr.Application.IHrFinancePostingPort, HrFinancePostingPortAdapter>();
         builder.Services.AddSingleton<NERP.Modules.Hr.Application.IHrIdentityRevocationPort, HrIdentityRevocationPortAdapter>();
         builder.Services.AddSingleton<NERP.Modules.Hr.Application.HrService>();
+        builder.Services.AddSingleton<NERP.Modules.Hr.Application.HrPayrollService>();
 
         var pgConnectionString = builder.Configuration["Nerp:Database:ConnectionString"]
             ?? builder.Configuration["NERP_DB_CONNECTION_STRING"];

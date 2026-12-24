@@ -179,7 +179,8 @@ public sealed class ShellViewModel : ViewModelBase
             new("sfa", "SFA Sync & Conflicts", "sfa:sync:read", "Alt+9"),
             new("bi", "Executive BI", "bi:report:read", "Alt+0"),
             new("audit", "Audit & Diagnostik", "platform:audit:read", "Alt+A"),
-            new("admin", "Admin & Approval", "platform:org:read", "Alt+M")
+            new("admin", "Admin & Approval", "platform:org:read", "Alt+M"),
+            new("hrms", "HRMS & Payroll", "hr:read", "Alt+H")
         ];
 
         OpenModuleCommand = new RelayCommand(p => { if (p is string key) OpenOrFocusTab(key); });
@@ -365,6 +366,7 @@ public sealed class ShellViewModel : ViewModelBase
             "bi" => new ExecutiveBiTabViewModel(_api),
             "audit" => new AuditDiagnosticsTabViewModel(_api),
             "admin" => CreateAdminTab(),
+            "hrms" => new HrmsTabViewModel(_api, SelectedLegalEntity, HasPermission("hr:payroll:run"), HasPermission("hr:payroll:approve")),
             _ => throw new ArgumentOutOfRangeException(nameof(moduleKey))
         };
 
