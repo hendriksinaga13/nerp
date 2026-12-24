@@ -14,13 +14,14 @@ public interface IPasswordHasher
 
 /// <summary>
 /// Salted PBKDF2-HMAC-SHA512 (210,000 iterations, NIST SP 800-63B compliant) with constant-time comparison.
-/// Pluggable to Argon2id via IPasswordHasher when native Argon2 NuGet package is enabled.
 /// </summary>
 public sealed class Pbkdf2PasswordHasher : IPasswordHasher
 {
     private const int SaltBytes = 16;
     private const int KeyBytes = 32;
     private const int Iterations = 210_000;
+    private const int MinIterations = 100_000;
+    private const int MaxIterations = 5_000_000;
 
     public string HashPassword(string password)
     {
@@ -42,7 +43,11 @@ public sealed class Pbkdf2PasswordHasher : IPasswordHasher
         }
 
         var parts = storedHash.Split('$');
-        if (parts.Length != 4 || parts[0] != "pbkdf2-sha512" || !int.TryParse(parts[1], out var iterations))
+        if (parts.Length != 4
+            || parts[0] != "pbkdf2-sha512"
+            || !int.TryParse(parts[1], out var iterations)
+            || iterations < MinIterations
+            || iterations > MaxIterations)
         {
             return false;
         }
@@ -51,10 +56,15 @@ public sealed class Pbkdf2PasswordHasher : IPasswordHasher
         {
             var salt = Convert.FromBase64String(parts[2]);
             var expected = Convert.FromBase64String(parts[3]);
+            if (salt.Length == 0 || expected.Length == 0)
+            {
+                return false;
+            }
+
             var actual = Rfc2898DeriveBytes.Pbkdf2(password, salt, iterations, HashAlgorithmName.SHA512, expected.Length);
             return CryptographicOperations.FixedTimeEquals(actual, expected);
         }
-        catch (FormatException)
+        catch (Exception ex) when (ex is FormatException or ArgumentOutOfRangeException or ArgumentException)
         {
             return false;
         }
@@ -80,20 +90,38 @@ public interface IJwtTokenService
     string HashToken(string rawToken);
 }
 
-public sealed class HmacJwtTokenService(JwtOptions options, IClock clock) : IJwtTokenService
+public sealed class HmacJwtTokenService : IJwtTokenService
 {
-    private readonly byte[] _keyBytes = Encoding.UTF8.GetBytes(options.SigningSecret);
+    private readonly JwtOptions _options;
+    private readonly IClock _clock;
+    private readonly byte[] _keyBytes;
+
+    public HmacJwtTokenService(JwtOptions options, IClock clock)
+    {
+        _options = options;
+        _clock = clock;
+        _keyBytes = Encoding.UTF8.GetBytes(options.SigningSecret ?? string.Empty);
+        if (_keyBytes.Length < 32)
+        {
+            throw new ArgumentException("JWT signing secret must be at least 32 bytes for HS256.", nameof(options));
+        }
+
+        if (options.AccessTokenMinutes <= 0 || options.RefreshTokenDays <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(options), "Token lifetimes must be positive.");
+        }
+    }
 
     public string IssueAccessToken(AuthenticatedPrincipal principal, out DateTimeOffset expiresAtUtc)
     {
-        var now = clock.UtcNow;
-        expiresAtUtc = now.AddMinutes(options.AccessTokenMinutes);
+        var now = _clock.UtcNow;
+        expiresAtUtc = now.AddMinutes(_options.AccessTokenMinutes);
 
         var header = Base64UrlEncode(JsonSerializer.SerializeToUtf8Bytes(new { alg = "HS256", typ = "JWT" }));
         var payloadObj = new
         {
-            iss = options.Issuer,
-            aud = options.Audience,
+            iss = _options.Issuer,
+            aud = _options.Audience,
             sub = principal.UserId.ToString(),
             tid = principal.TenantId.ToString(),
             usr = principal.Username,
@@ -134,18 +162,39 @@ public sealed class HmacJwtTokenService(JwtOptions options, IClock clock) : IJwt
 
         try
         {
+            var headerJson = Base64UrlDecode(parts[0]);
+            using var headerDoc = JsonDocument.Parse(headerJson);
+            var hRoot = headerDoc.RootElement;
+            if (!hRoot.TryGetProperty("alg", out var algEl) || !string.Equals(algEl.GetString(), "HS256", StringComparison.Ordinal)
+                || !hRoot.TryGetProperty("typ", out var typEl) || !string.Equals(typEl.GetString(), "JWT", StringComparison.Ordinal))
+            {
+                return null;
+            }
+
             var json = Base64UrlDecode(parts[1]);
             using var doc = JsonDocument.Parse(json);
             var root = doc.RootElement;
 
-            if (!string.Equals(root.GetProperty("iss").GetString(), options.Issuer, StringComparison.Ordinal)
-                || !string.Equals(root.GetProperty("aud").GetString(), options.Audience, StringComparison.Ordinal))
+            if (!string.Equals(root.GetProperty("iss").GetString(), _options.Issuer, StringComparison.Ordinal)
+                || !string.Equals(root.GetProperty("aud").GetString(), _options.Audience, StringComparison.Ordinal))
             {
                 return null;
             }
 
             var exp = root.GetProperty("exp").GetInt64();
-            if (exp <= clock.UtcNow.ToUnixTimeSeconds())
+            if (exp <= _clock.UtcNow.ToUnixTimeSeconds())
+            {
+                return null;
+            }
+
+            var tidRaw = root.GetProperty("tid").GetString();
+            var subRaw = root.GetProperty("sub").GetString();
+            var didRaw = root.GetProperty("did").GetString();
+            var usr = root.GetProperty("usr").GetString();
+            if (!Guid.TryParse(tidRaw, out var tid) || tid == Guid.Empty
+                || !Guid.TryParse(subRaw, out var sub) || sub == Guid.Empty
+                || !Guid.TryParse(didRaw, out var did) || did == Guid.Empty
+                || string.IsNullOrWhiteSpace(usr))
             {
                 return null;
             }
@@ -156,21 +205,43 @@ public sealed class HmacJwtTokenService(JwtOptions options, IClock clock) : IJwt
                 .ToArray();
 
             return new JwtTokenPayload(
-                Guid.Parse(root.GetProperty("tid").GetString()!),
-                Guid.Parse(root.GetProperty("sub").GetString()!),
-                root.GetProperty("usr").GetString()!,
-                Guid.Parse(root.GetProperty("did").GetString()!),
+                tid,
+                sub,
+                usr,
+                did,
                 root.GetProperty("mcp").GetBoolean(),
                 perms,
                 exp);
         }
-        catch (Exception ex) when (ex is FormatException or JsonException or KeyNotFoundException or InvalidOperationException)
+        catch (Exception ex) when (ex is FormatException or JsonException or KeyNotFoundException or InvalidOperationException or ArgumentException)
         {
             return null;
         }
     }
 
     public string GenerateOpaqueRefreshToken() => Base64UrlEncode(RandomNumberGenerator.GetBytes(48));
+
+    /// <summary>
+    /// Extracts the tenant prefix from a tenant-tagged refresh token ("t_{tenantId:N}.{opaque}")
+    /// so PostgreSQL fail-closed RLS can set app.current_tenant_id before querying the token row.
+    /// </summary>
+    public static bool TryExtractTenantIdFromRefreshToken(string? rawToken, out Guid tenantId)
+    {
+        tenantId = Guid.Empty;
+        if (string.IsNullOrWhiteSpace(rawToken))
+        {
+            return false;
+        }
+
+        var dot = rawToken.IndexOf('.');
+        if (dot <= 2 || !rawToken.StartsWith("t_", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var guidPart = rawToken.Substring(2, dot - 2);
+        return Guid.TryParseExact(guidPart, "N", out tenantId) && tenantId != Guid.Empty;
+    }
 
     public string HashToken(string rawToken)
     {
@@ -204,12 +275,55 @@ public static class ScopedAuthorizationEvaluator
 {
     /// <summary>
     /// Deny-by-default RBAC + hierarchical scope evaluator (Tenant -> LegalEntity -> Branch -> Warehouse).
-    /// A null scope field in an assignment grants wildcard access at that level within the tenant.
+    /// Evaluates per-assignment ScopedRoleGrants so permissions from Role A on Scope 1 can NEVER
+    /// escalate to Scope 2 granted by Role B (BUG-P0-01).
+    /// When requireWildcardForNullTarget is true (e.g. user/role delegation), a null target scope
+    /// requires the grant itself to hold wildcard (null) scope at that level (BUG-P0-02).
     /// </summary>
     public static bool IsAuthorized(
         AuthenticatedPrincipal principal,
         string requiredPermission,
         Guid targetTenantId,
+        Guid? targetLegalEntityId = null,
+        Guid? targetBranchId = null,
+        Guid? targetWarehouseId = null,
+        bool requireWildcardForNullTarget = false)
+    {
+        if (principal.TenantId == Guid.Empty || principal.TenantId != targetTenantId)
+        {
+            return false;
+        }
+
+        if (principal.Grants is { Count: > 0 })
+        {
+            return principal.Grants.Any(g =>
+                g.TenantId == targetTenantId
+                && g.Permissions.Contains(requiredPermission)
+                && ScopeMatches(g.LegalEntityId, targetLegalEntityId, requireWildcardForNullTarget)
+                && ScopeMatches(g.BranchId, targetBranchId, requireWildcardForNullTarget)
+                && ScopeMatches(g.WarehouseId, targetWarehouseId, requireWildcardForNullTarget));
+        }
+
+        if (!principal.Permissions.Contains(requiredPermission) || principal.Scopes.Count == 0)
+        {
+            return false;
+        }
+
+        return principal.Scopes.Any(s =>
+            s.TenantId == targetTenantId
+            && ScopeMatches(s.LegalEntityId, targetLegalEntityId, requireWildcardForNullTarget)
+            && ScopeMatches(s.BranchId, targetBranchId, requireWildcardForNullTarget)
+            && ScopeMatches(s.WarehouseId, targetWarehouseId, requireWildcardForNullTarget));
+    }
+
+    /// <summary>
+    /// Verifies that the principal holds a single grant dominating the target scope AND containing
+    /// every permission in <paramref name="requestedPermissions"/> (strict privilege-subset check).
+    /// </summary>
+    public static bool CanDelegatePermissions(
+        AuthenticatedPrincipal principal,
+        Guid targetTenantId,
+        IEnumerable<string> requestedPermissions,
         Guid? targetLegalEntityId = null,
         Guid? targetBranchId = null,
         Guid? targetWarehouseId = null)
@@ -219,20 +333,34 @@ public static class ScopedAuthorizationEvaluator
             return false;
         }
 
-        if (!principal.Permissions.Contains(requiredPermission))
+        var required = requestedPermissions.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.Ordinal).ToArray();
+        if (principal.Grants is { Count: > 0 })
         {
-            return false;
+            return principal.Grants.Any(g =>
+                g.TenantId == targetTenantId
+                && g.Permissions.Contains(PermissionCodes.IamUserWrite)
+                && ScopeMatches(g.LegalEntityId, targetLegalEntityId, requireWildcardForNullTarget: true)
+                && ScopeMatches(g.BranchId, targetBranchId, requireWildcardForNullTarget: true)
+                && ScopeMatches(g.WarehouseId, targetWarehouseId, requireWildcardForNullTarget: true)
+                && required.All(p => g.Permissions.Contains(p)));
         }
 
-        if (principal.Scopes.Count == 0)
+        return IsAuthorized(principal, PermissionCodes.IamUserWrite, targetTenantId, targetLegalEntityId, targetBranchId, targetWarehouseId, requireWildcardForNullTarget: true)
+            && required.All(p => principal.Permissions.Contains(p));
+    }
+
+    private static bool ScopeMatches(Guid? grantScopeId, Guid? targetScopeId, bool requireWildcardForNullTarget)
+    {
+        if (!grantScopeId.HasValue)
         {
-            return false;
+            return true;
         }
 
-        return principal.Scopes.Any(s =>
-            s.TenantId == targetTenantId
-            && (!targetLegalEntityId.HasValue || !s.LegalEntityId.HasValue || s.LegalEntityId == targetLegalEntityId)
-            && (!targetBranchId.HasValue || !s.BranchId.HasValue || s.BranchId == targetBranchId)
-            && (!targetWarehouseId.HasValue || !s.WarehouseId.HasValue || s.WarehouseId == targetWarehouseId));
+        if (!targetScopeId.HasValue)
+        {
+            return !requireWildcardForNullTarget;
+        }
+
+        return grantScopeId.Value == targetScopeId.Value;
     }
 }

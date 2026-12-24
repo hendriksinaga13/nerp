@@ -84,36 +84,42 @@ CREATE INDEX IF NOT EXISTS ix_iam_refresh_tokens_family
 -- Fail-closed PostgreSQL Row-Level Security
 ALTER TABLE iam.users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE iam.users FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rls_iam_users_tenant ON iam.users;
 CREATE POLICY rls_iam_users_tenant ON iam.users
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 ALTER TABLE iam.roles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE iam.roles FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rls_iam_roles_tenant ON iam.roles;
 CREATE POLICY rls_iam_roles_tenant ON iam.roles
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 ALTER TABLE iam.role_permissions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE iam.role_permissions FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rls_iam_role_permissions_tenant ON iam.role_permissions;
 CREATE POLICY rls_iam_role_permissions_tenant ON iam.role_permissions
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 ALTER TABLE iam.user_role_assignments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE iam.user_role_assignments FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rls_iam_user_role_assignments_tenant ON iam.user_role_assignments;
 CREATE POLICY rls_iam_user_role_assignments_tenant ON iam.user_role_assignments
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 ALTER TABLE iam.devices ENABLE ROW LEVEL SECURITY;
 ALTER TABLE iam.devices FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rls_iam_devices_tenant ON iam.devices;
 CREATE POLICY rls_iam_devices_tenant ON iam.devices
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 ALTER TABLE iam.refresh_tokens ENABLE ROW LEVEL SECURITY;
 ALTER TABLE iam.refresh_tokens FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rls_iam_refresh_tokens_tenant ON iam.refresh_tokens;
 CREATE POLICY rls_iam_refresh_tokens_tenant ON iam.refresh_tokens
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);

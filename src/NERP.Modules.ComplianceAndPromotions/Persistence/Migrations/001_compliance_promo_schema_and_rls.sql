@@ -65,18 +65,21 @@ CREATE TABLE IF NOT EXISTS compliance_promo.promotion_rules (
 -- Fail-closed Row-Level Security
 ALTER TABLE compliance_promo.tax_rules ENABLE ROW LEVEL SECURITY;
 ALTER TABLE compliance_promo.tax_rules FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_isolation_tax_rules ON compliance_promo.tax_rules;
 CREATE POLICY tenant_isolation_tax_rules ON compliance_promo.tax_rules
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 ALTER TABLE compliance_promo.tax_invoices ENABLE ROW LEVEL SECURITY;
 ALTER TABLE compliance_promo.tax_invoices FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_isolation_tax_invoices ON compliance_promo.tax_invoices;
 CREATE POLICY tenant_isolation_tax_invoices ON compliance_promo.tax_invoices
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 ALTER TABLE compliance_promo.promotion_rules ENABLE ROW LEVEL SECURITY;
 ALTER TABLE compliance_promo.promotion_rules FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_isolation_promotion_rules ON compliance_promo.promotion_rules;
 CREATE POLICY tenant_isolation_promotion_rules ON compliance_promo.promotion_rules
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);

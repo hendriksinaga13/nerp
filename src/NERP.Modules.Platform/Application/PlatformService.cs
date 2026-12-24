@@ -7,6 +7,7 @@ public interface IPlatformRepository
 {
     Task<Tenant?> GetTenantByCodeAsync(string code, CancellationToken cancellationToken = default);
     Task<Tenant?> GetTenantByIdAsync(Guid tenantId, CancellationToken cancellationToken = default);
+    Task<int> CountTenantsAsync(CancellationToken cancellationToken = default);
     Task AddTenantAsync(Tenant tenant, CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<LegalEntity>> ListLegalEntitiesAsync(Guid tenantId, CancellationToken cancellationToken = default);
@@ -71,7 +72,17 @@ public sealed class PlatformService(IPlatformRepository repository, IClock clock
     }
 
     public Task<Tenant?> ResolveTenantByCodeAsync(string code, CancellationToken cancellationToken = default) =>
-        repository.GetTenantByCodeAsync(code.Trim().ToUpperInvariant(), cancellationToken);
+        string.IsNullOrWhiteSpace(code)
+            ? Task.FromResult<Tenant?>(null)
+            : repository.GetTenantByCodeAsync(code.Trim().ToUpperInvariant(), cancellationToken);
+
+    public Task<Tenant?> GetTenantByIdAsync(Guid tenantId, CancellationToken cancellationToken = default) =>
+        tenantId == Guid.Empty
+            ? Task.FromResult<Tenant?>(null)
+            : repository.GetTenantByIdAsync(tenantId, cancellationToken);
+
+    public Task<int> CountTenantsAsync(CancellationToken cancellationToken = default) =>
+        repository.CountTenantsAsync(cancellationToken);
 
     public async Task<Result<LegalEntity>> CreateLegalEntityAsync(
         AuditContext ctx,

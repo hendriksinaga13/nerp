@@ -91,8 +91,8 @@ public sealed class AuditLogEntryConfiguration : IEntityTypeConfiguration<AuditL
         b.Property(x => x.Action).HasColumnName("action");
         b.Property(x => x.EntityType).HasColumnName("entity_type");
         b.Property(x => x.EntityId).HasColumnName("entity_id");
-        b.Property(x => x.BeforeJson).HasColumnName("before_json");
-        b.Property(x => x.AfterJson).HasColumnName("after_json");
+        b.Property(x => x.BeforeJson).HasColumnName("before_json").HasColumnType("jsonb");
+        b.Property(x => x.AfterJson).HasColumnName("after_json").HasColumnType("jsonb");
         b.Property(x => x.Reason).HasColumnName("reason");
         b.Property(x => x.IpAddress).HasColumnName("ip_address");
         b.Property(x => x.OccurredAtUtc).HasColumnName("occurred_at_utc");
@@ -108,7 +108,7 @@ public sealed class OutboxRecordConfiguration : IEntityTypeConfiguration<OutboxR
         b.Property(x => x.Id).HasColumnName("id");
         b.Property(x => x.TenantId).HasColumnName("tenant_id");
         b.Property(x => x.EventType).HasColumnName("event_type");
-        b.Property(x => x.PayloadJson).HasColumnName("payload_json");
+        b.Property(x => x.PayloadJson).HasColumnName("payload_json").HasColumnType("jsonb").IsRequired();
         b.Property(x => x.CorrelationId).HasColumnName("correlation_id");
         b.Property(x => x.OccurredAtUtc).HasColumnName("occurred_at_utc");
         b.Property(x => x.AttemptCount).HasColumnName("attempt_count");

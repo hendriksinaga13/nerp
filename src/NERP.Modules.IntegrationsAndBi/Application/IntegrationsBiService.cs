@@ -75,19 +75,41 @@ public sealed class IntegrationsBiService
 
     public static string ComputeHmacSha256Signature(string secret, long unixTimestamp, string payloadJson)
     {
+        if (string.IsNullOrEmpty(secret))
+        {
+            throw new ArgumentException("Signing secret is required.", nameof(secret));
+        }
+
         var keyBytes = Encoding.UTF8.GetBytes(secret);
-        var dataBytes = Encoding.UTF8.GetBytes($"{unixTimestamp}.{payloadJson}");
+        var dataBytes = Encoding.UTF8.GetBytes($"{unixTimestamp}.{payloadJson ?? string.Empty}");
         using var hmac = new HMACSHA256(keyBytes);
         var hash = hmac.ComputeHash(dataBytes);
         return "sha256=" + Convert.ToHexString(hash).ToLowerInvariant();
     }
 
-    public static bool VerifyHmacSha256Signature(string secret, long unixTimestamp, string payloadJson, string signatureHeader)
+    public static bool VerifyHmacSha256Signature(
+        string secret,
+        long unixTimestamp,
+        string payloadJson,
+        string signatureHeader,
+        DateTimeOffset? nowUtc = null,
+        int maxReplayWindowSeconds = 300)
     {
+        if (string.IsNullOrWhiteSpace(secret) || string.IsNullOrWhiteSpace(signatureHeader))
+        {
+            return false;
+        }
+
+        var nowUnix = (nowUtc ?? DateTimeOffset.UtcNow).ToUnixTimeSeconds();
+        if (Math.Abs(nowUnix - unixTimestamp) > Math.Max(1, maxReplayWindowSeconds))
+        {
+            return false;
+        }
+
         var expected = ComputeHmacSha256Signature(secret, unixTimestamp, payloadJson);
         return CryptographicOperations.FixedTimeEquals(
             Encoding.UTF8.GetBytes(expected),
-            Encoding.UTF8.GetBytes(signatureHeader ?? string.Empty));
+            Encoding.UTF8.GetBytes(signatureHeader));
     }
 
     public Result<WebhookSubscription> RegisterWebhookSubscription(
@@ -99,22 +121,38 @@ public sealed class IntegrationsBiService
         int maxRetries = 3,
         int baseBackoffSeconds = 30)
     {
+        if (tenantId == Guid.Empty)
+            return Result<WebhookSubscription>.Failure("integration.tenant_required", "Tenant ID is required.");
         if (string.IsNullOrWhiteSpace(name))
             return Result<WebhookSubscription>.Failure("integration.name_required", "Subscription name is required.");
-        if (!Uri.TryCreate(targetUrl, UriKind.Absolute, out var uri) || (uri.Scheme != "https" && uri.Scheme != "http"))
-            return Result<WebhookSubscription>.Failure("integration.invalid_url", "Valid HTTP/HTTPS target URL is required.");
-        if (string.IsNullOrWhiteSpace(signingSecret) || signingSecret.Length < 16)
-            return Result<WebhookSubscription>.Failure("integration.weak_secret", "Signing secret must be at least 16 characters.");
-        if (eventTypes.Count == 0)
+
+        var trimmedUrl = targetUrl?.Trim() ?? string.Empty;
+        if (!Uri.TryCreate(trimmedUrl, UriKind.Absolute, out var uri) || !string.Equals(uri.Scheme, "https", StringComparison.OrdinalIgnoreCase))
+            return Result<WebhookSubscription>.Failure("integration.invalid_url", "Valid HTTPS target URL is required.");
+        if (!string.IsNullOrEmpty(uri.UserInfo) || IsBlockedSsrfHost(uri.Host))
+            return Result<WebhookSubscription>.Failure("integration.ssrf_blocked", "Target webhook host is blocked by SSRF policy (loopback, private, link-local, or internal hosts are prohibited).");
+
+        var trimmedSecret = signingSecret?.Trim() ?? string.Empty;
+        if (trimmedSecret.Length < 16)
+            return Result<WebhookSubscription>.Failure("integration.weak_secret", "Signing secret must be at least 16 non-whitespace characters.");
+        if (eventTypes is null || eventTypes.Count == 0)
             return Result<WebhookSubscription>.Failure("integration.events_required", "At least one event type must be subscribed.");
+
+        var normalizedEvents = eventTypes
+            .Where(e => !string.IsNullOrWhiteSpace(e))
+            .Select(e => e.Trim())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        if (normalizedEvents.Count == 0)
+            return Result<WebhookSubscription>.Failure("integration.events_required", "At least one valid event type must be subscribed.");
 
         var sub = new WebhookSubscription(
             Guid.NewGuid(),
             tenantId,
             name.Trim(),
-            targetUrl.Trim(),
-            signingSecret,
-            eventTypes.Select(e => e.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+            trimmedUrl,
+            trimmedSecret,
+            normalizedEvents,
             Math.Clamp(maxRetries, 1, 10),
             Math.Clamp(baseBackoffSeconds, 5, 3600),
             true,
@@ -122,6 +160,71 @@ public sealed class IntegrationsBiService
 
         _repo.SaveSubscription(sub);
         return Result<WebhookSubscription>.Success(sub);
+    }
+
+    private static bool IsBlockedSsrfHost(string host)
+    {
+        if (string.IsNullOrWhiteSpace(host))
+        {
+            return true;
+        }
+
+        var normalized = host.Trim().Trim('[', ']').ToLowerInvariant();
+        if (normalized is "localhost" or "localhost.localdomain" or "metadata.google.internal" or "metadata"
+            || normalized.EndsWith(".local", StringComparison.Ordinal)
+            || normalized.EndsWith(".internal", StringComparison.Ordinal)
+            || normalized.EndsWith(".localhost", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (System.Net.IPAddress.TryParse(normalized, out var parsedIp))
+        {
+            return IsPrivateOrRestrictedIp(parsedIp);
+        }
+
+        // Require dotted public hostname (blocks bare internal container names like "postgres" or "api")
+        return !normalized.Contains('.');
+    }
+
+    private static bool IsPrivateOrRestrictedIp(System.Net.IPAddress ip)
+    {
+        if (ip.IsIPv4MappedToIPv6)
+        {
+            ip = ip.MapToIPv4();
+        }
+
+        if (System.Net.IPAddress.IsLoopback(ip)
+            || ip.Equals(System.Net.IPAddress.Any)
+            || ip.Equals(System.Net.IPAddress.IPv6Any)
+            || ip.IsIPv6LinkLocal
+            || ip.IsIPv6SiteLocal
+            || ip.IsIPv6Multicast)
+        {
+            return true;
+        }
+
+        var bytes = ip.GetAddressBytes();
+        if (bytes.Length == 4)
+        {
+            // 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10 (CGNAT), 127.0.0.0/8, 169.254.0.0/16 (cloud metadata), 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4+
+            return bytes[0] == 0
+                || bytes[0] == 10
+                || (bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127)
+                || bytes[0] == 127
+                || (bytes[0] == 169 && bytes[1] == 254)
+                || (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31)
+                || (bytes[0] == 192 && bytes[1] == 168)
+                || bytes[0] >= 224;
+        }
+
+        if (bytes.Length == 16)
+        {
+            // fc00::/7 Unique Local Address
+            return (bytes[0] & 0xFE) == 0xFC;
+        }
+
+        return false;
     }
 
     public Result<IReadOnlyList<WebhookDelivery>> EnqueueOutboundEvent(

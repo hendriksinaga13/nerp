@@ -121,14 +121,34 @@ public static class FinanceEndpoints
             }));
 
         fin.MapPost("/settlements", async (HttpContext http, PostSettlementRequest req, FinanceService service, PlatformService platform, CancellationToken ct) =>
-            await WithAuthAsync(http, PermissionCodes.FinanceArPost, null, async p =>
+        {
+            var principal = http.GetNerpPrincipal();
+            if (principal is null)
             {
-                var idem = ResolveIdem(http, req.IdempotencyKey);
-                var res = await service.PostSettlementAsync(p.TenantId, req.SubledgerDocumentId, req.CashBankAccountId, req.Amount, req.PostingDateUtc, idem, http.TraceIdentifier, p.Username, ct);
-                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
-                await AuditAsync(http, p, platform, "finance.subledger.settled", "SubledgerSettlement", res.Value!.Id.ToString(), res.Value, null, ct);
-                return Results.Created($"/api/v1/finance/settlements/{res.Value.Id}", res.Value);
-            }));
+                return Problem(http, StatusCodes.Status401Unauthorized, "AUTH_REQUIRED", "Authentication is required.");
+            }
+
+            var doc = await service.GetSubledgerDocumentAsync(principal.TenantId, req.SubledgerDocumentId, ct);
+            if (doc is null)
+            {
+                return Problem(http, StatusCodes.Status404NotFound, "FIN_SUBLEDGER_NOT_FOUND", "Subledger document not found in tenant scope.");
+            }
+
+            var requiredPermission = doc.Kind == SubledgerKind.ApBill
+                ? PermissionCodes.FinanceApPost
+                : PermissionCodes.FinanceArPost;
+
+            if (!ScopedAuthorizationEvaluator.IsAuthorized(principal, requiredPermission, principal.TenantId, doc.LegalEntityId))
+            {
+                return Problem(http, StatusCodes.Status403Forbidden, "FORBIDDEN", $"Missing '{requiredPermission}' permission or LegalEntity scope.");
+            }
+
+            var idem = ResolveIdem(http, req.IdempotencyKey);
+            var res = await service.PostSettlementAsync(principal.TenantId, req.SubledgerDocumentId, req.CashBankAccountId, req.Amount, req.PostingDateUtc, idem, http.TraceIdentifier, principal.Username, ct);
+            if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+            await AuditAsync(http, principal, platform, "finance.subledger.settled", "SubledgerSettlement", res.Value!.Id.ToString(), res.Value, null, ct);
+            return Results.Created($"/api/v1/finance/settlements/{res.Value.Id}", res.Value);
+        });
 
         fin.MapGet("/reconcile-subledger", async (HttpContext http, Guid legalEntityId, SubledgerKind kind, Guid controlAccountId, FinanceService service, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.FinanceRead, legalEntityId, async p =>

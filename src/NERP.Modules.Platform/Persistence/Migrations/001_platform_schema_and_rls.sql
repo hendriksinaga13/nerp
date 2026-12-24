@@ -119,36 +119,42 @@ FOR EACH ROW EXECUTE FUNCTION platform.prevent_audit_log_mutation();
 -- Fail-closed PostgreSQL Row-Level Security (missing app.current_tenant_id => 0 rows)
 ALTER TABLE platform.legal_entities ENABLE ROW LEVEL SECURITY;
 ALTER TABLE platform.legal_entities FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rls_platform_legal_entities_tenant ON platform.legal_entities;
 CREATE POLICY rls_platform_legal_entities_tenant ON platform.legal_entities
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 ALTER TABLE platform.branches ENABLE ROW LEVEL SECURITY;
 ALTER TABLE platform.branches FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rls_platform_branches_tenant ON platform.branches;
 CREATE POLICY rls_platform_branches_tenant ON platform.branches
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 ALTER TABLE platform.warehouses ENABLE ROW LEVEL SECURITY;
 ALTER TABLE platform.warehouses FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rls_platform_warehouses_tenant ON platform.warehouses;
 CREATE POLICY rls_platform_warehouses_tenant ON platform.warehouses
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 ALTER TABLE platform.tenant_settings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE platform.tenant_settings FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rls_platform_tenant_settings_tenant ON platform.tenant_settings;
 CREATE POLICY rls_platform_tenant_settings_tenant ON platform.tenant_settings
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 ALTER TABLE platform.feature_flags ENABLE ROW LEVEL SECURITY;
 ALTER TABLE platform.feature_flags FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rls_platform_feature_flags_tenant ON platform.feature_flags;
 CREATE POLICY rls_platform_feature_flags_tenant ON platform.feature_flags
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 ALTER TABLE platform.audit_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE platform.audit_logs FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rls_platform_audit_logs_tenant ON platform.audit_logs;
 CREATE POLICY rls_platform_audit_logs_tenant ON platform.audit_logs
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);

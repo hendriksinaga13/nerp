@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using NERP.Domain.Shared;
 
@@ -11,10 +12,17 @@ namespace NERP.Persistence.Postgres;
 /// </summary>
 public sealed class PostgresDocumentStore(IDbContextFactory<NerpPostgresDbContext> factory)
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    private static readonly JsonSerializerOptions JsonOptions = CreateJsonOptions();
+
+    private static JsonSerializerOptions CreateJsonOptions()
     {
-        PropertyNameCaseInsensitive = true
-    };
+        var opts = new JsonSerializerOptions(JsonSerializerDefaults.Web)
+        {
+            PropertyNameCaseInsensitive = true
+        };
+        opts.Converters.Add(new ReadOnlySetJsonConverterFactory());
+        return opts;
+    }
 
     public async Task<T?> GetByIdAsync<T>(
         Guid tenantId,
@@ -155,6 +163,68 @@ public sealed class PostgresDocumentStore(IDbContextFactory<NerpPostgresDbContex
         await db.SaveChangesAsync(ct);
     }
 
+    /// <summary>
+    /// Atomically locks a single document row (SELECT ... FOR UPDATE) inside a retry-safe transaction,
+    /// invokes <paramref name="transform"/>, and persists the updated payload only when non-null.
+    /// </summary>
+    public async Task<bool> TryUpdateLockedAsync<T>(
+        Guid tenantId,
+        string moduleName,
+        string entityType,
+        string entityId,
+        Func<T, T?> transform,
+        CancellationToken ct = default) where T : class
+    {
+        if (tenantId == Guid.Empty)
+        {
+            return false;
+        }
+
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var strategy = db.Database.CreateExecutionStrategy();
+        return await strategy.ExecuteAsync(async () =>
+        {
+            db.ChangeTracker.Clear();
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            var rows = await db.ModuleDocuments
+                .FromSqlRaw(
+                    """
+                    SELECT * FROM platform.module_documents
+                    WHERE tenant_id = {0} AND module_name = {1} AND entity_type = {2} AND entity_id = {3}
+                    FOR UPDATE
+                    """,
+                    tenantId, moduleName, entityType, entityId)
+                .ToListAsync(ct);
+            var row = rows.FirstOrDefault();
+
+            if (row is null)
+            {
+                await tx.RollbackAsync(ct);
+                return false;
+            }
+
+            var current = Deserialize<T>(row.PayloadJson);
+            if (current is null)
+            {
+                await tx.RollbackAsync(ct);
+                return false;
+            }
+
+            var next = transform(current);
+            if (next is null)
+            {
+                await tx.RollbackAsync(ct);
+                return false;
+            }
+
+            row.PayloadJson = JsonSerializer.Serialize(next, JsonOptions);
+            row.UpdatedAtUtc = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+            return true;
+        });
+    }
+
     public async Task InsertAppendOnlyAsync<T>(
         Guid tenantId,
         string moduleName,
@@ -262,4 +332,51 @@ public sealed class PostgresDocumentStore(IDbContextFactory<NerpPostgresDbContex
 
     private static T? Deserialize<T>(string json) where T : class =>
         JsonSerializer.Deserialize<T>(json, JsonOptions);
+
+    private sealed class ReadOnlySetJsonConverterFactory : JsonConverterFactory
+    {
+        public override bool CanConvert(Type typeToConvert) =>
+            typeToConvert.IsGenericType && typeToConvert.GetGenericTypeDefinition() == typeof(IReadOnlySet<>);
+
+        public override JsonConverter CreateConverter(Type typeToConvert, JsonSerializerOptions options)
+        {
+            var elementType = typeToConvert.GetGenericArguments()[0];
+            var converterType = typeof(ReadOnlySetJsonConverter<>).MakeGenericType(elementType);
+            return (JsonConverter)Activator.CreateInstance(converterType)!;
+        }
+    }
+
+    private sealed class ReadOnlySetJsonConverter<T> : JsonConverter<IReadOnlySet<T>>
+    {
+        public override IReadOnlySet<T>? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            if (reader.TokenType == JsonTokenType.Null)
+            {
+                return null;
+            }
+
+            var items = JsonSerializer.Deserialize<List<T>>(ref reader, options);
+            if (items is null)
+            {
+                return null;
+            }
+
+            if (typeof(T) == typeof(string))
+            {
+                return (IReadOnlySet<T>)(object)new HashSet<string>((IEnumerable<string>)(object)items, StringComparer.Ordinal);
+            }
+
+            return new HashSet<T>(items);
+        }
+
+        public override void Write(Utf8JsonWriter writer, IReadOnlySet<T> value, JsonSerializerOptions options)
+        {
+            writer.WriteStartArray();
+            foreach (var item in value)
+            {
+                JsonSerializer.Serialize(writer, item, options);
+            }
+            writer.WriteEndArray();
+        }
+    }
 }

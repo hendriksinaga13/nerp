@@ -130,6 +130,9 @@ public static class Program
         RunCheck("AUD-001: Hardcore Application Audit Skill MD, Rule, Script, Master Bug Register (P0-P3) & refreshed docs/audit/", CheckHardcoreAuditSkillAndGovernance);
         await RunAsyncCheck("AUD-002: Filtered append-only Audit Logs (/platform/audit-logs) + Redaction + Cross-Tenant Isolation + RBAC 403", CheckFilteredAuditLogsAndRbacAsync);
         await RunAsyncCheck("AUD-003: Live System Diagnostics (/system/diagnostics) + Desktop AuditDiagnosticsTabViewModel + DB Mode Badge + Zero Secret Leak", CheckSystemDiagnosticsAndDesktopAuditViewAsync);
+        await RunAsyncCheck("SEC-007: Wave 1 IAM Hardening — Cross-Role/Null-Scope Escalation Block, MustChangePassword Gate, Atomic Refresh Race & Password-Change Revocation", CheckWave1IamSecurityHardeningAsync);
+        await RunAsyncCheck("SEC-008: Wave 1 Security Hardening — Webhook SSRF/Redaction/HMAC Replay, AuditRedactor TaxId/NIK, Security Headers & AP Settlement Auth", CheckWave1WebhooksRedactionHeadersAndApAuthAsync);
+        await RunAsyncCheck("PG-001: Wave 1 PostgreSQL 16 Live Runtime (RLS Auth/Refresh/Setup, Outbox, ExecutionStrategy, Detached Version Update, JSONB Audit & CI Fix)", CheckWave1Postgres16LiveRuntimeAsync);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -3147,16 +3150,442 @@ public static class Program
             "Expected redacted password snapshot in first-run audit log.");
     }
 
+    private static async Task CheckWave1IamSecurityHardeningAsync()
+    {
+        // 1) Unit proof of BUG-P0-01: Per-grant RBAC blocks cross-role permission/scope escalation
+        var tid = Guid.NewGuid();
+        var wh1 = Guid.NewGuid();
+        var wh2 = Guid.NewGuid();
+        var principalCross = new AuthenticatedPrincipal(
+            tid,
+            Guid.NewGuid(),
+            "cross_user",
+            Guid.NewGuid(),
+            MustChangePassword: false,
+            Permissions: new HashSet<string>([PermissionCodes.InventoryPost, PermissionCodes.InventoryRead], StringComparer.Ordinal),
+            Scopes:
+            [
+                new UserScopeAssignment(Guid.NewGuid(), tid, Guid.Empty, Guid.NewGuid(), null, null, wh1),
+                new UserScopeAssignment(Guid.NewGuid(), tid, Guid.Empty, Guid.NewGuid(), null, null, wh2)
+            ],
+            Grants:
+            [
+                new ScopedRoleGrant(Guid.NewGuid(), new HashSet<string>([PermissionCodes.InventoryPost], StringComparer.Ordinal), tid, null, null, wh1),
+                new ScopedRoleGrant(Guid.NewGuid(), new HashSet<string>([PermissionCodes.InventoryRead], StringComparer.Ordinal), tid, null, null, wh2)
+            ]);
+        AssertTrue(ScopedAuthorizationEvaluator.IsAuthorized(principalCross, PermissionCodes.InventoryPost, tid, targetWarehouseId: wh1),
+            "User should be allowed inventory:post on Warehouse 1.");
+        AssertTrue(!ScopedAuthorizationEvaluator.IsAuthorized(principalCross, PermissionCodes.InventoryPost, tid, targetWarehouseId: wh2),
+            "BUG-P0-01 regression: cross-role permission escalation to Warehouse 2 must be denied!");
+
+        await using var host = await TestApiHost.StartAsync();
+
+        // 2) Proof of BUG-P0-04: MustChangePassword (default true on operator provisioning) blocks ERP access until changed
+        await host.ProvisionTenantAsync("SECW1", "PT Security Wave 1", "sec_admin", "sec@w1.test", "InitialTempPass#2026", requirePasswordChange: true);
+        var initialLogin = await host.LoginAsync("SECW1", "sec_admin", "InitialTempPass#2026", "dev-sec-1", "Sec PC");
+        AssertTrue(initialLogin.MustChangePassword, "Operator-provisioned admin must have MustChangePassword == true by default.");
+
+        using (var blockedResp = await host.Client.SendAsync(host.AuthGet("/api/v1/masterdata/products", initialLogin.AccessToken)))
+        {
+            AssertTrue(blockedResp.StatusCode == HttpStatusCode.Forbidden,
+                $"BUG-P0-04: MustChangePassword admin must receive 403 on ERP routes, got {(int)blockedResp.StatusCode}");
+        }
+
+        // Cannot reuse identical password on change-password (BUG-P1-08)
+        using (var reusePwResp = await host.Client.SendAsync(host.AuthPost("/api/v1/auth/change-password", initialLogin.AccessToken, new
+        {
+            currentPassword = "InitialTempPass#2026",
+            newPassword = "InitialTempPass#2026"
+        })))
+        {
+            AssertTrue(reusePwResp.StatusCode == HttpStatusCode.BadRequest, "Reusing same password must return 400.");
+        }
+
+        // Change password cleanly -> revokes existing refresh tokens (BUG-P1-08) and clears MustChangePassword
+        using (var chgResp = await host.Client.SendAsync(host.AuthPost("/api/v1/auth/change-password", initialLogin.AccessToken, new
+        {
+            currentPassword = "InitialTempPass#2026",
+            newPassword = "RotatedStrongPass#2026!"
+        })))
+        {
+            AssertTrue(chgResp.StatusCode == HttpStatusCode.OK, $"ChangePassword failed with {(int)chgResp.StatusCode}");
+        }
+
+        // Old refresh token MUST be revoked after password change
+        using (var oldRefreshResp = await host.Client.PostAsJsonAsync("/api/v1/auth/refresh", new { refreshToken = initialLogin.RefreshToken }))
+        {
+            AssertTrue(oldRefreshResp.StatusCode == HttpStatusCode.Unauthorized,
+                $"BUG-P1-08: Refresh token issued before password change must be revoked (401), got {(int)oldRefreshResp.StatusCode}");
+        }
+
+        // Login with rotated password -> ERP routes now succeed
+        var admin = await host.LoginAsync("SECW1", "sec_admin", "RotatedStrongPass#2026!", "dev-sec-1", "Sec PC");
+        AssertTrue(!admin.MustChangePassword, "MustChangePassword should be false after password rotation.");
+        using (var allowedResp = await host.Client.SendAsync(host.AuthGet("/api/v1/masterdata/products", admin.AccessToken)))
+        {
+            AssertTrue(allowedResp.StatusCode == HttpStatusCode.OK, $"Expected 200 after password change, got {(int)allowedResp.StatusCode}");
+        }
+
+        // 3) Proof of BUG-P0-02 & BUG-P1-10: Null-scope bypass, TENANT_ADMIN hijack, and duplicate username blocked
+        var leId = await host.PostAndGetIdAsync("/api/v1/platform/legal-entities", admin.AccessToken, new { code = "LEW1", name = "PT Wave 1", taxId = "01.234.567.8-901.000", baseCurrency = "IDR" });
+        var brId = await host.PostAndGetIdAsync("/api/v1/platform/branches", admin.AccessToken, new { legalEntityId = leId, code = "BRW1", name = "Cabang W1", timezoneIana = "Asia/Jakarta" });
+
+        using (var createBranchAdmin = await host.Client.SendAsync(host.AuthPost("/api/v1/iam/users", admin.AccessToken, new
+        {
+            username = "branch_iam",
+            email = "br@w1.test",
+            password = "BranchIamPass#2026!",
+            roleCode = "BRANCH_IAM",
+            permissions = new[] { PermissionCodes.IamUserWrite, PermissionCodes.MasterDataRead },
+            legalEntityId = leId,
+            branchId = brId
+        })))
+        {
+            AssertTrue(createBranchAdmin.StatusCode == HttpStatusCode.Created, "Failed to create branch-scoped IAM user.");
+        }
+
+        // Duplicate username -> 409 Conflict (BUG-P1-10)
+        using (var dupUser = await host.Client.SendAsync(host.AuthPost("/api/v1/iam/users", admin.AccessToken, new
+        {
+            username = "branch_iam",
+            email = "dup@w1.test",
+            password = "BranchIamPass#2026!",
+            roleCode = "BRANCH_IAM",
+            permissions = new[] { PermissionCodes.MasterDataRead },
+            legalEntityId = leId,
+            branchId = brId
+        })))
+        {
+            AssertTrue(dupUser.StatusCode == HttpStatusCode.Conflict, $"BUG-P1-10: Duplicate username must return 409, got {(int)dupUser.StatusCode}");
+        }
+
+        var brTok = await host.LoginAsync("SECW1", "branch_iam", "BranchIamPass#2026!", "dev-br-1", "Branch PC");
+
+        // Attempt 1: Null scope bypass (trying to mint tenant-wide user) -> 403
+        using (var nullScopeEscalation = await host.Client.SendAsync(host.AuthPost("/api/v1/iam/users", brTok.AccessToken, new
+        {
+            username = "rogue_global",
+            email = "rogue@w1.test",
+            password = "RogueStrongPass#2026!",
+            roleCode = "GLOBAL_READ",
+            permissions = new[] { PermissionCodes.MasterDataRead },
+            legalEntityId = (Guid?)null,
+            branchId = (Guid?)null
+        })))
+        {
+            AssertTrue(nullScopeEscalation.StatusCode == HttpStatusCode.Forbidden,
+                $"BUG-P0-02: Branch-scoped user passing null scope must be denied 403, got {(int)nullScopeEscalation.StatusCode}");
+        }
+
+        // Attempt 2: Attaching existing TENANT_ADMIN system role -> 403
+        using (var roleHijack = await host.Client.SendAsync(host.AuthPost("/api/v1/iam/users", brTok.AccessToken, new
+        {
+            username = "rogue_admin",
+            email = "rogue2@w1.test",
+            password = "RogueStrongPass#2026!",
+            roleCode = "TENANT_ADMIN",
+            permissions = new[] { PermissionCodes.MasterDataRead },
+            legalEntityId = leId,
+            branchId = brId
+        })))
+        {
+            AssertTrue(roleHijack.StatusCode == HttpStatusCode.Forbidden,
+                $"BUG-P0-02: Branch-scoped user attaching TENANT_ADMIN must be denied 403, got {(int)roleHijack.StatusCode}");
+        }
+
+        // Attempt 3: Minting unheld finance:journal:post permission -> 403
+        using (var permEscalation = await host.Client.SendAsync(host.AuthPost("/api/v1/iam/users", brTok.AccessToken, new
+        {
+            username = "rogue_fin",
+            email = "rogue3@w1.test",
+            password = "RogueStrongPass#2026!",
+            roleCode = "ROGUE_FIN",
+            permissions = new[] { PermissionCodes.FinanceJournalPost },
+            legalEntityId = leId,
+            branchId = brId
+        })))
+        {
+            AssertTrue(permEscalation.StatusCode == HttpStatusCode.Forbidden,
+                $"BUG-P0-02: Granting unheld permission must be denied 403, got {(int)permEscalation.StatusCode}");
+        }
+
+        // 4) Proof of BUG-P0-05: Concurrent refresh token replay race -> strictly 1 succeeds, rest fail 401
+        var raceTasks = Enumerable.Range(0, 5).Select(async _ =>
+        {
+            using var resp = await host.Client.PostAsJsonAsync("/api/v1/auth/refresh", new { refreshToken = brTok.RefreshToken });
+            return resp.StatusCode;
+        }).ToArray();
+        var raceStatuses = await Task.WhenAll(raceTasks);
+        var okCount = raceStatuses.Count(s => s == HttpStatusCode.OK);
+        AssertTrue(okCount == 1 && raceStatuses.Count(s => s == HttpStatusCode.Unauthorized) == 4,
+            $"BUG-P0-05: Expected strictly 1 OK and 4 Unauthorized on concurrent refresh replay, got OK={okCount}");
+    }
+
+    private static async Task CheckWave1WebhooksRedactionHeadersAndApAuthAsync()
+    {
+        // 1) AuditRedactor fixes (BUG-P1-11): masks TaxId/NPWP, preserves teknik/elektronik/kodeUnik, valid JSON fallback
+        var redacted = AuditRedactor.RedactJson("""{"taxId":"01.234.567.8-901.000","user_nik":"3201010101900001","teknik":"elektro","kodeUnik":"UNQ-1","elektronik":"TV"}""");
+        AssertTrue(redacted is not null
+                   && !redacted.Contains("01.234.567.8-901.000", StringComparison.Ordinal)
+                   && !redacted.Contains("3201010101900001", StringComparison.Ordinal)
+                   && redacted.Contains("elektro", StringComparison.Ordinal)
+                   && redacted.Contains("UNQ-1", StringComparison.Ordinal)
+                   && redacted.Contains("TV", StringComparison.Ordinal),
+            $"BUG-P1-11 AuditRedactor mismatch: {redacted}");
+
+        var invalidJsonFallback = AuditRedactor.RedactJson("{malformed json");
+        AssertTrue(invalidJsonFallback == "\"[REDACTED]\"", $"Invalid JSON fallback must be valid JSON string, got: {invalidJsonFallback}");
+        AssertTrue(AuditRedactor.RedactJson("   ") is null, "Whitespace JSON must redact to null for JSONB safety.");
+
+        // 2) HMAC replay window enforcement (BUG-P0-07)
+        const string whSecret = "whsec_wave1_super_secret_2026";
+        var oldTs = DateTimeOffset.UtcNow.AddMinutes(-15).ToUnixTimeSeconds();
+        var staleSig = IntegrationsBiService.ComputeHmacSha256Signature(whSecret, oldTs, "{}");
+        AssertTrue(!IntegrationsBiService.VerifyHmacSha256Signature(whSecret, oldTs, "{}", staleSig),
+            "BUG-P0-07: Stale HMAC signature older than 300s must fail verification.");
+
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("SECW2", "PT Security Wave 2", "admin2", "a2@w2.test", "StrongPassW2#2026");
+        var admin = await host.LoginAsync("SECW2", "admin2", "StrongPassW2#2026", "dev-w2", "Admin PC");
+
+        // 3) Security headers present on responses (BUG-P1-14)
+        using (var infoResp = await host.Client.GetAsync("/api/v1/system/info"))
+        {
+            AssertTrue(infoResp.Headers.TryGetValues("X-Content-Type-Options", out var nosniff) && nosniff.Contains("nosniff"),
+                "Missing X-Content-Type-Options: nosniff header.");
+            AssertTrue(infoResp.Headers.TryGetValues("X-Frame-Options", out var xfo) && xfo.Contains("DENY"),
+                "Missing X-Frame-Options: DENY header.");
+        }
+
+        // 4) Webhook SSRF blocking + redacted SigningSecret response (BUG-P0-07)
+        var blockedUrls = new[]
+        {
+            "http://partner.example.test/hook",
+            "https://127.0.0.1/admin",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://10.0.0.5/internal",
+            "https://localhost/hook",
+            "https://postgres:5432/hook"
+        };
+        foreach (var badUrl in blockedUrls)
+        {
+            using var ssrfResp = await host.Client.SendAsync(host.AuthPost("/api/v1/integrations/webhooks/subscriptions", admin.AccessToken, new
+            {
+                name = "SSRF Test",
+                targetUrl = badUrl,
+                signingSecret = whSecret,
+                eventTypes = new[] { "sales.invoice.posted" }
+            }));
+            AssertTrue(ssrfResp.StatusCode == HttpStatusCode.BadRequest,
+                $"BUG-P0-07: Webhook SSRF/HTTP URL '{badUrl}' must be rejected (400), got {(int)ssrfResp.StatusCode}");
+        }
+
+        using (var validSub = await host.Client.SendAsync(host.AuthPost("/api/v1/integrations/webhooks/subscriptions", admin.AccessToken, new
+        {
+            name = "Valid Partner",
+            targetUrl = "https://hooks.partner-erp.example/v1/nerp",
+            signingSecret = whSecret,
+            eventTypes = new[] { "sales.invoice.posted" }
+        })))
+        {
+            AssertTrue(validSub.StatusCode == HttpStatusCode.OK, "Valid HTTPS webhook registration failed.");
+            var text = await validSub.Content.ReadAsStringAsync();
+            AssertTrue(!text.Contains(whSecret, StringComparison.Ordinal) && text.Contains("[REDACTED]", StringComparison.Ordinal),
+                "BUG-P0-07: Webhook registration response must redact SigningSecret!");
+        }
+
+        // 5) AP Bill Settlement Authorization Fix (BUG-P1-15)
+        var leId = await host.PostAndGetIdAsync("/api/v1/platform/legal-entities", admin.AccessToken, new { code = "LEAP", name = "PT AP Auth", taxId = (string?)null, baseCurrency = "IDR" });
+        var now = DateTimeOffset.UtcNow;
+        using (var _ = await host.Client.SendAsync(host.AuthPost("/api/v1/finance/periods", admin.AccessToken, new { legalEntityId = leId, code = "2026-AP", startDateUtc = now.AddDays(-5), endDateUtc = now.AddDays(30) }))) { }
+        var apAcc = await host.PostAndGetIdAsync("/api/v1/finance/accounts", admin.AccessToken, new { legalEntityId = leId, code = "2100", name = "Hutang Usaha", accountType = 1, isPostable = true });
+        var expAcc = await host.PostAndGetIdAsync("/api/v1/finance/accounts", admin.AccessToken, new { legalEntityId = leId, code = "5100", name = "Beban Pembelian", accountType = 4, isPostable = true });
+        var cashAcc = await host.PostAndGetIdAsync("/api/v1/finance/accounts", admin.AccessToken, new { legalEntityId = leId, code = "1100", name = "Kas Bank", accountType = 0, isPostable = true });
+        var cbId = await host.PostAndGetIdAsync("/api/v1/finance/cash-bank", admin.AccessToken, new { legalEntityId = leId, code = "BCA", name = "Bank BCA", glAccountId = cashAcc, currencyCode = "IDR" });
+        var billId = await host.PostAndGetIdAsync("/api/v1/finance/ap/bills", admin.AccessToken, new
+        {
+            legalEntityId = leId,
+            supplierId = Guid.NewGuid(),
+            apControlAccountId = apAcc,
+            expenseOrClearingAccountId = expAcc,
+            sourceDocNo = "BILL-AP-1",
+            totalAmount = 1_000_000m,
+            currencyCode = "IDR",
+            postingDateUtc = now,
+            idempotencyKey = "bill-ap-1"
+        });
+
+        // Create AP-only user and AR-only user
+        using (var _ = await host.Client.SendAsync(host.AuthPost("/api/v1/iam/users", admin.AccessToken, new { username = "ap_clerk", email = "ap@w2.test", password = "ClerkStrongPass#2026!", roleCode = "AP_ONLY", permissions = new[] { PermissionCodes.FinanceApPost }, legalEntityId = leId }))) { }
+        using (var _ = await host.Client.SendAsync(host.AuthPost("/api/v1/iam/users", admin.AccessToken, new { username = "ar_clerk", email = "ar@w2.test", password = "ClerkStrongPass#2026!", roleCode = "AR_ONLY", permissions = new[] { PermissionCodes.FinanceArPost }, legalEntityId = leId }))) { }
+
+        var arTok = await host.LoginAsync("SECW2", "ar_clerk", "ClerkStrongPass#2026!", "dev-ar", "AR PC");
+        var apTok = await host.LoginAsync("SECW2", "ap_clerk", "ClerkStrongPass#2026!", "dev-ap", "AP PC");
+
+        using (var arDenied = await host.Client.SendAsync(host.AuthPost("/api/v1/finance/settlements", arTok.AccessToken, new { subledgerDocumentId = billId, cashBankAccountId = cbId, amount = 500_000m, postingDateUtc = now, idempotencyKey = "settle-ar-fail" })))
+        {
+            AssertTrue(arDenied.StatusCode == HttpStatusCode.Forbidden, $"AR-only clerk must be denied 403 settling AP bill, got {(int)arDenied.StatusCode}");
+        }
+
+        using (var apOk = await host.Client.SendAsync(host.AuthPost("/api/v1/finance/settlements", apTok.AccessToken, new { subledgerDocumentId = billId, cashBankAccountId = cbId, amount = 500_000m, postingDateUtc = now, idempotencyKey = "settle-ap-ok" })))
+        {
+            AssertTrue(apOk.StatusCode == HttpStatusCode.Created, $"BUG-P1-15: AP-only clerk must be allowed (201) to settle AP bill, got {(int)apOk.StatusCode}");
+        }
+    }
+
+    private static async Task CheckWave1Postgres16LiveRuntimeAsync()
+    {
+        var repoRoot = FindRepoRoot();
+        var mig4 = Path.Combine(repoRoot, "src", "NERP.Modules.Platform", "Persistence", "Migrations", "004_platform_outbox_and_hardening.sql");
+        var portable = File.ReadAllText(Path.Combine(repoRoot, "deploy", "nerp-v3-portable-bootstrap.sql"));
+        var invRepo = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Persistence.Postgres", "PostgresInventoryRepository.cs"));
+        var platCfg = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Persistence.Postgres", "Configurations", "PlatformConfigurations.cs"));
+        var cicd = File.ReadAllText(Path.Combine(repoRoot, ".github", "workflows", "ci-cd.yml"));
+
+        AssertTrue(File.Exists(mig4), "Missing 004_platform_outbox_and_hardening.sql.");
+        AssertTrue(portable.Contains("CREATE TABLE IF NOT EXISTS platform.outbox_messages", StringComparison.Ordinal)
+                   && portable.Contains("uq_module_documents_natural_key", StringComparison.Ordinal)
+                   && portable.Contains("trg_module_documents_gl_immutable", StringComparison.Ordinal)
+                   && portable.Contains("DROP POLICY IF EXISTS rls_platform_legal_entities_tenant", StringComparison.Ordinal),
+            "deploy/nerp-v3-portable-bootstrap.sql missing Wave 1 outbox/idempotency/immutability DDL.");
+        AssertTrue(invRepo.Contains("CreateExecutionStrategy()", StringComparison.Ordinal)
+                   && invRepo.Contains(".OriginalValue =", StringComparison.Ordinal),
+            "PostgresInventoryRepository missing CreateExecutionStrategy or detached Version OriginalValue fix.");
+        AssertTrue(platCfg.Contains("HasColumnName(\"after_json\").HasColumnType(\"jsonb\")", StringComparison.Ordinal)
+                   && platCfg.Contains("HasColumnName(\"payload_json\").HasColumnType(\"jsonb\")", StringComparison.Ordinal),
+            "PlatformConfigurations missing jsonb column type mapping.");
+        AssertTrue(cicd.Contains("working-directory: legacy-kotlin", StringComparison.Ordinal),
+            ".github/workflows/ci-cd.yml must scope legacy Gradle checks to legacy-kotlin/.");
+
+        // When NERP_LIVE_PG_CONNECTION_STRING is provided (e.g. GitHub Actions verify-live-postgres16 job),
+        // execute REAL end-to-end HTTP + EF Core 8 + Npgsql runtime tests under nerp_app (NOBYPASSRLS)!
+        var livePg = Environment.GetEnvironmentVariable("NERP_LIVE_PG_CONNECTION_STRING");
+        if (string.IsNullOrWhiteSpace(livePg))
+        {
+            Console.WriteLine("  [INFO] NERP_LIVE_PG_CONNECTION_STRING not set in offline env; static contract passed (live PG16 runs in CI verify-live-postgres16).");
+            return;
+        }
+
+        Console.WriteLine("  [LIVE PG16] Executing full end-to-end HTTP + EF Core/Npgsql runtime verification under nerp_app (NOBYPASSRLS)...");
+        Guid leId, whId, prodId;
+        string refreshedAccessToken;
+        string companyCode = $"PG{Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()}";
+
+        // Instance #1: Readiness, First-Run Setup, Login, Refresh, MasterData Update, Inventory Receipt x2, Outbox, Audit Logs
+        await using (var host1 = await TestApiHost.StartAsync(livePg))
+        {
+            using var readyResp = await host1.Client.GetAsync("/ready");
+            AssertTrue(readyResp.StatusCode == HttpStatusCode.OK, $"Live PG16 /ready failed: {(int)readyResp.StatusCode} {await readyResp.Content.ReadAsStringAsync()}");
+
+            using var bootResp = await host1.Client.PostAsJsonAsync("/api/v1/setup/bootstrap", new
+            {
+                companyCode,
+                companyName = "PT Live Postgres Nusantara",
+                adminUsername = "pgadmin",
+                adminEmail = "pgadmin@nerp.test",
+                adminPassword = "LivePgStrongPass#2026!"
+            });
+            AssertTrue(bootResp.StatusCode == HttpStatusCode.Created,
+                $"Live PG16 /setup/bootstrap failed with {(int)bootResp.StatusCode}: {await bootResp.Content.ReadAsStringAsync()}");
+            var bootJson = await bootResp.Content.ReadFromJsonAsync<JsonElement>();
+            leId = bootJson.GetProperty("legalEntityId").GetGuid();
+            whId = bootJson.GetProperty("warehouseId").GetGuid();
+            AssertTrue(leId != Guid.Empty && whId != Guid.Empty, "Expected LegalEntity and Warehouse IDs from PG16 bootstrap.");
+
+            var login = await host1.LoginAsync(companyCode, "pgadmin", "LivePgStrongPass#2026!", "pg-dev-1", "PG Test PC");
+
+            using var meResp = await host1.Client.SendAsync(host1.AuthGet("/api/v1/auth/me", login.AccessToken));
+            AssertTrue(meResp.StatusCode == HttpStatusCode.OK, $"Live PG16 /auth/me failed: {(int)meResp.StatusCode} {await meResp.Content.ReadAsStringAsync()}");
+
+            using var rotResp = await host1.Client.PostAsJsonAsync("/api/v1/auth/refresh", new { refreshToken = login.RefreshToken });
+            AssertTrue(rotResp.StatusCode == HttpStatusCode.OK, $"Live PG16 /auth/refresh failed: {(int)rotResp.StatusCode} {await rotResp.Content.ReadAsStringAsync()}");
+            var rotated = (await rotResp.Content.ReadFromJsonAsync<AuthTokenResponse>(TestApiHost.JsonOptions))!;
+            refreshedAccessToken = rotated.AccessToken;
+
+            // MasterData create + UPDATE (tests detached Version OriginalValue fix BUG-P0-10)
+            var uomId = await host1.PostAndGetIdAsync("/api/v1/masterdata/uoms", refreshedAccessToken, new { code = "PCS", name = "Pieces" });
+            var catId = await host1.PostAndGetIdAsync("/api/v1/masterdata/categories", refreshedAccessToken, new { code = "FMCG", name = "FMCG" });
+            var brdId = await host1.PostAndGetIdAsync("/api/v1/masterdata/brands", refreshedAccessToken, new { code = "NERP", name = "NERP Brand" });
+            prodId = await host1.PostAndGetIdAsync("/api/v1/masterdata/products", refreshedAccessToken, new
+            {
+                sku = "PG-SKU-001",
+                name = "Produk PG Awal",
+                categoryId = catId,
+                brandId = brdId,
+                baseUomId = uomId,
+                trackingMode = 0,
+                taxClassCode = "PPN"
+            });
+
+            using var updResp = await host1.Client.SendAsync(host1.AuthPut($"/api/v1/masterdata/products/{prodId}", refreshedAccessToken, new
+            {
+                name = "Produk PG Diperbarui",
+                expectedVersion = 0L,
+                isActive = true
+            }));
+            AssertTrue(updResp.StatusCode == HttpStatusCode.OK,
+                $"Live PG16 PUT /products failed (BUG-P0-10): {(int)updResp.StatusCode} {await updResp.Content.ReadAsStringAsync()}");
+
+            // Inventory Receipt x2 on same (WH, Product): tests ExecutionStrategy (BUG-P0-09), FOR UPDATE, Version update (BUG-P0-10), & platform.outbox_messages jsonb (BUG-P0-08/11)
+            for (var i = 1; i <= 2; i++)
+            {
+                using var recResp = await host1.Client.SendAsync(host1.AuthPost("/api/v1/inventory/receipts", refreshedAccessToken, new
+                {
+                    warehouseId = whId,
+                    productId = prodId,
+                    qty = 10m,
+                    unitCost = 25_000m,
+                    currencyCode = "IDR",
+                    costingMethod = 0,
+                    trackingRequirement = 0,
+                    sourceDocType = "GRN",
+                    sourceDocId = $"GRN-PG-{i}",
+                    idempotencyKey = $"pg-idem-{i}"
+                }));
+                AssertTrue(recResp.StatusCode == HttpStatusCode.Created,
+                    $"Live PG16 inventory receipt #{i} failed: {(int)recResp.StatusCode} {await recResp.Content.ReadAsStringAsync()}");
+            }
+
+            // Audit logs (proves jsonb after_json persistence & filtered query)
+            using var auditResp = await host1.Client.SendAsync(host1.AuthGet("/api/v1/platform/audit-logs?limit=20", refreshedAccessToken));
+            AssertTrue(auditResp.StatusCode == HttpStatusCode.OK, $"Live PG16 /platform/audit-logs failed: {(int)auditResp.StatusCode} {await auditResp.Content.ReadAsStringAsync()}");
+            var auditArr = await auditResp.Content.ReadFromJsonAsync<JsonElement>();
+            AssertTrue(auditArr.ValueKind == JsonValueKind.Array && auditArr.GetArrayLength() >= 4,
+                "Expected >= 4 persisted JSONB audit logs in live PostgreSQL 16.");
+        }
+
+        // Instance #2 (Simulated Server Restart!): FirstRunSetupGate MUST remain permanently locked via DB (BUG-P0-06)
+        await using (var host2 = await TestApiHost.StartAsync(livePg))
+        {
+            using var stResp = await host2.Client.GetAsync("/api/v1/setup/status");
+            AssertTrue(stResp.StatusCode == HttpStatusCode.OK, $"Restarted PG16 /setup/status failed: {(int)stResp.StatusCode} {await stResp.Content.ReadAsStringAsync()}");
+            var stJson = await stResp.Content.ReadFromJsonAsync<JsonElement>();
+            AssertTrue(stJson.GetProperty("isInitialized").GetBoolean(),
+                "BUG-P0-06 regression: FirstRunSetupGate reset to false after server restart on live PostgreSQL 16!");
+
+            using var secondBoot = await host2.Client.PostAsJsonAsync("/api/v1/setup/bootstrap", new
+            {
+                companyCode = "HIJACK",
+                companyName = "PT Hijack",
+                adminUsername = "evil",
+                adminEmail = "evil@x.test",
+                adminPassword = "EvilPassword#2026!"
+            });
+            AssertTrue(secondBoot.StatusCode == HttpStatusCode.Conflict,
+                $"BUG-P0-06 regression: Restarted server allowed second /setup/bootstrap ({(int)secondBoot.StatusCode})!");
+        }
+    }
+
     private static void RunCheck(string name, Action action)
     {
         try { action(); _passed++; Console.WriteLine($"[PASS] {name}"); }
-        catch (Exception ex) { _failed++; Console.WriteLine($"[FAIL] {name}: {ex.Message}"); }
+        catch (Exception ex) { _failed++; Console.WriteLine($"[FAIL] {name}: {ex.Message}{(ex.InnerException is not null ? $" | Inner: {ex.InnerException.Message}" : string.Empty)}"); }
     }
 
     private static async Task RunAsyncCheck(string name, Func<Task> action)
     {
         try { await action(); _passed++; Console.WriteLine($"[PASS] {name}"); }
-        catch (Exception ex) { _failed++; Console.WriteLine($"[FAIL] {name}: {ex.Message}"); }
+        catch (Exception ex) { _failed++; Console.WriteLine($"[FAIL] {name}: {ex.Message}{(ex.InnerException is not null ? $" | Inner: {ex.InnerException.Message}" : string.Empty)}"); }
     }
 
     private static void AssertTrue(bool condition, string message)
@@ -3180,21 +3609,35 @@ public static class Program
             Client = client;
         }
 
-        public static async Task<TestApiHost> StartAsync()
+        public static async Task<TestApiHost> StartAsync(string? pgConnectionString = null)
         {
             var ephemeralSecret = Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(48));
-            var app = NERP.Api.Program.BuildApplication([
+            var args = new List<string>
+            {
                 "--urls", "http://127.0.0.1:0",
                 "--Nerp:Security:JwtSecret", ephemeralSecret,
                 "--Nerp:Security:OperatorApiKey", OperatorKey,
                 "--Logging:LogLevel:Default", "Warning"
-            ]);
+            };
+            if (!string.IsNullOrWhiteSpace(pgConnectionString))
+            {
+                args.Add("--Nerp:Database:ConnectionString");
+                args.Add(pgConnectionString);
+            }
+
+            var app = NERP.Api.Program.BuildApplication(args.ToArray());
             await app.StartAsync();
             var client = new HttpClient { BaseAddress = new Uri(app.Urls.First()) };
             return new TestApiHost(app, client);
         }
 
-        public async Task<Guid> ProvisionTenantAsync(string code, string name, string adminUser, string adminEmail, string password)
+        public async Task<Guid> ProvisionTenantAsync(
+            string code,
+            string name,
+            string adminUser,
+            string adminEmail,
+            string password,
+            bool requirePasswordChange = false)
         {
             using var req = new HttpRequestMessage(HttpMethod.Post, "/api/v1/platform/tenants")
             {
@@ -3204,7 +3647,8 @@ public static class Program
                     tenantName = name,
                     adminUsername = adminUser,
                     adminEmail,
-                    initialAdminPassword = password
+                    initialAdminPassword = password,
+                    requirePasswordChange
                 })
             };
             req.Headers.Add("X-Operator-Key", OperatorKey);

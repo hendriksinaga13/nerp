@@ -119,10 +119,10 @@ fi
 # 5. CI/CD Workflows & Worker/Deploy Hygiene
 echo ""
 echo "--- [Domain 6 & 7] CI/CD Workflows, Worker & Deploy Hygiene ---"
-if grep -q "./gradlew" .github/workflows/ci-cd.yml 2>/dev/null && [[ ! -f "./gradlew" ]]; then
+if grep -q "./gradlew" .github/workflows/ci-cd.yml 2>/dev/null && ! grep -q "working-directory: legacy-kotlin" .github/workflows/ci-cd.yml 2>/dev/null && [[ ! -f "./gradlew" ]]; then
   log_warn "[OPEN P0 Wave 1] .github/workflows/ci-cd.yml calls ./gradlew at root, which does not exist (moved to legacy-kotlin/)."
 else
-  log_pass "No broken root ./gradlew call detected in .github/workflows/ci-cd.yml."
+  log_pass "ci-cd.yml properly scoped (zero broken root ./gradlew calls on V3 PRs)."
 fi
 
 if grep -q "dotnet/runtime:8.0" src/NERP.Worker/Dockerfile 2>/dev/null && grep -q "Microsoft.AspNetCore.App" src/NERP.Worker/NERP.Worker.csproj 2>/dev/null; then

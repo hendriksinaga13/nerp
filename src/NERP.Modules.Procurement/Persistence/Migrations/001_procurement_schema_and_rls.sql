@@ -145,6 +145,7 @@ BEGIN
     LOOP
         EXECUTE format('ALTER TABLE procurement.%I ENABLE ROW LEVEL SECURITY;', tbl);
         EXECUTE format('ALTER TABLE procurement.%I FORCE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('DROP POLICY IF EXISTS rls_procurement_%I_tenant ON procurement.%I;', tbl, tbl);
         EXECUTE format(
             'CREATE POLICY rls_procurement_%I_tenant ON procurement.%I USING (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid);',
             tbl, tbl

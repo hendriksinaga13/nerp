@@ -5,14 +5,17 @@ namespace NERP.Modules.Platform.Application;
 
 /// <summary>
 /// Redacts secrets and sensitive PII keys before writing to append-only audit logs.
+/// Always emits valid JSON (or null for blank input) so PostgreSQL JSONB columns never reject redacted payloads.
 /// </summary>
 public static class AuditRedactor
 {
     public const string RedactedValue = "[REDACTED]";
+    private static readonly string RedactedJsonLiteral = JsonSerializer.Serialize(RedactedValue);
 
-    private static readonly string[] SensitiveKeywords =
+    private static readonly string[] SubstringSensitiveKeywords =
     [
         "password",
+        "passphrase",
         "secret",
         "token",
         "apikey",
@@ -22,17 +25,30 @@ public static class AuditRedactor
         "connection_string",
         "privatekey",
         "private_key",
+        "credential",
+        "cookie",
         "npwp",
-        "nik",
+        "taxid",
+        "tax_id",
         "bankaccount",
-        "bank_account"
+        "bank_account",
+        "iban",
+        "cvv",
+        "ktp"
     ];
+
+    private static readonly HashSet<string> ExactTokenSensitiveKeywords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "nik",
+        "jwt",
+        "pin"
+    };
 
     public static string? RedactJson(string? rawJson)
     {
         if (string.IsNullOrWhiteSpace(rawJson))
         {
-            return rawJson;
+            return null;
         }
 
         try
@@ -40,15 +56,15 @@ public static class AuditRedactor
             var node = JsonNode.Parse(rawJson);
             if (node is null)
             {
-                return rawJson;
+                return null;
             }
 
             RedactNode(node);
             return node.ToJsonString();
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or ArgumentException)
         {
-            return RedactedValue;
+            return RedactedJsonLiteral;
         }
     }
 
@@ -87,6 +103,45 @@ public static class AuditRedactor
         }
     }
 
-    private static bool IsSensitiveKey(string key) =>
-        SensitiveKeywords.Any(k => key.Contains(k, StringComparison.OrdinalIgnoreCase));
+    private static bool IsSensitiveKey(string key)
+    {
+        if (SubstringSensitiveKeywords.Any(k => key.Contains(k, StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        foreach (var token in SplitIdentifierTokens(key))
+        {
+            if (ExactTokenSensitiveKeywords.Contains(token))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static IEnumerable<string> SplitIdentifierTokens(string key)
+    {
+        var start = 0;
+        for (var i = 0; i < key.Length; i++)
+        {
+            var c = key[i];
+            if (c is '_' or '-' or '.' or ' ')
+            {
+                if (i > start) yield return key[start..i];
+                start = i + 1;
+            }
+            else if (i > start && char.IsUpper(c) && char.IsLower(key[i - 1]))
+            {
+                yield return key[start..i];
+                start = i;
+            }
+        }
+
+        if (start < key.Length)
+        {
+            yield return key[start..];
+        }
+    }
 }
