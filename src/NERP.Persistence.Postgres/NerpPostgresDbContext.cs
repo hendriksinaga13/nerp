@@ -3,9 +3,15 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using NERP.BuildingBlocks.Application;
 using NERP.Modules.ComplianceAndPromotions.Domain;
+using NERP.Modules.Distribution.Domain;
+using NERP.Modules.Finance.Domain;
+using NERP.Modules.Identity.Domain;
+using NERP.Modules.IntegrationsAndBi.Domain;
 using NERP.Modules.Inventory.Domain;
 using NERP.Modules.MasterData.Domain;
 using NERP.Modules.Platform.Domain;
+using NERP.Modules.SfaSync.Domain;
+using NERP.Modules.Warehouse.Domain;
 using NERP.Persistence.Postgres.Configurations;
 
 namespace NERP.Persistence.Postgres;
@@ -99,6 +105,14 @@ public sealed class NerpPostgresDbContext : DbContext
     public DbSet<ModuleDocumentEntity> ModuleDocuments => Set<ModuleDocumentEntity>();
     public DbSet<DocumentSequenceEntity> DocumentSequences => Set<DocumentSequenceEntity>();
 
+    // Identity (IAM — Wave DB-2)
+    public DbSet<UserRecord> IamUsers => Set<UserRecord>();
+    public DbSet<IamRoleRow> IamRoles => Set<IamRoleRow>();
+    public DbSet<IamRolePermissionRow> IamRolePermissions => Set<IamRolePermissionRow>();
+    public DbSet<IamUserRoleAssignmentRow> IamUserRoleAssignments => Set<IamUserRoleAssignmentRow>();
+    public DbSet<DeviceSessionRecord> IamDevices => Set<DeviceSessionRecord>();
+    public DbSet<RefreshTokenRecord> IamRefreshTokens => Set<RefreshTokenRecord>();
+
     // MasterData (Direct Relational Tables — Wave DB-1)
     public DbSet<UnitOfMeasure> Uoms => Set<UnitOfMeasure>();
     public DbSet<ProductCategory> Categories => Set<ProductCategory>();
@@ -117,10 +131,64 @@ public sealed class NerpPostgresDbContext : DbContext
     public DbSet<FifoCostLayer> FifoCostLayers => Set<FifoCostLayer>();
     public DbSet<StockTransferRow> StockTransfers => Set<StockTransferRow>();
 
-    // Compliance & Promotions
+    // Procurement (Direct Relational Tables — Wave DB-2)
+    public DbSet<ProcurementPolicyRow> ProcurementPolicies => Set<ProcurementPolicyRow>();
+    public DbSet<PurchaseRequisitionRow> PurchaseRequisitions => Set<PurchaseRequisitionRow>();
+    public DbSet<PurchaseOrderRow> PurchaseOrders => Set<PurchaseOrderRow>();
+    public DbSet<PurchaseOrderLineRow> PurchaseOrderLines => Set<PurchaseOrderLineRow>();
+    public DbSet<GoodsReceiptRow> GoodsReceipts => Set<GoodsReceiptRow>();
+    public DbSet<SupplierInvoiceRow> SupplierInvoices => Set<SupplierInvoiceRow>();
+    public DbSet<PurchaseReturnRow> PurchaseReturns => Set<PurchaseReturnRow>();
+
+    // Sales (Direct Relational Tables — Wave DB-2)
+    public DbSet<SalesPolicyRow> SalesPolicies => Set<SalesPolicyRow>();
+    public DbSet<SalesQuotationRow> SalesQuotations => Set<SalesQuotationRow>();
+    public DbSet<SalesOrderRow> SalesOrders => Set<SalesOrderRow>();
+    public DbSet<SalesOrderLineRow> SalesOrderLines => Set<SalesOrderLineRow>();
+    public DbSet<DeliveryOrderRow> DeliveryOrders => Set<DeliveryOrderRow>();
+    public DbSet<SalesInvoiceRow> SalesInvoices => Set<SalesInvoiceRow>();
+    public DbSet<SalesReturnRow> SalesReturns => Set<SalesReturnRow>();
+
+    // Finance (Direct Relational Tables + Append-Only GL Triggers — Wave DB-2)
+    public DbSet<AccountRecord> FinanceAccounts => Set<AccountRecord>();
+    public DbSet<CostCenterRecord> FinanceCostCenters => Set<CostCenterRecord>();
+    public DbSet<FiscalPeriodRecord> FinanceFiscalPeriods => Set<FiscalPeriodRecord>();
+    public DbSet<JournalEntryRow> FinanceJournalEntries => Set<JournalEntryRow>();
+    public DbSet<JournalLineRow> FinanceJournalLines => Set<JournalLineRow>();
+    public DbSet<CashBankAccountRecord> FinanceCashBankAccounts => Set<CashBankAccountRecord>();
+    public DbSet<SubledgerDocumentRecord> FinanceSubledgerDocuments => Set<SubledgerDocumentRecord>();
+    public DbSet<SubledgerSettlementRecord> FinanceSubledgerSettlements => Set<SubledgerSettlementRecord>();
+
+    // WMS (Direct Relational Tables — Wave DB-2)
+    public DbSet<WarehouseBin> WmsBins => Set<WarehouseBin>();
+    public DbSet<BinStockRecord> WmsBinStocks => Set<BinStockRecord>();
+    public DbSet<PutawayTaskRecord> WmsPutawayTasks => Set<PutawayTaskRecord>();
+    public DbSet<PickTaskRow> WmsPickTasks => Set<PickTaskRow>();
+    public DbSet<PackingSlipRecord> WmsPackingSlips => Set<PackingSlipRecord>();
+    public DbSet<CycleCountRecord> WmsCycleCounts => Set<CycleCountRecord>();
+
+    // Distribution (Direct Relational Tables — Wave DB-2)
+    public DbSet<VehicleRecord> DistributionVehicles => Set<VehicleRecord>();
+    public DbSet<RouteRecord> DistributionRoutes => Set<RouteRecord>();
+    public DbSet<DispatchManifestRow> DistributionManifests => Set<DispatchManifestRow>();
+    public DbSet<ProofOfDeliveryRecord> DistributionPods => Set<ProofOfDeliveryRecord>();
+
+    // SFA Sync (Direct Relational Tables — Wave DB-2)
+    public DbSet<OfflineSyncPolicy> SfaSyncPolicies => Set<OfflineSyncPolicy>();
+    public DbSet<SyncInboxEvent> SfaInboxEvents => Set<SyncInboxEvent>();
+    public DbSet<SyncConflictTicket> SfaConflictTickets => Set<SyncConflictTicket>();
+    public DbSet<DeviceSyncHealth> SfaDeviceSyncHealths => Set<DeviceSyncHealth>();
+
+    // Compliance & Promotions (Direct Relational Tables — Wave DB-1)
     public DbSet<TaxRule> TaxRules => Set<TaxRule>();
     public DbSet<TaxInvoice> TaxInvoices => Set<TaxInvoice>();
     public DbSet<PromotionRule> PromotionRules => Set<PromotionRule>();
+
+    // Integrations & BI (Direct Relational Tables — Wave DB-2)
+    public DbSet<WebhookSubscriptionRow> WebhookSubscriptions => Set<WebhookSubscriptionRow>();
+    public DbSet<WebhookDelivery> WebhookDeliveries => Set<WebhookDelivery>();
+    public DbSet<InboundConnectorEventRow> InboundConnectorEvents => Set<InboundConnectorEventRow>();
+    public DbSet<BiReportExecutionRow> BiReportExecutions => Set<BiReportExecutionRow>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

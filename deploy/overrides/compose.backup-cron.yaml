@@ -1,23 +1,42 @@
-# Override: Penjadwal Backup Terenkripsi AES-256-GCM Otomatis menggunakan Ofelia
-# Menjalankan `/opt/nerp/bin/nerp-server --backup-now` di dalam container `nerp-server`
-# sesuai jadwal NERP_BACKUP_CRON (format 6-kolom Ofelia: detik menit jam tgl bln hari).
-# Default: setiap hari pukul 02:00 waktu container (`0 0 2 * * *`).
+# NERP Enterprise V3 Override — Scheduled Logical PostgreSQL 16 Backup (Isolated Container, BUG-P0-42)
+# Runs nightly compressed pg_dump inside an isolated postgres:16-alpine container over internal network.
 
 services:
-  nerp-server:
-    labels:
-      - "ofelia.enabled=true"
-      - "ofelia.job-exec.nerp-nightly-backup.schedule=${NERP_BACKUP_CRON:-0 0 2 * * *}"
-      - "ofelia.job-exec.nerp-nightly-backup.command=/opt/nerp/bin/nerp-server --backup-now"
-
-  backup-cron:
-    image: mcuadros/ofelia:v0.3.13
+  pg-backup:
+    image: postgres:16-alpine
+    container_name: nerp-v3-pg-backup
     restart: unless-stopped
-    depends_on:
-      nerp-server:
-        condition: service_healthy
-    command: daemon --docker
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
     networks:
-      - nerp-net
+      - nerp_internal
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGDATABASE: ${NERP_DB_NAME:-nerp_v3}
+      PGUSER: ${NERP_DB_ADMIN_USER:-nerp_admin}
+      PGPASSWORD: ${NERP_DB_ADMIN_PASSWORD:?NERP_DB_ADMIN_PASSWORD is required}
+      NERP_BACKUP_INTERVAL_SECONDS: ${NERP_BACKUP_INTERVAL_SECONDS:-86400}
+      NERP_BACKUP_RETENTION_DAYS: ${NERP_BACKUP_RETENTION_DAYS:-14}
+    command:
+      - "sh"
+      - "-c"
+      - |
+        mkdir -p /backups
+        while true; do
+          TS=$$(date -u +%Y%m%dT%H%M%SZ)
+          OUT="/backups/nerp-v3-$${TS}.sql.gz"
+          echo "[BACKUP] Starting pg_dump -> $${OUT}"
+          if pg_dump --no-owner --no-privileges | gzip -9 > "$${OUT}.tmp"; then
+            mv "$${OUT}.tmp" "$${OUT}"
+            find /backups -name 'nerp-v3-*.sql.gz' -mtime +"$${NERP_BACKUP_RETENTION_DAYS}" -delete || true
+            echo "[BACKUP] Completed $${OUT}"
+          else
+            rm -f "$${OUT}.tmp"
+            echo "[BACKUP] Failed at $${TS}" >&2
+          fi
+          sleep "$${NERP_BACKUP_INTERVAL_SECONDS}"
+        done
+    volumes:
+      - ${NERP_DATA_DIR:-./data}/backups:/backups

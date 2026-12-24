@@ -9,11 +9,13 @@ on:
       - "global.json"
       - "Directory.Build.props"
       - "Directory.Packages.props"
+      - "docker-compose.*.yml"
       - "src/**"
       - "tests/**"
       - "deploy/**"
       - "installer/**"
       - "scripts/**"
+      - "mobile/nerp-sfa-android/**"
       - ".agents/**"
       - ".github/workflows/dotnet-v3-ci.yml"
   pull_request:
@@ -24,11 +26,13 @@ on:
       - "global.json"
       - "Directory.Build.props"
       - "Directory.Packages.props"
+      - "docker-compose.*.yml"
       - "src/**"
       - "tests/**"
       - "deploy/**"
       - "installer/**"
       - "scripts/**"
+      - "mobile/nerp-sfa-android/**"
       - ".agents/**"
       - ".github/workflows/dotnet-v3-ci.yml"
 
@@ -82,7 +86,7 @@ jobs:
           dotnet-version: "8.0.x"
       - name: Install PostgreSQL Client
         run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
-      - name: Bootstrap 15 Migrations + Idempotent Re-Run + Least-Privilege nerp_app Role (NOBYPASSRLS)
+      - name: Bootstrap 16 Migrations (12/12 Relational Wave DB-2) + Idempotent Re-Run + Least-Privilege nerp_app Role
         env:
           PGPASSWORD: ci_admin_password_2026
         run: |
@@ -95,7 +99,7 @@ jobs:
           GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi TO nerp_app;
           REVOKE UPDATE, DELETE ON platform.audit_logs, inventory.stock_ledger_entries, finance.journal_entries, finance.journal_lines FROM nerp_app;
           SQL
-      - name: Build & Run Live PostgreSQL 16 Integration Check (PG-001)
+      - name: Build & Run Live PostgreSQL 16 Integration Check (PG-001 — All 12 Relational Schemas)
         env:
           NERP_LIVE_PG_CONNECTION_STRING: "Host=127.0.0.1;Port=5432;Database=nerp_v3_ci;Username=nerp_app;Password=ci_app_password_2026"
         run: |
@@ -121,3 +125,37 @@ jobs:
           dotnet-version: "8.0.x"
       - name: Build Windows Solution including WPF
         run: dotnet build NERP.Windows.sln --configuration Release
+
+  verify-android-sfa:
+    name: Build & Unit Test Android SFA (Kotlin + Compose)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - name: Compile Kotlin & Run JUnit 4 Unit Tests (BUG-P0-36, BUG-P0-37, BUG-P1-42)
+        working-directory: mobile/nerp-sfa-android
+        run: |
+          chmod +x ./gradlew
+          ./gradlew testDebugUnitTest compileDebugKotlin --no-daemon --stacktrace
+
+  verify-docker-builds:
+    name: Verify Production Dockerfiles (API + Worker) & Compose Stacks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Production & Cloud Docker Compose Configs
+        env:
+          NERP_DB_ADMIN_PASSWORD: ci_admin_password
+          NERP_DB_APP_PASSWORD: ci_app_password
+          NERP_JWT_SECRET: ci_jwt_secret_123456789012345678901234
+          NERP_API_DOMAIN: api.example.com
+        run: |
+          docker compose -f docker-compose.prod.yml config -q
+          docker compose -f docker-compose.cloud.yml config -q
+      - name: Build NERP.Api Production Image
+        run: docker build -f src/NERP.Api/Dockerfile -t nerp-v3-api:ci .
+      - name: Build NERP.Worker Production Image (aspnet:8.0 Runtime Check)
+        run: docker build -f src/NERP.Worker/Dockerfile -t nerp-v3-worker:ci .

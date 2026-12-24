@@ -1,8 +1,31 @@
+# NERP Enterprise V3 — Hardened Production / On-Premise Docker Compose Stack
+# - Loopback-only default bindings (127.0.0.1) prevent public exposure of PostgreSQL 5432 (BUG-P0-41).
+# - wal-init ensures postgres:postgres (0700) ownership + atomic temp+mv archive_command (BUG-P0-40).
+# - Mounts ONLY portable bootstrap SQL (zero ./src mount into DB container, BUG-P1-44).
+# - Passes discrete NERP_DB_* parameters to NpgsqlConnectionStringBuilder (zero password interpolation, BUG-P0-41).
+
 services:
+  wal-init:
+    image: postgres:16-alpine
+    container_name: nerp-v3-wal-init
+    user: "0:0"
+    restart: "no"
+    command:
+      - "sh"
+      - "-c"
+      - "mkdir -p /var/lib/postgresql/wal_archive && chown -R postgres:postgres /var/lib/postgresql/wal_archive && chmod 700 /var/lib/postgresql/wal_archive"
+    volumes:
+      - nerp_pg_wal:/var/lib/postgresql/wal_archive
+
   postgres:
     image: postgres:16-alpine
     container_name: nerp-v3-postgres
     restart: unless-stopped
+    networks:
+      - nerp_internal
+    depends_on:
+      wal-init:
+        condition: service_completed_successfully
     environment:
       POSTGRES_DB: ${NERP_DB_NAME:-nerp_v3}
       POSTGRES_USER: ${NERP_DB_ADMIN_USER:-nerp_admin}
@@ -18,16 +41,16 @@ services:
       - "-c"
       - "archive_timeout=300"
       - "-c"
-      - "archive_command=test ! -f /var/lib/postgresql/wal_archive/%f && cp %p /var/lib/postgresql/wal_archive/%f"
+      - "archive_command=test ! -f /var/lib/postgresql/wal_archive/%f && cp %p /var/lib/postgresql/wal_archive/%f.tmp && mv /var/lib/postgresql/wal_archive/%f.tmp /var/lib/postgresql/wal_archive/%f"
       - "-c"
       - "max_connections=200"
     ports:
-      - "5432:5432"
+      - "127.0.0.1:${NERP_DB_PORT:-5432}:5432"
     volumes:
       - nerp_pg_data:/var/lib/postgresql/data
       - nerp_pg_wal:/var/lib/postgresql/wal_archive
       - ./scripts/postgres-init:/docker-entrypoint-initdb.d:ro
-      - ./src:/nerp-migrations:ro
+      - ./deploy/nerp-v3-portable-bootstrap.sql:/nerp-migrations/nerp-v3-portable-bootstrap.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${NERP_DB_ADMIN_USER:-nerp_admin} -d ${NERP_DB_NAME:-nerp_v3}"]
       interval: 10s
@@ -40,20 +63,51 @@ services:
       dockerfile: src/NERP.Api/Dockerfile
     container_name: nerp-v3-api
     restart: unless-stopped
+    networks:
+      - nerp_internal
     depends_on:
       postgres:
         condition: service_healthy
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       NERP_JWT_SECRET: ${NERP_JWT_SECRET:?NERP_JWT_SECRET is required}
-      NERP_DB_CONNECTION_STRING: Host=postgres;Port=5432;Database=${NERP_DB_NAME:-nerp_v3};Username=${NERP_DB_APP_USER:-nerp_app};Password=${NERP_DB_APP_PASSWORD:?NERP_DB_APP_PASSWORD is required};SSL Mode=Prefer
+      NERP_DB_HOST: postgres
+      NERP_DB_PORT: "5432"
+      NERP_DB_NAME: ${NERP_DB_NAME:-nerp_v3}
+      NERP_DB_USER: ${NERP_DB_APP_USER:-nerp_app}
+      NERP_DB_PASSWORD: ${NERP_DB_APP_PASSWORD:?NERP_DB_APP_PASSWORD is required}
+      NERP_DB_SSL_MODE: Prefer
     ports:
-      - "8080:8080"
+      - "${NERP_API_BIND:-127.0.0.1}:${NERP_API_PORT:-8080}:8080"
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://localhost:8080/ready || exit 1"]
       interval: 15s
       timeout: 5s
       retries: 5
+
+  worker:
+    build:
+      context: .
+      dockerfile: src/NERP.Worker/Dockerfile
+    container_name: nerp-v3-worker
+    restart: unless-stopped
+    networks:
+      - nerp_internal
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DOTNET_ENVIRONMENT: Production
+      NERP_DB_HOST: postgres
+      NERP_DB_PORT: "5432"
+      NERP_DB_NAME: ${NERP_DB_NAME:-nerp_v3}
+      NERP_DB_USER: ${NERP_DB_APP_USER:-nerp_app}
+      NERP_DB_PASSWORD: ${NERP_DB_APP_PASSWORD:?NERP_DB_APP_PASSWORD is required}
+      NERP_DB_SSL_MODE: Prefer
+
+networks:
+  nerp_internal:
+    driver: bridge
 
 volumes:
   nerp_pg_data:

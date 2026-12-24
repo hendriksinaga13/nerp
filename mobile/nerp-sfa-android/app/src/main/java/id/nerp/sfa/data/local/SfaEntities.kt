@@ -20,6 +20,7 @@ data class CachedProductEntity(
     val sku: String,
     val name: String,
     val baseUomId: String,
+    val standardPriceStr: String = "0.00",
     val isActive: Boolean,
     val syncedAtUtc: String
 )

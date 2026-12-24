@@ -141,6 +141,7 @@ public static class Program
             ?? builder.Configuration["NERP_DB_CONNECTION_STRING"];
         var postgresActive = false;
 #if NERP_POSTGRES_ENABLED
+        pgConnectionString = NERP.Persistence.Postgres.PostgresPersistenceServiceCollectionExtensions.ResolveConnectionString(builder.Configuration);
         if (!string.IsNullOrWhiteSpace(pgConnectionString))
         {
             NERP.Persistence.Postgres.PostgresPersistenceServiceCollectionExtensions.AddNerpPostgresPersistence(builder.Services, builder.Configuration);
@@ -151,8 +152,8 @@ public static class Program
         var runtimePersistence = new RuntimePersistenceInfo(
             postgresActive,
             postgresActive ? "PostgreSQL 16 (Permanen)" : "InMemory (Sementara)",
-            postgresActive ? "EF Core 8 + Npgsql (PostgreSQL 16)" : "InMemory (Set NERP_DB_CONNECTION_STRING to activate EF Core/Npgsql)",
-            "3.0.2");
+            postgresActive ? "EF Core 8 + Npgsql (PostgreSQL 16 — 12/12 Relational)" : "InMemory (Set NERP_DB_HOST/NERP_DB_PASSWORD or NERP_DB_CONNECTION_STRING to activate EF Core/Npgsql)",
+            "3.1.0");
         builder.Services.AddSingleton(runtimePersistence);
 
         builder.Services.AddProblemDetails(options =>

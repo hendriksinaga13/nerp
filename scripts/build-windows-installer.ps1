@@ -1,11 +1,13 @@
 <#
 .SYNOPSIS
     Builds a Zero-Code Dual-Mode self-contained Windows x64 Inno Setup (.exe) installer
-    bundling NERP.Desktop.Wpf AND NERP.Api (optional Windows Service) + SHA-256 checksum.
+    bundling NERP.Desktop.Wpf AND NERP.Api (optional local server) + SHA-256 checksum.
+    Closes BUG-P0-42: Authenticode signing uses Windows Certificate Store thumbprint (/sha1)
+    or ephemeral CurrentUser PFX import via SecureString — NEVER passes /p <password> on CLI args.
 #>
 [CmdletBinding()]
 param(
-    [string]$Version = "3.0.0-rc.1",
+    [string]$Version = "3.1.0",
     [string]$Configuration = "Release",
     [string]$Runtime = "win-x64",
     [string]$DefaultServerUrl = "http://localhost:8080",
@@ -26,16 +28,13 @@ $IssScript = Join-Path $RepoRoot "installer\windows\NERP.Desktop.Wpf.iss"
 function Invoke-OptionalCodeSign {
     param([string]$TargetFile)
 
+    $thumbprint = $env:NERP_CODESIGN_THUMBPRINT
     $pfxPath = $env:NERP_CODESIGN_PFX
     $pfxPass = $env:NERP_CODESIGN_PASSWORD
 
-    if ([string]::IsNullOrWhiteSpace($pfxPath)) {
-        Write-Host "[SIGN] NERP_CODESIGN_PFX not set — skipping Authenticode signing for $(Split-Path -Leaf $TargetFile)." -ForegroundColor Yellow
+    if ([string]::IsNullOrWhiteSpace($thumbprint) -and [string]::IsNullOrWhiteSpace($pfxPath)) {
+        Write-Host "[SIGN] Neither NERP_CODESIGN_THUMBPRINT nor NERP_CODESIGN_PFX is set — skipping Authenticode signing for $(Split-Path -Leaf $TargetFile)." -ForegroundColor Yellow
         return
-    }
-
-    if (-not (Test-Path $pfxPath)) {
-        throw "Code signing PFX file not found at path specified by NERP_CODESIGN_PFX."
     }
 
     $signtool = Get-Command signtool.exe -ErrorAction SilentlyContinue
@@ -43,10 +42,32 @@ function Invoke-OptionalCodeSign {
         throw "signtool.exe not found in PATH. Install Windows SDK Signing Tools."
     }
 
-    Write-Host "[SIGN] Signing $(Split-Path -Leaf $TargetFile)..." -ForegroundColor Cyan
-    & $signtool.Source sign /f $pfxPath /p $pfxPass /fd SHA256 /tr $TimestampServer /td SHA256 $TargetFile
-    if ($LASTEXITCODE -ne 0) {
-        throw "signtool.exe failed with exit code $LASTEXITCODE."
+    $importedThumbprint = $null
+    try {
+        if ([string]::IsNullOrWhiteSpace($thumbprint)) {
+            if (-not (Test-Path $pfxPath)) {
+                throw "Code signing PFX file not found at path specified by NERP_CODESIGN_PFX."
+            }
+            if ([string]::IsNullOrWhiteSpace($pfxPass)) {
+                throw "NERP_CODESIGN_PASSWORD is required when importing NERP_CODESIGN_PFX into CurrentUser cert store."
+            }
+
+            $secPass = ConvertTo-SecureString -String $pfxPass -AsPlainText -Force
+            $cert = Import-PfxCertificate -FilePath $pfxPath -CertStoreLocation "Cert:\CurrentUser\My" -Password $secPass
+            $thumbprint = $cert.Thumbprint
+            $importedThumbprint = $thumbprint
+        }
+
+        Write-Host "[SIGN] Signing $(Split-Path -Leaf $TargetFile) via CurrentUser cert store (SHA-256, zero CLI password)..." -ForegroundColor Cyan
+        & $signtool.Source sign /sha1 $thumbprint /fd SHA256 /tr $TimestampServer /td SHA256 $TargetFile
+        if ($LASTEXITCODE -ne 0) {
+            throw "signtool.exe failed with exit code $LASTEXITCODE."
+        }
+    }
+    finally {
+        if (-not [string]::IsNullOrWhiteSpace($importedThumbprint)) {
+            Remove-Item -Path "Cert:\CurrentUser\My\$importedThumbprint" -DeleteKey -Force -ErrorAction SilentlyContinue
+        }
     }
 }
 
@@ -63,7 +84,7 @@ Write-Host "[1/5] Publishing self-contained WPF Desktop ($Runtime)..." -Foregrou
 dotnet publish $WpfProject -c $Configuration -r $Runtime --self-contained true -p:Version=$Version -p:PublishReadyToRun=true -p:IncludeNativeLibrariesForSelfExtract=true -o $PublishDir
 if ($LASTEXITCODE -ne 0) { throw "WPF dotnet publish failed." }
 
-# 2. Self-contained publish NERP.Api (for All-in-One Windows Service mode)
+# 2. Self-contained publish NERP.Api (for All-in-One mode)
 Write-Host "[2/5] Publishing self-contained NERP.Api ($Runtime)..." -ForegroundColor Cyan
 dotnet publish $ApiProject -c $Configuration -r $Runtime --self-contained true -p:Version=$Version -p:PublishReadyToRun=true -o $ApiPublishDir
 if ($LASTEXITCODE -ne 0) { throw "API dotnet publish failed." }

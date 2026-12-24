@@ -141,6 +141,10 @@ public static class Program
         await RunAsyncCheck("DESK-015: Wave 3 Desktop Crash Immunity (AsyncRelayCommand/API/App.xaml.cs) + Live WMS, Distribution, Tax, SFA Resolve & BI Lineage Tabs", CheckWave3DesktopCrashImmunityAndLiveTabsAsync);
         await RunAsyncCheck("DESK-016: Wave 3 Admin & Approval Console (Org/IAM/SoD Inbox) + Top-Bar ID Sync & Non-Admin 403 + DPAPI Session Restore & KeyBindings", CheckWave3AdminApprovalOrgSyncAndSessionRestoreAsync);
         RunCheck("PKG-002: Wave 3 LocalServerBootstrapper 127.0.0.1 Cleanup + Inno Setup PG16/Upgrade/Uninstall + JALANKAN-NERP.bat Hygiene + Tag Versioning", CheckWave3InstallerSecurityAndVersioningContract);
+        await RunAsyncCheck("WRK-001: Wave 4 Real NERP.Worker OutboxProcessor (Multi-Tenant RLS Scope, HMAC Webhook Delivery, Retry Backoff & DLQ + aspnet:8.0 Dockerfile)", CheckWave4WorkerOutboxAndWebhookDispatchAsync);
+        RunCheck("DB-004: Wave 4 DB-2 12/12 Direct Relational PostgreSQL Repos (0 JSONB Stores) + Migration 005 Composite FKs/Indexes/Append-Only Grants + Injection-Safe Npgsql Builder", CheckWave4Db2RelationalParityContract);
+        RunCheck("DEPLOY-001: Wave 4 Production Infra Hardening (Atomic WAL wal-init, Loopback PG 5432, SQL-Safe Init Role, No ./src Mount, Caddy Limits/Routes, Clean V3 Overrides & /sha1 Signing)", CheckWave4DeployAndInfraHardeningContract);
+        RunCheck("SFA-002: Wave 4 Android SFA Kotlin Hardening (Money JsonObject Parser, Fail-Closed Integer Enum Non-LWW, JWT Refresh, 401 WorkManager Cancel, Multi-Line Cart & Gradle CI)", CheckWave4AndroidSfaHardeningContract);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -3691,6 +3695,61 @@ public static class Program
             var pgUsersJson = await pgUsers.Content.ReadAsStringAsync();
             AssertTrue(!pgUsersJson.Contains("passwordHash", StringComparison.OrdinalIgnoreCase),
                 "Live PG16 Wave 3 security regression: GET /iam/users must never expose passwordHash!");
+
+            // Wave 4 Live PG16 Coverage (12/12 Direct Relational Schemas — Wave DB-2):
+            // Procurement (supplier + PO + PO lines + sequence), WMS (bin + putaway + FOR UPDATE bin_stocks),
+            // Distribution (route + manifest + sequence), Integrations (HTTPS webhook subscription + BI report lineage)
+            var pgSupId = await host1.PostAndGetIdAsync("/api/v1/masterdata/suppliers", refreshedAccessToken, new
+            {
+                code = "PG-SUP-1", name = "PT Pemasok PG", taxId = (string?)null, paymentTermsDays = 30
+            });
+            var pgBranchId = bootJson.GetProperty("branchId").GetGuid();
+            using var pgPoResp = await host1.Client.SendAsync(host1.AuthPost("/api/v1/procurement/purchase-orders", refreshedAccessToken, new
+            {
+                legalEntityId = leId, branchId = pgBranchId, warehouseId = whId, supplierId = pgSupId,
+                currencyCode = "IDR", exchangeRate = 1m,
+                lines = new[] { new { productId = prodId, orderedQty = 5m, unitPrice = 50_000m } }
+            }));
+            AssertTrue(pgPoResp.StatusCode == HttpStatusCode.Created,
+                $"Live PG16 Wave DB-2 procurement PO failed: {(int)pgPoResp.StatusCode} {await pgPoResp.Content.ReadAsStringAsync()}");
+            using var pgPoList = await host1.Client.SendAsync(host1.AuthGet("/api/v1/procurement/purchase-orders", refreshedAccessToken));
+            AssertTrue(pgPoList.StatusCode == HttpStatusCode.OK && (await pgPoList.Content.ReadFromJsonAsync<JsonElement>()).GetArrayLength() >= 1,
+                "Live PG16 Wave DB-2 procurement.purchase_orders list empty.");
+
+            var pgBinId = await host1.PostAndGetIdAsync("/api/v1/wms/bins", refreshedAccessToken, new
+            {
+                warehouseId = whId, zoneCode = "Z1", binCode = "PG-B01", binType = 1
+            });
+            var pgPutId = await host1.PostAndGetIdAsync("/api/v1/wms/putaway", refreshedAccessToken, new
+            {
+                warehouseId = whId, targetBinId = pgBinId, productId = prodId, lotNo = "PG-LOT-1", expiryDate = "2028-01-01", qty = 4m
+            });
+            using var pgPutConfirm = await host1.Client.SendAsync(host1.AuthPost($"/api/v1/wms/putaway/{pgPutId}/confirm", refreshedAccessToken, new { scannedBinCode = "PG-B01" }));
+            AssertTrue(pgPutConfirm.StatusCode == HttpStatusCode.OK,
+                $"Live PG16 Wave DB-2 WMS putaway confirm failed: {(int)pgPutConfirm.StatusCode} {await pgPutConfirm.Content.ReadAsStringAsync()}");
+
+            var pgRouteId = await host1.PostAndGetIdAsync("/api/v1/distribution/routes", refreshedAccessToken, new
+            {
+                code = "PG-R01", name = "Rute PG Jakarta", territoryCode = "JKT"
+            });
+            using var pgManResp = await host1.Client.SendAsync(host1.AuthPost("/api/v1/distribution/manifests", refreshedAccessToken, new
+            {
+                warehouseId = whId, vehicleId = pgVeh1, routeId = pgRouteId, driverName = "Driver PG",
+                stops = new[] { new { deliveryOrderId = Guid.NewGuid(), customerName = "Toko PG", weightKg = 25m, volumeM3 = 0.5m } }
+            }));
+            AssertTrue(pgManResp.StatusCode == HttpStatusCode.Created,
+                $"Live PG16 Wave DB-2 distribution manifest failed: {(int)pgManResp.StatusCode} {await pgManResp.Content.ReadAsStringAsync()}");
+
+            using var pgWhSub = await host1.Client.SendAsync(host1.AuthPost("/api/v1/integrations/webhooks/subscriptions", refreshedAccessToken, new
+            {
+                name = "PG Webhook", targetUrl = "https://hooks.example.com/nerp",
+                signingSecret = "super-secret-signing-key-pg-2026", eventTypes = new[] { "inventory.stock.posted" }
+            }));
+            AssertTrue(pgWhSub.StatusCode == HttpStatusCode.OK || pgWhSub.StatusCode == HttpStatusCode.Created,
+                $"Live PG16 Wave DB-2 webhook subscription failed: {(int)pgWhSub.StatusCode} {await pgWhSub.Content.ReadAsStringAsync()}");
+            using var pgLineages = await host1.Client.SendAsync(host1.AuthGet("/api/v1/bi/reports/lineage", refreshedAccessToken));
+            AssertTrue(pgLineages.StatusCode == HttpStatusCode.OK && (await pgLineages.Content.ReadFromJsonAsync<JsonElement>()).GetArrayLength() >= 1,
+                "Live PG16 Wave DB-2 bi_report_executions lineage missing.");
         }
 
         // Instance #2 (Simulated Server Restart!): FirstRunSetupGate MUST remain permanently locked via DB (BUG-P0-06)
@@ -4710,6 +4769,218 @@ public static class Program
         AssertTrue(wf.Contains("github.ref_type", StringComparison.Ordinal)
                    && wf.Contains("github.ref_name", StringComparison.Ordinal),
             "BUG-P1-40 regression: windows-installer.yml must extract version from git tag ref_name.");
+    }
+
+    private sealed class CapturingWebhookDispatcher(Func<int, (bool Succeeded, string? Error)> handler) : NERP.Worker.IWebhookHttpDispatcher
+    {
+        public int CallCount { get; private set; }
+        public List<(string EventType, string Signature, long Timestamp, string Payload)> Captured { get; } = [];
+
+        public Task<(bool Succeeded, string? Error)> SendAsync(
+            WebhookSubscription subscription,
+            WebhookDelivery delivery,
+            string freshSignature,
+            long freshTimestamp,
+            CancellationToken ct = default)
+        {
+            CallCount++;
+            Captured.Add((delivery.EventType, freshSignature, freshTimestamp, delivery.PayloadJson));
+            return Task.FromResult(handler(CallCount));
+        }
+    }
+
+    private sealed class MutableTestClock(DateTimeOffset initial) : IClock
+    {
+        public DateTimeOffset UtcNow { get; set; } = initial;
+    }
+
+    private static async Task CheckWave4WorkerOutboxAndWebhookDispatchAsync()
+    {
+        var clock = new MutableTestClock(new DateTimeOffset(2026, 12, 24, 12, 0, 0, TimeSpan.Zero));
+        var outboxStore = new NERP.Worker.InMemoryOutboxStore();
+        var intRepo = new InMemoryIntegrationsBiRepository();
+        var intSvc = new IntegrationsBiService(intRepo);
+        var tenantAccessor = new NERP.Worker.WorkerTenantContextAccessor();
+        var workerLogger = Microsoft.Extensions.Logging.Abstractions.NullLogger<NERP.Worker.OutboxProcessor>.Instance;
+
+        var tenantA = Guid.NewGuid();
+        var tenantB = Guid.NewGuid();
+        var secretA = "worker-hmac-secret-tenant-a-2026";
+
+        var subRes = await intSvc.RegisterWebhookSubscriptionAsync(
+            tenantA, "ERP Sync Hook", "https://hooks.example.com/erp", secretA,
+            ["inventory.stock.posted"], maxRetries: 2, baseBackoffSeconds: 10);
+        AssertTrue(subRes.IsSuccess, "Failed to register Tenant A webhook subscription.");
+
+        var msgA = new OutboxMessage(Guid.NewGuid(), tenantA, "inventory.stock.posted", "{\"sku\":\"SKU-W4\"}", "corr-a1", clock.UtcNow, 0, null, null);
+        var msgB = new OutboxMessage(Guid.NewGuid(), tenantB, "inventory.stock.posted", "{\"sku\":\"SKU-B\"}", "corr-b1", clock.UtcNow, 0, null, null);
+        outboxStore.Enqueue(msgA);
+        outboxStore.Enqueue(msgB);
+
+        // Attempt 1 fails transiently -> schedules retry backoff; Attempt 2 succeeds!
+        var dispatcher = new CapturingWebhookDispatcher(attempt => attempt == 1 ? (false, "HTTP 503 Service Unavailable") : (true, null));
+        var processor = new NERP.Worker.OutboxProcessor(
+            outboxStore, intRepo, intSvc, dispatcher, tenantAccessor, clock, workerLogger);
+
+        var c1 = await processor.ProcessCycleAsync();
+        AssertTrue(c1.TenantsScanned == 2 && c1.OutboxProcessed == 2 && c1.WebhooksRetried == 1 && c1.WebhooksDelivered == 0,
+            $"BUG-P0-38 regression: unexpected cycle 1 metrics: {c1}");
+        AssertTrue(outboxStore.Get(tenantA, msgA.Id)?.ProcessedAtUtc is not null, "Outbox msgA should be marked processed.");
+        AssertTrue(dispatcher.CallCount == 1, "Tenant B has no subscription and must NOT trigger Tenant A webhook.");
+        AssertTrue(IntegrationsBiService.VerifyHmacSha256Signature(
+            secretA, dispatcher.Captured[0].Timestamp, dispatcher.Captured[0].Payload, dispatcher.Captured[0].Signature, clock.UtcNow),
+            "Worker webhook HMAC-SHA256 signature verification failed.");
+
+        // Immediate cycle before backoff elapses -> must NOT retry early
+        var cEarly = await processor.ProcessCycleAsync();
+        AssertTrue(cEarly.WebhooksDelivered == 0 && dispatcher.CallCount == 1, "Worker retried before exponential backoff elapsed.");
+
+        // Advance clock past 10s backoff -> Attempt 2 succeeds and delivers!
+        clock.UtcNow = clock.UtcNow.AddSeconds(15);
+        var c2 = await processor.ProcessCycleAsync();
+        AssertTrue(c2.WebhooksDelivered == 1 && dispatcher.CallCount == 2, $"Expected webhook delivery on retry, got {c2}.");
+
+        // Dead-Letter Queue verification when maxRetries exhausted
+        var dlqDispatcher = new CapturingWebhookDispatcher(_ => (false, "HTTP 500 Internal Error"));
+        var dlqProcessor = new NERP.Worker.OutboxProcessor(
+            outboxStore, intRepo, intSvc, dlqDispatcher, tenantAccessor, clock, workerLogger);
+        outboxStore.Enqueue(new OutboxMessage(Guid.NewGuid(), tenantA, "inventory.stock.posted", "{\"sku\":\"DLQ\"}", "corr-dlq", clock.UtcNow, 0, null, null));
+        await dlqProcessor.ProcessCycleAsync(); // attempt 1 -> Pending
+        clock.UtcNow = clock.UtcNow.AddSeconds(15);
+        var cDlq = await dlqProcessor.ProcessCycleAsync(); // attempt 2 == maxRetries -> DeadLettered
+        AssertTrue(cDlq.WebhooksDeadLettered == 1, $"Expected dead-lettered webhook after exhausting retries, got {cDlq}.");
+
+        // Verify NERP.Worker Dockerfile uses aspnet:8.0 (not runtime:8.0)
+        var repoRoot = FindRepoRoot();
+        var workerDockerfile = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Worker", "Dockerfile"));
+        AssertTrue(workerDockerfile.Contains("mcr.microsoft.com/dotnet/aspnet:8.0", StringComparison.Ordinal)
+                   && !workerDockerfile.Contains("mcr.microsoft.com/dotnet/runtime:8.0", StringComparison.Ordinal),
+            "BUG-P0-38 regression: NERP.Worker/Dockerfile must use mcr.microsoft.com/dotnet/aspnet:8.0 runtime.");
+    }
+
+    private static void CheckWave4Db2RelationalParityContract()
+    {
+        var repoRoot = FindRepoRoot();
+        var pgDir = Path.Combine(repoRoot, "src", "NERP.Persistence.Postgres");
+        var repoFiles = Directory.GetFiles(pgDir, "Postgres*Repository.cs");
+        AssertTrue(repoFiles.Length == 12, $"Expected 12 Postgres*Repository.cs files, found {repoFiles.Length}.");
+
+        foreach (var file in repoFiles)
+        {
+            var src = File.ReadAllText(file);
+            AssertTrue(!src.Contains("PostgresDocumentStore", StringComparison.Ordinal),
+                $"BUG-P1-41 regression: {Path.GetFileName(file)} still depends on JSONB PostgresDocumentStore instead of direct relational tables.");
+        }
+
+        var mig5 = Path.Combine(repoRoot, "src", "NERP.Modules.Platform", "Persistence", "Migrations", "005_wave_db2_relational_parity_fks_indexes_grants.sql");
+        AssertTrue(File.Exists(mig5), "Missing 005_wave_db2_relational_parity_fks_indexes_grants.sql.");
+        var portable = File.ReadAllText(Path.Combine(repoRoot, "deploy", "nerp-v3-portable-bootstrap.sql"));
+        AssertTrue(portable.Contains("fk_iam_devices_user_tenant", StringComparison.Ordinal)
+                   && portable.Contains("fk_finance_jlines_journal_tenant", StringComparison.Ordinal)
+                   && portable.Contains("fk_procurement_po_lines_po_tenant", StringComparison.Ordinal)
+                   && portable.Contains("fk_sales_so_lines_so_tenant", StringComparison.Ordinal)
+                   && portable.Contains("REVOKE UPDATE, DELETE ON platform.audit_logs, inventory.stock_ledger_entries, finance.journal_entries, finance.journal_lines FROM nerp_app", StringComparison.Ordinal),
+            "BUG-P1-41 regression: portable bootstrap SQL missing Wave DB-2 composite FKs or append-only REVOKE.");
+
+        var diExt = File.ReadAllText(Path.Combine(pgDir, "PostgresPersistenceServiceCollectionExtensions.cs"));
+        AssertTrue(diExt.Contains("NpgsqlConnectionStringBuilder", StringComparison.Ordinal)
+                   && diExt.Contains("ResolveConnectionString", StringComparison.Ordinal),
+            "BUG-P0-41 regression: Postgres DI must support injection-safe NpgsqlConnectionStringBuilder.");
+    }
+
+    private static void CheckWave4DeployAndInfraHardeningContract()
+    {
+        var repoRoot = FindRepoRoot();
+        var prodCompose = File.ReadAllText(Path.Combine(repoRoot, "docker-compose.prod.yml"));
+        var cloudCompose = File.ReadAllText(Path.Combine(repoRoot, "docker-compose.cloud.yml"));
+        var caddy = File.ReadAllText(Path.Combine(repoRoot, "deploy", "Caddyfile"));
+        var roleSh = File.ReadAllText(Path.Combine(repoRoot, "scripts", "postgres-init", "00_create_nerp_app_role.sh"));
+        var migSh = File.ReadAllText(Path.Combine(repoRoot, "scripts", "postgres-init", "01_apply_all_migrations.sh"));
+        var buildPs1 = File.ReadAllText(Path.Combine(repoRoot, "scripts", "build-windows-installer.ps1"));
+        var drSh = File.ReadAllText(Path.Combine(repoRoot, "scripts", "verify-postgres-and-dr-drill.sh"));
+
+        // BUG-P0-40: wal-init + atomic temp+mv archive_command in both compose files
+        foreach (var (name, yml) in new[] { ("docker-compose.prod.yml", prodCompose), ("docker-compose.cloud.yml", cloudCompose) })
+        {
+            AssertTrue(yml.Contains("wal-init:", StringComparison.Ordinal)
+                       && yml.Contains("chown -R postgres:postgres /var/lib/postgresql/wal_archive", StringComparison.Ordinal)
+                       && yml.Contains(".tmp && mv", StringComparison.Ordinal),
+                $"BUG-P0-40 regression: {name} missing wal-init ownership fix or atomic WAL archive_command.");
+            AssertTrue(!yml.Contains("./src:/nerp-migrations", StringComparison.Ordinal)
+                       && yml.Contains("nerp-v3-portable-bootstrap.sql:/nerp-migrations/nerp-v3-portable-bootstrap.sql:ro", StringComparison.Ordinal),
+                $"BUG-P1-44 regression: {name} must mount portable bootstrap SQL instead of ./src.");
+            AssertTrue(!yml.Contains("Password=${", StringComparison.Ordinal) && yml.Contains("NERP_DB_PASSWORD:", StringComparison.Ordinal),
+                $"BUG-P0-41 regression: {name} must pass discrete NERP_DB_PASSWORD instead of connection-string interpolation.");
+        }
+
+        // BUG-P0-41: loopback PG 5432 binding in prod + injection-proof quoted SQL heredoc in 00_create_nerp_app_role.sh
+        AssertTrue(prodCompose.Contains("127.0.0.1:${NERP_DB_PORT:-5432}:5432", StringComparison.Ordinal)
+                   && !prodCompose.Contains("\"5432:5432\"", StringComparison.Ordinal),
+            "BUG-P0-41 regression: docker-compose.prod.yml must bind PostgreSQL 5432 to 127.0.0.1.");
+        AssertTrue(roleSh.Contains("<<'SQL'", StringComparison.Ordinal) && roleSh.Contains("-v app_pass=", StringComparison.Ordinal),
+            "BUG-P0-41 regression: 00_create_nerp_app_role.sh must use single-quoted heredoc + psql -v variables.");
+
+        // BUG-P1-43: Caddy limits, security headers, route allowlist
+        AssertTrue(caddy.Contains("max_size", StringComparison.Ordinal)
+                   && caddy.Contains("@allowed_routes", StringComparison.Ordinal)
+                   && caddy.Contains("Content-Security-Policy", StringComparison.Ordinal),
+            "BUG-P1-43 regression: deploy/Caddyfile missing request_body max_size, CSP header, or route allowlist.");
+
+        // BUG-P0-42: zero docker.sock / hardcoded passwords in deploy/overrides, zero /p $pfxPass in build-windows-installer.ps1
+        var overridesDir = Path.Combine(repoRoot, "deploy", "overrides");
+        foreach (var ov in Directory.GetFiles(overridesDir, "*.yaml"))
+        {
+            var txt = File.ReadAllText(ov);
+            AssertTrue(!txt.Contains("docker.sock", StringComparison.Ordinal)
+                       && !txt.Contains("CHANGE_ME_STRONG_DB_PASSWORD", StringComparison.Ordinal)
+                       && !txt.Contains("AdminNerp#2026", StringComparison.Ordinal)
+                       && !txt.Contains("nerp-server", StringComparison.Ordinal),
+                $"BUG-P0-42 regression: {Path.GetFileName(ov)} still contains docker.sock, hardcoded secret, or legacy nerp-server.");
+        }
+        AssertTrue(!buildPs1.Contains("/p $pfxPass", StringComparison.Ordinal)
+                   && buildPs1.Contains("/sha1 $thumbprint", StringComparison.Ordinal),
+            "BUG-P0-42 regression: build-windows-installer.ps1 must sign via cert store /sha1 (zero /p CLI leak).");
+
+        // BUG-P1-45: DR drill checks 16 migrations & TCP readiness
+        AssertTrue(migSh.Contains("005_wave_db2_relational_parity_fks_indexes_grants.sql", StringComparison.Ordinal)
+                   && drSh.Contains("005_wave_db2_relational_parity_fks_indexes_grants.sql", StringComparison.Ordinal)
+                   && drSh.Contains("pg_isready -h 127.0.0.1", StringComparison.Ordinal),
+            "BUG-P1-45 regression: init/DR drill scripts must include migration 005 and TCP readiness check.");
+    }
+
+    private static void CheckWave4AndroidSfaHardeningContract()
+    {
+        var repoRoot = FindRepoRoot();
+        var sfaRoot = Path.Combine(repoRoot, "mobile", "nerp-sfa-android");
+        var dtos = File.ReadAllText(Path.Combine(sfaRoot, "app", "src", "main", "java", "id", "nerp", "sfa", "data", "remote", "SfaApiDtos.kt"));
+        var api = File.ReadAllText(Path.Combine(sfaRoot, "app", "src", "main", "java", "id", "nerp", "sfa", "data", "remote", "NerpSfaApiService.kt"));
+        var domain = File.ReadAllText(Path.Combine(sfaRoot, "app", "src", "main", "java", "id", "nerp", "sfa", "domain", "SfaDomainModels.kt"));
+        var repo = File.ReadAllText(Path.Combine(sfaRoot, "app", "src", "main", "java", "id", "nerp", "sfa", "sync", "SfaRepository.kt"));
+        var worker = File.ReadAllText(Path.Combine(sfaRoot, "app", "src", "main", "java", "id", "nerp", "sfa", "sync", "SfaSyncWorker.kt"));
+        var vm = File.ReadAllText(Path.Combine(sfaRoot, "app", "src", "main", "java", "id", "nerp", "sfa", "ui", "SfaViewModel.kt"));
+        var screens = File.ReadAllText(Path.Combine(sfaRoot, "app", "src", "main", "java", "id", "nerp", "sfa", "ui", "SfaScreens.kt"));
+        var db = File.ReadAllText(Path.Combine(sfaRoot, "app", "src", "main", "java", "id", "nerp", "sfa", "data", "local", "SfaDatabase.kt"));
+        var ci = File.ReadAllText(Path.Combine(repoRoot, ".github", "workflows", "dotnet-v3-ci.yml"));
+
+        AssertTrue(dtos.Contains("object SfaJsonParsers", StringComparison.Ordinal)
+                   && dtos.Contains("extractMoneyAmount", StringComparison.Ordinal)
+                   && !repo.Contains("creditLimit?.jsonPrimitive", StringComparison.Ordinal),
+            "BUG-P0-36 regression: Android SFA must extract Money JsonObject safely via SfaJsonParsers.extractMoneyAmount.");
+        AssertTrue(dtos.Contains("val status: JsonElement", StringComparison.Ordinal)
+                   && domain.Contains("fun parseSyncEventStatus", StringComparison.Ordinal)
+                   && domain.Contains("else -> OutboxSyncStatus.CONFLICT_REVIEW", StringComparison.Ordinal)
+                   && !repo.Contains("else -> OutboxSyncStatus.APPLIED.name", StringComparison.Ordinal),
+            "BUG-P0-37 regression: Android SFA must parse integer/string SyncEventStatus and fail closed to CONFLICT_REVIEW.");
+        AssertTrue(api.Contains("api/v1/auth/refresh", StringComparison.Ordinal)
+                   && repo.Contains("executeWithRefresh", StringComparison.Ordinal)
+                   && worker.Contains("cancelScheduledSync", StringComparison.Ordinal)
+                   && vm.Contains("submitDraftOrderCart", StringComparison.Ordinal)
+                   && screens.Contains("Pilih Produk", StringComparison.Ordinal)
+                   && db.Contains("MIGRATION_1_2", StringComparison.Ordinal)
+                   && File.Exists(Path.Combine(sfaRoot, "gradlew"))
+                   && File.Exists(Path.Combine(sfaRoot, "gradle", "wrapper", "gradle-wrapper.properties"))
+                   && ci.Contains("verify-android-sfa:", StringComparison.Ordinal),
+            "BUG-P1-42 regression: Android SFA missing JWT refresh, 401 WorkManager cancel, product picker/cart, Room MIGRATION_1_2, Gradle wrapper, or CI job.");
     }
 
     private static void RunCheck(string name, Action action)

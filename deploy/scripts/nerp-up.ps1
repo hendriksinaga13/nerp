@@ -1,14 +1,15 @@
 # =============================================================================
-# NERP Docker Launcher (Windows PowerShell)
-# Contoh:
-#   .\deploy\scripts\nerp-up.ps1 -Mode local
-#   .\deploy\scripts\nerp-up.ps1 -Mode lan -BackupCron -BindMount
-#   .\deploy\scripts\nerp-up.ps1 -Mode vps -BackupCron -Secrets -Migrate
-#   .\deploy\scripts\nerp-up.ps1 -Action down -Mode local
+# NERP Enterprise V3 (.NET 8 + PostgreSQL 16) Docker Launcher (Windows PowerShell)
+# Closes BUG-P0-42: targets V3 docker-compose.prod.yml / docker-compose.cloud.yml.
+#
+# Examples:
+#   .\deploy\scripts\nerp-up.ps1 -Mode prod -Build
+#   .\deploy\scripts\nerp-up.ps1 -Mode cloud -BackupCron -BindMount
+#   .\deploy\scripts\nerp-up.ps1 -Action down -Mode cloud
 # =============================================================================
 param(
-    [ValidateSet("local", "lan", "vps")]
-    [string]$Mode = "local",
+    [ValidateSet("prod", "cloud")]
+    [string]$Mode = "prod",
 
     [ValidateSet("up", "down", "logs", "ps", "config")]
     [string]$Action = "up",
@@ -16,7 +17,6 @@ param(
     [switch]$BackupCron,
     [switch]$BindMount,
     [switch]$Secrets,
-    [switch]$Migrate,
     [switch]$Build
 )
 
@@ -26,23 +26,19 @@ Set-Location $RootDir
 
 $ComposeArgs = @("compose")
 switch ($Mode) {
-    "local" { $ComposeArgs += @("-f", "pwd.yml") }
-    "lan"   { $ComposeArgs += @("-f", "compose.yaml", "-f", "deploy/overrides/compose.noproxy.yaml") }
-    "vps"   { $ComposeArgs += @("-f", "compose.yaml", "-f", "deploy/overrides/compose.https.yaml") }
+    "prod"  { $ComposeArgs += @("-f", "docker-compose.prod.yml") }
+    "cloud" { $ComposeArgs += @("-f", "docker-compose.cloud.yml") }
 }
 
-if ($Mode -ne "local") {
-    if ($BackupCron) { $ComposeArgs += @("-f", "deploy/overrides/compose.backup-cron.yaml") }
-    if ($BindMount) {
-        $DataDir = if ($env:NERP_DATA_DIR) { $env:NERP_DATA_DIR } else { "./data" }
-        New-Item -ItemType Directory -Force -Path "$DataDir/pgdata", "$DataDir/backups" | Out-Null
-        $ComposeArgs += @("-f", "deploy/overrides/compose.bind-mount-data.yaml")
-    }
-    if ($Secrets) { $ComposeArgs += @("-f", "deploy/overrides/compose.secrets.yaml") }
-    if ($Migrate) { $ComposeArgs += @("-f", "deploy/overrides/compose.migrator.yaml") }
+if ($BackupCron) { $ComposeArgs += @("-f", "deploy/overrides/compose.backup-cron.yaml") }
+if ($BindMount) {
+    $DataDir = if ($env:NERP_DATA_DIR) { $env:NERP_DATA_DIR } else { "./data" }
+    New-Item -ItemType Directory -Force -Path "$DataDir/pgdata", "$DataDir/wal_archive", "$DataDir/backups" | Out-Null
+    $ComposeArgs += @("-f", "deploy/overrides/compose.bind-mount-data.yaml")
 }
+if ($Secrets) { $ComposeArgs += @("-f", "deploy/overrides/compose.secrets.yaml") }
 
-Write-Host "[NERP] Mode=$Mode Action=$Action" -ForegroundColor Cyan
+Write-Host "[NERP V3] Mode=$Mode Action=$Action" -ForegroundColor Cyan
 switch ($Action) {
     "up" {
         $UpArgs = $ComposeArgs + @("up", "-d")
