@@ -127,8 +127,19 @@ public sealed class PostgresMasterDataRepository(IDbContextFactory<NerpPostgresD
     public async Task SaveProductAsync(ProductRecord product, CancellationToken ct = default)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
-        var exists = await db.Products.AsNoTracking().AnyAsync(x => x.TenantId == product.TenantId && x.Id == product.Id, ct);
-        if (exists) db.Products.Update(product); else db.Products.Add(product);
+        var existingVersion = await db.Products.AsNoTracking()
+            .Where(x => x.TenantId == product.TenantId && x.Id == product.Id)
+            .Select(x => (long?)x.Version)
+            .FirstOrDefaultAsync(ct);
+        if (existingVersion.HasValue)
+        {
+            db.Products.Update(product);
+            db.Entry(product).Property(x => x.Version).OriginalValue = existingVersion.Value;
+        }
+        else
+        {
+            db.Products.Add(product);
+        }
         await db.SaveChangesAsync(ct);
     }
 
@@ -185,8 +196,19 @@ public sealed class PostgresMasterDataRepository(IDbContextFactory<NerpPostgresD
     {
         await using var db = await factory.CreateDbContextAsync(ct);
         var row = ToRow(customer);
-        var exists = await db.Customers.AsNoTracking().AnyAsync(x => x.TenantId == customer.TenantId && x.Id == customer.Id, ct);
-        if (exists) db.Customers.Update(row); else db.Customers.Add(row);
+        var existingVersion = await db.Customers.AsNoTracking()
+            .Where(x => x.TenantId == customer.TenantId && x.Id == customer.Id)
+            .Select(x => (long?)x.Version)
+            .FirstOrDefaultAsync(ct);
+        if (existingVersion.HasValue)
+        {
+            db.Customers.Update(row);
+            db.Entry(row).Property(x => x.Version).OriginalValue = existingVersion.Value;
+        }
+        else
+        {
+            db.Customers.Add(row);
+        }
         await db.SaveChangesAsync(ct);
     }
 
@@ -208,8 +230,19 @@ public sealed class PostgresMasterDataRepository(IDbContextFactory<NerpPostgresD
     public async Task SaveSupplierAsync(SupplierRecord supplier, CancellationToken ct = default)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
-        var exists = await db.Suppliers.AsNoTracking().AnyAsync(x => x.TenantId == supplier.TenantId && x.Id == supplier.Id, ct);
-        if (exists) db.Suppliers.Update(supplier); else db.Suppliers.Add(supplier);
+        var existingVersion = await db.Suppliers.AsNoTracking()
+            .Where(x => x.TenantId == supplier.TenantId && x.Id == supplier.Id)
+            .Select(x => (long?)x.Version)
+            .FirstOrDefaultAsync(ct);
+        if (existingVersion.HasValue)
+        {
+            db.Suppliers.Update(supplier);
+            db.Entry(supplier).Property(x => x.Version).OriginalValue = existingVersion.Value;
+        }
+        else
+        {
+            db.Suppliers.Add(supplier);
+        }
         await db.SaveChangesAsync(ct);
     }
 
@@ -238,8 +271,19 @@ public sealed class PostgresMasterDataRepository(IDbContextFactory<NerpPostgresD
     public async Task SavePriceListAsync(PriceListRecord priceList, CancellationToken ct = default)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
-        var exists = await db.PriceLists.AsNoTracking().AnyAsync(x => x.TenantId == priceList.TenantId && x.Id == priceList.Id, ct);
-        if (exists) db.PriceLists.Update(priceList); else db.PriceLists.Add(priceList);
+        var existingVersion = await db.PriceLists.AsNoTracking()
+            .Where(x => x.TenantId == priceList.TenantId && x.Id == priceList.Id)
+            .Select(x => (long?)x.Version)
+            .FirstOrDefaultAsync(ct);
+        if (existingVersion.HasValue)
+        {
+            db.PriceLists.Update(priceList);
+            db.Entry(priceList).Property(x => x.Version).OriginalValue = existingVersion.Value;
+        }
+        else
+        {
+            db.PriceLists.Add(priceList);
+        }
         await db.SaveChangesAsync(ct);
     }
 
@@ -257,8 +301,19 @@ public sealed class PostgresMasterDataRepository(IDbContextFactory<NerpPostgresD
     {
         await using var db = await factory.CreateDbContextAsync(ct);
         var row = ToRow(item);
-        var exists = await db.PriceListItems.AsNoTracking().AnyAsync(x => x.TenantId == item.TenantId && x.Id == item.Id, ct);
-        if (exists) db.PriceListItems.Update(row); else db.PriceListItems.Add(row);
+        var existingVersion = await db.PriceListItems.AsNoTracking()
+            .Where(x => x.TenantId == item.TenantId && x.Id == item.Id)
+            .Select(x => (long?)x.Version)
+            .FirstOrDefaultAsync(ct);
+        if (existingVersion.HasValue)
+        {
+            db.PriceListItems.Update(row);
+            db.Entry(row).Property(x => x.Version).OriginalValue = existingVersion.Value;
+        }
+        else
+        {
+            db.PriceListItems.Add(row);
+        }
         await db.SaveChangesAsync(ct);
     }
 

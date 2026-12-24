@@ -60,24 +60,28 @@ CREATE TABLE IF NOT EXISTS integrations_bi.bi_report_executions (
 -- Fail-closed Row-Level Security
 ALTER TABLE integrations_bi.webhook_subscriptions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE integrations_bi.webhook_subscriptions FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_isolation_webhook_subscriptions ON integrations_bi.webhook_subscriptions;
 CREATE POLICY tenant_isolation_webhook_subscriptions ON integrations_bi.webhook_subscriptions
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 ALTER TABLE integrations_bi.webhook_deliveries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE integrations_bi.webhook_deliveries FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_isolation_webhook_deliveries ON integrations_bi.webhook_deliveries;
 CREATE POLICY tenant_isolation_webhook_deliveries ON integrations_bi.webhook_deliveries
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 ALTER TABLE integrations_bi.inbound_connector_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE integrations_bi.inbound_connector_events FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_isolation_inbound_connector_events ON integrations_bi.inbound_connector_events;
 CREATE POLICY tenant_isolation_inbound_connector_events ON integrations_bi.inbound_connector_events
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 ALTER TABLE integrations_bi.bi_report_executions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE integrations_bi.bi_report_executions FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_isolation_bi_report_executions ON integrations_bi.bi_report_executions;
 CREATE POLICY tenant_isolation_bi_report_executions ON integrations_bi.bi_report_executions
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);

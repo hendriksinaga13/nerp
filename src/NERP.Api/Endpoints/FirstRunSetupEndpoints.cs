@@ -1,3 +1,4 @@
+using NERP.BuildingBlocks.Application;
 using NERP.Modules.Identity.Application;
 using NERP.Modules.Platform.Application;
 
@@ -10,15 +11,20 @@ public sealed record FirstRunBootstrapRequest(
     string AdminEmail,
     string AdminPassword);
 
+/// <summary>
+/// Persistently backed First-Run Setup Gate (BUG-P0-06): verifies tenant existence against
+/// IPlatformRepository (PostgreSQL platform.tenants or InMemory) so server restarts never re-open
+/// anonymous /api/v1/setup/bootstrap once a tenant has been initialized.
+/// </summary>
 public sealed class FirstRunSetupGate
 {
     private readonly SemaphoreSlim _lock = new(1, 1);
-    private int _initializedCount;
 
-    public bool IsInitialized => Volatile.Read(ref _initializedCount) > 0;
-    public int TenantCount => Volatile.Read(ref _initializedCount);
-
-    public void MarkInitialized() => Interlocked.Increment(ref _initializedCount);
+    public async Task<(bool IsInitialized, int TenantCount)> GetStatusAsync(PlatformService platform, CancellationToken ct)
+    {
+        var count = await platform.CountTenantsAsync(ct);
+        return (count > 0, count);
+    }
 
     public async Task<T> RunExclusiveAsync<T>(Func<Task<T>> action, CancellationToken ct)
     {
@@ -40,11 +46,15 @@ public static class FirstRunSetupEndpoints
     {
         var setup = v1.MapGroup("/setup");
 
-        setup.MapGet("/status", (FirstRunSetupGate gate) => Results.Ok(new
+        setup.MapGet("/status", async (FirstRunSetupGate gate, PlatformService platform, CancellationToken ct) =>
         {
-            isInitialized = gate.IsInitialized,
-            tenantCount = gate.TenantCount
-        }));
+            var (isInitialized, tenantCount) = await gate.GetStatusAsync(platform, ct);
+            return Results.Ok(new
+            {
+                isInitialized,
+                tenantCount
+            });
+        });
 
         setup.MapPost("/bootstrap", async (
             HttpContext http,
@@ -52,11 +62,13 @@ public static class FirstRunSetupEndpoints
             FirstRunSetupGate gate,
             PlatformService platform,
             IdentityService identity,
+            ITenantContextAccessor tenantContextAccessor,
             CancellationToken ct) =>
         {
             return await gate.RunExclusiveAsync(async () =>
             {
-                if (gate.IsInitialized)
+                var (alreadyInitialized, _) = await gate.GetStatusAsync(platform, ct);
+                if (alreadyInitialized)
                 {
                     return Problem(http, StatusCodes.Status409Conflict, "SETUP_ALREADY_COMPLETED",
                         "Initial setup has already been completed and is permanently locked.");
@@ -67,10 +79,10 @@ public static class FirstRunSetupEndpoints
                     || string.IsNullOrWhiteSpace(req.AdminUsername)
                     || string.IsNullOrWhiteSpace(req.AdminEmail)
                     || string.IsNullOrWhiteSpace(req.AdminPassword)
-                    || req.AdminPassword.Length < 8)
+                    || req.AdminPassword.Length < 12)
                 {
                     return Problem(http, StatusCodes.Status400BadRequest, "SETUP_INVALID_INPUT",
-                        "All fields are required and admin password must be at least 8 characters.");
+                        "All fields are required and admin password must be at least 12 characters.");
                 }
 
                 var tenantResult = await platform.ProvisionTenantAsync(
@@ -84,20 +96,22 @@ public static class FirstRunSetupEndpoints
                     return Problem(http, StatusCodes.Status400BadRequest, tenantResult.Error!.Code, tenantResult.Error.Message);
                 }
 
+                // Establish PostgreSQL FORCE RLS context for the newly provisioned tenant (BUG-P0-03)
+                using var tenantScope = tenantContextAccessor.BeginTenantScope(tenantResult.Value.Id);
+
                 var adminResult = await identity.BootstrapTenantAdminAsync(
                     tenantResult.Value.Id,
                     req.AdminUsername.Trim(),
                     req.AdminEmail.Trim(),
                     req.AdminPassword,
                     "first-run-wizard",
-                    ct);
+                    ct,
+                    mustChangePassword: false);
 
                 if (!adminResult.IsSuccess || adminResult.Value is null)
                 {
                     return Problem(http, StatusCodes.Status400BadRequest, adminResult.Error!.Code, adminResult.Error.Message);
                 }
-
-                gate.MarkInitialized();
 
                 var auditCtx = new AuditContext(tenantResult.Value.Id, adminResult.Value.Id, null, http.TraceIdentifier, http.Connection.RemoteIpAddress?.ToString());
 

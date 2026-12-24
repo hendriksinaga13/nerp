@@ -18,6 +18,12 @@ public sealed class PostgresPlatformRepository(IDbContextFactory<NerpPostgresDbC
         return await db.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tenantId, cancellationToken);
     }
 
+    public async Task<int> CountTenantsAsync(CancellationToken cancellationToken = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(cancellationToken);
+        return await db.Tenants.AsNoTracking().CountAsync(cancellationToken);
+    }
+
     public async Task AddTenantAsync(Tenant tenant, CancellationToken cancellationToken = default)
     {
         await using var db = await factory.CreateDbContextAsync(cancellationToken);

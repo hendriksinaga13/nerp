@@ -64,6 +64,7 @@ BEGIN
     LOOP
         EXECUTE format('ALTER TABLE sfa.%I ENABLE ROW LEVEL SECURITY;', tbl);
         EXECUTE format('ALTER TABLE sfa.%I FORCE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('DROP POLICY IF EXISTS rls_sfa_%I_tenant ON sfa.%I;', tbl, tbl);
         EXECUTE format(
             'CREATE POLICY rls_sfa_%I_tenant ON sfa.%I USING (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid);',
             tbl, tbl

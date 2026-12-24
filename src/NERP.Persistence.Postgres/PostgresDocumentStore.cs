@@ -155,6 +155,66 @@ public sealed class PostgresDocumentStore(IDbContextFactory<NerpPostgresDbContex
         await db.SaveChangesAsync(ct);
     }
 
+    /// <summary>
+    /// Atomically locks a single document row (SELECT ... FOR UPDATE) inside a retry-safe transaction,
+    /// invokes <paramref name="transform"/>, and persists the updated payload only when non-null.
+    /// </summary>
+    public async Task<bool> TryUpdateLockedAsync<T>(
+        Guid tenantId,
+        string moduleName,
+        string entityType,
+        string entityId,
+        Func<T, T?> transform,
+        CancellationToken ct = default) where T : class
+    {
+        if (tenantId == Guid.Empty)
+        {
+            return false;
+        }
+
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var strategy = db.Database.CreateExecutionStrategy();
+        return await strategy.ExecuteAsync(async () =>
+        {
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            var row = await db.ModuleDocuments
+                .FromSqlRaw(
+                    """
+                    SELECT * FROM platform.module_documents
+                    WHERE tenant_id = {0} AND module_name = {1} AND entity_type = {2} AND entity_id = {3}
+                    FOR UPDATE
+                    """,
+                    tenantId, moduleName, entityType, entityId)
+                .FirstOrDefaultAsync(ct);
+
+            if (row is null)
+            {
+                await tx.RollbackAsync(ct);
+                return false;
+            }
+
+            var current = Deserialize<T>(row.PayloadJson);
+            if (current is null)
+            {
+                await tx.RollbackAsync(ct);
+                return false;
+            }
+
+            var next = transform(current);
+            if (next is null)
+            {
+                await tx.RollbackAsync(ct);
+                return false;
+            }
+
+            row.PayloadJson = JsonSerializer.Serialize(next, JsonOptions);
+            row.UpdatedAtUtc = DateTimeOffset.UtcNow;
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+            return true;
+        });
+    }
+
     public async Task InsertAppendOnlyAsync<T>(
         Guid tenantId,
         string moduleName,

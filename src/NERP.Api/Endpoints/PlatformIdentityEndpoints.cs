@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using NERP.Api.Middleware;
+using NERP.BuildingBlocks.Application;
 using NERP.Modules.Identity.Application;
 using NERP.Modules.Identity.Domain;
 using NERP.Modules.Platform.Application;
@@ -12,7 +13,8 @@ public sealed record ProvisionTenantRequest(
     string TenantName,
     string AdminUsername,
     string AdminEmail,
-    string InitialAdminPassword);
+    string InitialAdminPassword,
+    bool RequirePasswordChange = true);
 
 public sealed record LoginRequest(
     string TenantCode,
@@ -55,6 +57,7 @@ public static class PlatformIdentityEndpoints
             OperatorProvisioningOptions opOptions,
             PlatformService platform,
             IdentityService identity,
+            ITenantContextAccessor tenantContextAccessor,
             CancellationToken ct) =>
         {
             var suppliedKey = http.Request.Headers["X-Operator-Key"].ToString();
@@ -70,13 +73,17 @@ public static class PlatformIdentityEndpoints
                 return Problem(http, StatusCodes.Status400BadRequest, tenantResult.Error!.Code, tenantResult.Error.Message);
             }
 
+            // Establish PostgreSQL FORCE RLS context for newly provisioned tenant (BUG-P0-03)
+            using var tenantScope = tenantContextAccessor.BeginTenantScope(tenantResult.Value.Id);
+
             var adminResult = await identity.BootstrapTenantAdminAsync(
                 tenantResult.Value.Id,
                 req.AdminUsername,
                 req.AdminEmail,
                 req.InitialAdminPassword,
                 "platform-operator",
-                ct);
+                ct,
+                mustChangePassword: req.RequirePasswordChange);
 
             if (!adminResult.IsSuccess || adminResult.Value is null)
             {
@@ -114,6 +121,7 @@ public static class PlatformIdentityEndpoints
             LoginRequest req,
             PlatformService platform,
             IdentityService identity,
+            ITenantContextAccessor tenantContextAccessor,
             CancellationToken ct) =>
         {
             var tenant = await platform.ResolveTenantByCodeAsync(req.TenantCode, ct);
@@ -122,6 +130,7 @@ public static class PlatformIdentityEndpoints
                 return Problem(http, StatusCodes.Status401Unauthorized, "IAM_INVALID_CREDENTIALS", "Invalid tenant or credentials.");
             }
 
+            using var tenantScope = tenantContextAccessor.BeginTenantScope(tenant.Id);
             var result = await identity.LoginAsync(tenant.Id, req.Username, req.Password, req.DeviceKey, req.DeviceName, req.Fingerprint, ct);
             if (!result.IsSuccess || result.Value is null)
             {
@@ -132,16 +141,37 @@ public static class PlatformIdentityEndpoints
             return Results.Ok(result.Value);
         });
 
-        // Rotating refresh token with reuse detection
-        v1.MapPost("/auth/refresh", async (HttpContext http, RefreshRequest req, IdentityService identity, CancellationToken ct) =>
+        // Rotating refresh token with atomic reuse detection and fail-closed RLS tenant context
+        v1.MapPost("/auth/refresh", async (
+            HttpContext http,
+            RefreshRequest req,
+            PlatformService platform,
+            IdentityService identity,
+            ITenantContextAccessor tenantContextAccessor,
+            CancellationToken ct) =>
         {
-            var result = await identity.RefreshAsync(req.RefreshToken, ct);
-            if (!result.IsSuccess || result.Value is null)
+            IDisposable? tenantScope = null;
+            if (HmacJwtTokenService.TryExtractTenantIdFromRefreshToken(req.RefreshToken, out var tokenTenantId))
             {
-                return Problem(http, StatusCodes.Status401Unauthorized, result.Error!.Code, result.Error.Message);
+                var tenant = await platform.GetTenantByIdAsync(tokenTenantId, ct);
+                if (tenant is null || !tenant.IsActive)
+                {
+                    return Problem(http, StatusCodes.Status401Unauthorized, "IAM_TENANT_INACTIVE", "Tenant account is inactive.");
+                }
+
+                tenantScope = tenantContextAccessor.BeginTenantScope(tokenTenantId);
             }
 
-            return Results.Ok(result.Value);
+            using (tenantScope)
+            {
+                var result = await identity.RefreshAsync(req.RefreshToken, ct);
+                if (!result.IsSuccess || result.Value is null)
+                {
+                    return Problem(http, StatusCodes.Status401Unauthorized, result.Error!.Code, result.Error.Message);
+                }
+
+                return Results.Ok(result.Value);
+            }
         });
 
         v1.MapPost("/auth/change-password", async (HttpContext http, ChangePasswordRequest req, IdentityService identity, CancellationToken ct) =>
@@ -178,7 +208,7 @@ public static class PlatformIdentityEndpoints
             });
         });
 
-        // Scoped user creation (requires iam:user:write)
+        // Scoped user creation (requires iam:user:write + strict scope/privilege subset checks, BUG-P0-02)
         v1.MapPost("/iam/users", async (HttpContext http, CreateScopedUserRequest req, IdentityService identity, CancellationToken ct) =>
         {
             var principal = http.GetNerpPrincipal();
@@ -187,7 +217,14 @@ public static class PlatformIdentityEndpoints
                 return Problem(http, StatusCodes.Status401Unauthorized, "AUTH_REQUIRED", "Authentication is required.");
             }
 
-            if (!ScopedAuthorizationEvaluator.IsAuthorized(principal, PermissionCodes.IamUserWrite, principal.TenantId, req.LegalEntityId, req.BranchId, req.WarehouseId))
+            if (!ScopedAuthorizationEvaluator.IsAuthorized(
+                principal,
+                PermissionCodes.IamUserWrite,
+                principal.TenantId,
+                req.LegalEntityId,
+                req.BranchId,
+                req.WarehouseId,
+                requireWildcardForNullTarget: true))
             {
                 return Problem(http, StatusCodes.Status403Forbidden, "FORBIDDEN", "Insufficient permission or scope to create user.");
             }
@@ -198,16 +235,26 @@ public static class PlatformIdentityEndpoints
                 req.Email,
                 req.Password,
                 req.RoleCode,
-                new HashSet<string>(req.Permissions, StringComparer.Ordinal),
+                new HashSet<string>(req.Permissions ?? [], StringComparer.Ordinal),
                 req.LegalEntityId,
                 req.BranchId,
                 req.WarehouseId,
                 principal.Username,
-                ct);
+                ct,
+                creator: principal);
 
-            return result.IsSuccess && result.Value is not null
-                ? Results.Created($"/api/v1/iam/users/{result.Value.Id}", new { result.Value.Id, result.Value.Username, result.Value.Email })
-                : Problem(http, StatusCodes.Status400BadRequest, result.Error!.Code, result.Error.Message);
+            if (result.IsSuccess && result.Value is not null)
+            {
+                return Results.Created($"/api/v1/iam/users/{result.Value.Id}", new { result.Value.Id, result.Value.Username, result.Value.Email });
+            }
+
+            var errCode = result.Error!.Code;
+            var status = errCode.Contains("ESCALATION", StringComparison.Ordinal) || errCode.Contains("DENIED", StringComparison.Ordinal)
+                ? StatusCodes.Status403Forbidden
+                : errCode == "IAM_DUPLICATE_USERNAME"
+                    ? StatusCodes.Status409Conflict
+                    : StatusCodes.Status400BadRequest;
+            return Problem(http, status, errCode, result.Error.Message);
         });
 
         // Remote device revocation (requires iam:device:revoke)

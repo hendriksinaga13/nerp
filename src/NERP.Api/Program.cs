@@ -167,6 +167,33 @@ public static class Program
             ? parsedLimit
             : 60;
 
+        builder.Services.Configure<Microsoft.AspNetCore.Builder.ForwardedHeadersOptions>(options =>
+        {
+            options.ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor
+                                     | Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedProto;
+            options.ForwardLimit = 2;
+        });
+
+        var allowedOrigins = (builder.Configuration["Nerp:Security:AllowedCorsOrigins"] ?? string.Empty)
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        builder.Services.AddCors(options =>
+        {
+            options.AddPolicy("NerpDefaultCors", policy =>
+            {
+                if (allowedOrigins.Length > 0)
+                {
+                    policy.WithOrigins(allowedOrigins).AllowAnyHeader().AllowAnyMethod();
+                }
+                else
+                {
+                    policy.SetIsOriginAllowed(origin =>
+                        Uri.TryCreate(origin, UriKind.Absolute, out var u) && u.IsLoopback)
+                        .AllowAnyHeader()
+                        .AllowAnyMethod();
+                }
+            });
+        });
+
         builder.Services.AddRateLimiter(options =>
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
@@ -187,6 +214,9 @@ public static class Program
             {
                 var path = httpContext.Request.Path.Value ?? string.Empty;
                 var isSensitive = path.StartsWith("/api/v1/auth/login", StringComparison.OrdinalIgnoreCase)
+                                  || path.StartsWith("/api/v1/auth/refresh", StringComparison.OrdinalIgnoreCase)
+                                  || path.StartsWith("/api/v1/setup/bootstrap", StringComparison.OrdinalIgnoreCase)
+                                  || path.StartsWith("/api/v1/platform/tenants", StringComparison.OrdinalIgnoreCase)
                                   || path.StartsWith("/api/v1/sfa/sync/batch", StringComparison.OrdinalIgnoreCase)
                                   || path.StartsWith("/api/v1/tax/faktur-pajak/export", StringComparison.OrdinalIgnoreCase);
 
@@ -208,17 +238,20 @@ public static class Program
 
         builder.Services.AddHealthChecks()
             .AddCheck("self", () => HealthCheckResult.Healthy("NERP.Api process is alive."), tags: ["live"])
-            .AddCheck("configuration", () =>
-            {
-                var dbConfigured = !string.IsNullOrWhiteSpace(
-                    builder.Configuration["Nerp:Database:ConnectionString"]
-                    ?? builder.Configuration["NERP_DB_CONNECTION_STRING"]);
-                return HealthCheckResult.Healthy(
-                    dbConfigured ? "Database connection string configured." : "In-memory RLS-mirror mode (EF Core + Npgsql PostgreSQL 16 ready via NERP.Persistence.Postgres).");
-            }, tags: ["ready"]);
+            .AddCheck<DatabaseReadinessHealthCheck>("database", tags: ["ready"]);
 
         var app = builder.Build();
 
+        app.UseForwardedHeaders();
+        app.Use(async (ctx, next) =>
+        {
+            ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
+            ctx.Response.Headers["X-Frame-Options"] = "DENY";
+            ctx.Response.Headers["Referrer-Policy"] = "no-referrer";
+            ctx.Response.Headers["X-Permitted-Cross-Domain-Policies"] = "none";
+            await next();
+        });
+        app.UseCors("NerpDefaultCors");
         app.UseMiddleware<CorrelationIdMiddleware>();
         app.UseExceptionHandler();
         app.UseStatusCodePages();

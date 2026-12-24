@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Generates a single 100% portable, vendor-neutral PostgreSQL 16 bootstrap SQL file
+# Generates a single 100% portable, vendor-neutral, idempotent PostgreSQL 16 bootstrap SQL file
 # compatible with Supabase, AWS RDS, Neon, DigitalOcean, Railway, VPS Linux, or Windows PostgreSQL.
 
-OUT_FILE="${1:-deploy/nerp-v3-portable-bootstrap.sql}"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+OUT_FILE="${1:-${ROOT_DIR}/deploy/nerp-v3-portable-bootstrap.sql}"
 mkdir -p "$(dirname "$OUT_FILE")"
+
+TMP_FILE="$(mktemp "${OUT_FILE}.tmp.XXXXXX")"
+trap 'rm -f "$TMP_FILE"' EXIT
 
 MIGRATIONS=(
   "src/NERP.Modules.Platform/Persistence/Migrations/001_platform_schema_and_rls.sql"
@@ -22,15 +27,16 @@ MIGRATIONS=(
   "src/NERP.Modules.ComplianceAndPromotions/Persistence/Migrations/001_compliance_promo_schema_and_rls.sql"
   "src/NERP.Modules.IntegrationsAndBi/Persistence/Migrations/001_integrations_bi_schema_and_rls.sql"
   "src/NERP.Modules.Platform/Persistence/Migrations/003_composite_tenant_fks_and_locks.sql"
+  "src/NERP.Modules.Platform/Persistence/Migrations/004_platform_outbox_and_hardening.sql"
 )
 
-cat > "$OUT_FILE" <<'HEADER'
+cat > "$TMP_FILE" <<'HEADER'
 -- =============================================================================
--- NERP Enterprise V3 — 100% Portable PostgreSQL 16 Bootstrap SQL (12 Schemas)
+-- NERP Enterprise V3 — 100% Portable, Idempotent PostgreSQL 16 Bootstrap SQL
 -- =============================================================================
--- Vendor-neutral standard PostgreSQL 16 DDL (ZERO vendor lock-in):
+-- Vendor-neutral standard PostgreSQL 16 DDL (12 Schemas, 15 Migrations, ZERO vendor lock-in):
 --   Works identically on Supabase, AWS RDS, Neon, Railway, Render, VPS Linux,
---   Docker, and Windows PostgreSQL.
+--   Docker, and Windows PostgreSQL — and is safe to re-run idempotently.
 --
 -- Usage:
 --   1. Supabase SQL Editor : Copy-paste & Run this entire file.
@@ -41,6 +47,7 @@ cat > "$OUT_FILE" <<'HEADER'
 --   CREATE ROLE nerp_app LOGIN PASSWORD '<STRONG_PASSWORD>' NOSUPERUSER NOBYPASSRLS;
 --   GRANT USAGE ON SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi TO nerp_app;
 --   GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi TO nerp_app;
+--   REVOKE UPDATE, DELETE ON platform.audit_logs, inventory.stock_ledger_entries, finance.journal_entries, finance.journal_lines FROM nerp_app;
 -- =============================================================================
 
 BEGIN;
@@ -52,13 +59,15 @@ for mig in "${MIGRATIONS[@]}"; do
     echo "-- -----------------------------------------------------------------------------"
     echo "-- Source: $mig"
     echo "-- -----------------------------------------------------------------------------"
-    cat "$mig"
+    cat "${ROOT_DIR}/${mig}"
     echo ""
-  } >> "$OUT_FILE"
+  } >> "$TMP_FILE"
 done
 
-cat >> "$OUT_FILE" <<'FOOTER'
+cat >> "$TMP_FILE" <<'FOOTER'
 COMMIT;
 FOOTER
 
-echo "[OK] Generated portable PostgreSQL 16 SQL: $OUT_FILE ($(wc -l < "$OUT_FILE") lines)"
+mv -f "$TMP_FILE" "$OUT_FILE"
+trap - EXIT
+echo "[OK] Generated portable PostgreSQL 16 SQL: $OUT_FILE ($(wc -l < "$OUT_FILE") lines, ${#MIGRATIONS[@]} migrations)"

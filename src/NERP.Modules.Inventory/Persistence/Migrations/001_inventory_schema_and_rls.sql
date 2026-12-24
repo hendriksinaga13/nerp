@@ -120,6 +120,7 @@ BEGIN
     LOOP
         EXECUTE format('ALTER TABLE inventory.%I ENABLE ROW LEVEL SECURITY;', tbl);
         EXECUTE format('ALTER TABLE inventory.%I FORCE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('DROP POLICY IF EXISTS rls_inventory_%I_tenant ON inventory.%I;', tbl, tbl);
         EXECUTE format(
             'CREATE POLICY rls_inventory_%I_tenant ON inventory.%I USING (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid);',
             tbl, tbl

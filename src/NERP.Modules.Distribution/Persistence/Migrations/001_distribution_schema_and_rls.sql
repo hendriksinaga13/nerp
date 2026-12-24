@@ -75,6 +75,7 @@ BEGIN
     LOOP
         EXECUTE format('ALTER TABLE distribution.%I ENABLE ROW LEVEL SECURITY;', tbl);
         EXECUTE format('ALTER TABLE distribution.%I FORCE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('DROP POLICY IF EXISTS rls_distribution_%I_tenant ON distribution.%I;', tbl, tbl);
         EXECUTE format(
             'CREATE POLICY rls_distribution_%I_tenant ON distribution.%I USING (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid);',
             tbl, tbl

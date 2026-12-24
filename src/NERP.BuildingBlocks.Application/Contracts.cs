@@ -23,6 +23,7 @@ public sealed record TenantContext(Guid TenantId, Guid? LegalEntityId, Guid? Bra
 public interface ITenantContextAccessor
 {
     TenantContext? Current { get; }
+    IDisposable BeginTenantScope(Guid tenantId, Guid? legalEntityId = null, Guid? branchId = null);
 }
 
 public sealed record PagedRequest

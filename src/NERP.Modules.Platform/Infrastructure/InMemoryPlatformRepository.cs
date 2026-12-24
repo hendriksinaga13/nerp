@@ -22,6 +22,9 @@ public sealed class InMemoryPlatformRepository : IPlatformRepository
     public Task<Tenant?> GetTenantByIdAsync(Guid tenantId, CancellationToken cancellationToken = default) =>
         Task.FromResult(_tenants.TryGetValue(tenantId, out var t) ? t : null);
 
+    public Task<int> CountTenantsAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(_tenants.Count);
+
     public Task AddTenantAsync(Tenant tenant, CancellationToken cancellationToken = default)
     {
         _tenants[tenant.Id] = tenant;

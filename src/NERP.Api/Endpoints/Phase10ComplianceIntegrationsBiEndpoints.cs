@@ -137,7 +137,24 @@ public static class Phase10ComplianceIntegrationsBiEndpoints
             WithAuth(http, PermissionCodes.IntegrationsManage, p =>
             {
                 var res = svc.RegisterWebhookSubscription(p.TenantId, req.Name, req.TargetUrl, req.SigningSecret, req.EventTypes, req.MaxRetries, req.BaseBackoffSeconds);
-                return res.IsSuccess ? Results.Ok(res.Value) : Problem(http, StatusCodes.Status400BadRequest, res.Error!.Code, res.Error.Message);
+                if (!res.IsSuccess || res.Value is null)
+                    return Problem(http, StatusCodes.Status400BadRequest, res.Error!.Code, res.Error.Message);
+
+                var s = res.Value;
+                return Results.Ok(new
+                {
+                    s.Id,
+                    s.TenantId,
+                    s.Name,
+                    s.TargetUrl,
+                    signingSecret = "[REDACTED]",
+                    hasSigningSecret = true,
+                    s.EventTypes,
+                    s.MaxRetries,
+                    s.BaseBackoffSeconds,
+                    s.IsActive,
+                    s.CreatedAtUtc
+                });
             }));
 
         integrations.MapPost("/webhooks/events", (HttpContext http, EnqueueWebhookEventRequest req, IntegrationsBiService svc) =>

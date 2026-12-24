@@ -1,9 +1,9 @@
 -- =============================================================================
--- NERP Enterprise V3 — 100% Portable PostgreSQL 16 Bootstrap SQL (12 Schemas)
+-- NERP Enterprise V3 — 100% Portable, Idempotent PostgreSQL 16 Bootstrap SQL
 -- =============================================================================
--- Vendor-neutral standard PostgreSQL 16 DDL (ZERO vendor lock-in):
+-- Vendor-neutral standard PostgreSQL 16 DDL (12 Schemas, 15 Migrations, ZERO vendor lock-in):
 --   Works identically on Supabase, AWS RDS, Neon, Railway, Render, VPS Linux,
---   Docker, and Windows PostgreSQL.
+--   Docker, and Windows PostgreSQL — and is safe to re-run idempotently.
 --
 -- Usage:
 --   1. Supabase SQL Editor : Copy-paste & Run this entire file.
@@ -14,6 +14,7 @@
 --   CREATE ROLE nerp_app LOGIN PASSWORD '<STRONG_PASSWORD>' NOSUPERUSER NOBYPASSRLS;
 --   GRANT USAGE ON SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi TO nerp_app;
 --   GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi TO nerp_app;
+--   REVOKE UPDATE, DELETE ON platform.audit_logs, inventory.stock_ledger_entries, finance.journal_entries, finance.journal_lines FROM nerp_app;
 -- =============================================================================
 
 BEGIN;
@@ -142,36 +143,42 @@ FOR EACH ROW EXECUTE FUNCTION platform.prevent_audit_log_mutation();
 -- Fail-closed PostgreSQL Row-Level Security (missing app.current_tenant_id => 0 rows)
 ALTER TABLE platform.legal_entities ENABLE ROW LEVEL SECURITY;
 ALTER TABLE platform.legal_entities FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rls_platform_legal_entities_tenant ON platform.legal_entities;
 CREATE POLICY rls_platform_legal_entities_tenant ON platform.legal_entities
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 ALTER TABLE platform.branches ENABLE ROW LEVEL SECURITY;
 ALTER TABLE platform.branches FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rls_platform_branches_tenant ON platform.branches;
 CREATE POLICY rls_platform_branches_tenant ON platform.branches
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 ALTER TABLE platform.warehouses ENABLE ROW LEVEL SECURITY;
 ALTER TABLE platform.warehouses FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rls_platform_warehouses_tenant ON platform.warehouses;
 CREATE POLICY rls_platform_warehouses_tenant ON platform.warehouses
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 ALTER TABLE platform.tenant_settings ENABLE ROW LEVEL SECURITY;
 ALTER TABLE platform.tenant_settings FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rls_platform_tenant_settings_tenant ON platform.tenant_settings;
 CREATE POLICY rls_platform_tenant_settings_tenant ON platform.tenant_settings
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 ALTER TABLE platform.feature_flags ENABLE ROW LEVEL SECURITY;
 ALTER TABLE platform.feature_flags FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rls_platform_feature_flags_tenant ON platform.feature_flags;
 CREATE POLICY rls_platform_feature_flags_tenant ON platform.feature_flags
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 ALTER TABLE platform.audit_logs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE platform.audit_logs FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rls_platform_audit_logs_tenant ON platform.audit_logs;
 CREATE POLICY rls_platform_audit_logs_tenant ON platform.audit_logs
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
@@ -327,36 +334,42 @@ CREATE INDEX IF NOT EXISTS ix_iam_refresh_tokens_family
 -- Fail-closed PostgreSQL Row-Level Security
 ALTER TABLE iam.users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE iam.users FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rls_iam_users_tenant ON iam.users;
 CREATE POLICY rls_iam_users_tenant ON iam.users
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 ALTER TABLE iam.roles ENABLE ROW LEVEL SECURITY;
 ALTER TABLE iam.roles FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rls_iam_roles_tenant ON iam.roles;
 CREATE POLICY rls_iam_roles_tenant ON iam.roles
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 ALTER TABLE iam.role_permissions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE iam.role_permissions FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rls_iam_role_permissions_tenant ON iam.role_permissions;
 CREATE POLICY rls_iam_role_permissions_tenant ON iam.role_permissions
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 ALTER TABLE iam.user_role_assignments ENABLE ROW LEVEL SECURITY;
 ALTER TABLE iam.user_role_assignments FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rls_iam_user_role_assignments_tenant ON iam.user_role_assignments;
 CREATE POLICY rls_iam_user_role_assignments_tenant ON iam.user_role_assignments
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 ALTER TABLE iam.devices ENABLE ROW LEVEL SECURITY;
 ALTER TABLE iam.devices FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rls_iam_devices_tenant ON iam.devices;
 CREATE POLICY rls_iam_devices_tenant ON iam.devices
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 ALTER TABLE iam.refresh_tokens ENABLE ROW LEVEL SECURITY;
 ALTER TABLE iam.refresh_tokens FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS rls_iam_refresh_tokens_tenant ON iam.refresh_tokens;
 CREATE POLICY rls_iam_refresh_tokens_tenant ON iam.refresh_tokens
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
@@ -519,6 +532,7 @@ BEGIN
     LOOP
         EXECUTE format('ALTER TABLE masterdata.%I ENABLE ROW LEVEL SECURITY;', tbl);
         EXECUTE format('ALTER TABLE masterdata.%I FORCE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('DROP POLICY IF EXISTS rls_masterdata_%I_tenant ON masterdata.%I;', tbl, tbl);
         EXECUTE format(
             'CREATE POLICY rls_masterdata_%I_tenant ON masterdata.%I USING (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid);',
             tbl, tbl
@@ -652,6 +666,7 @@ BEGIN
     LOOP
         EXECUTE format('ALTER TABLE inventory.%I ENABLE ROW LEVEL SECURITY;', tbl);
         EXECUTE format('ALTER TABLE inventory.%I FORCE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('DROP POLICY IF EXISTS rls_inventory_%I_tenant ON inventory.%I;', tbl, tbl);
         EXECUTE format(
             'CREATE POLICY rls_inventory_%I_tenant ON inventory.%I USING (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid);',
             tbl, tbl
@@ -810,6 +825,7 @@ BEGIN
     LOOP
         EXECUTE format('ALTER TABLE procurement.%I ENABLE ROW LEVEL SECURITY;', tbl);
         EXECUTE format('ALTER TABLE procurement.%I FORCE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('DROP POLICY IF EXISTS rls_procurement_%I_tenant ON procurement.%I;', tbl, tbl);
         EXECUTE format(
             'CREATE POLICY rls_procurement_%I_tenant ON procurement.%I USING (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid);',
             tbl, tbl
@@ -977,6 +993,7 @@ BEGIN
     LOOP
         EXECUTE format('ALTER TABLE sales.%I ENABLE ROW LEVEL SECURITY;', tbl);
         EXECUTE format('ALTER TABLE sales.%I FORCE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('DROP POLICY IF EXISTS rls_sales_%I_tenant ON sales.%I;', tbl, tbl);
         EXECUTE format(
             'CREATE POLICY rls_sales_%I_tenant ON sales.%I USING (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid);',
             tbl, tbl
@@ -1136,6 +1153,7 @@ BEGIN
     LOOP
         EXECUTE format('ALTER TABLE finance.%I ENABLE ROW LEVEL SECURITY;', tbl);
         EXECUTE format('ALTER TABLE finance.%I FORCE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('DROP POLICY IF EXISTS rls_finance_%I_tenant ON finance.%I;', tbl, tbl);
         EXECUTE format(
             'CREATE POLICY rls_finance_%I_tenant ON finance.%I USING (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid);',
             tbl, tbl
@@ -1240,6 +1258,7 @@ BEGIN
     LOOP
         EXECUTE format('ALTER TABLE wms.%I ENABLE ROW LEVEL SECURITY;', tbl);
         EXECUTE format('ALTER TABLE wms.%I FORCE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('DROP POLICY IF EXISTS rls_wms_%I_tenant ON wms.%I;', tbl, tbl);
         EXECUTE format(
             'CREATE POLICY rls_wms_%I_tenant ON wms.%I USING (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid);',
             tbl, tbl
@@ -1328,6 +1347,7 @@ BEGIN
     LOOP
         EXECUTE format('ALTER TABLE distribution.%I ENABLE ROW LEVEL SECURITY;', tbl);
         EXECUTE format('ALTER TABLE distribution.%I FORCE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('DROP POLICY IF EXISTS rls_distribution_%I_tenant ON distribution.%I;', tbl, tbl);
         EXECUTE format(
             'CREATE POLICY rls_distribution_%I_tenant ON distribution.%I USING (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid);',
             tbl, tbl
@@ -1405,6 +1425,7 @@ BEGIN
     LOOP
         EXECUTE format('ALTER TABLE sfa.%I ENABLE ROW LEVEL SECURITY;', tbl);
         EXECUTE format('ALTER TABLE sfa.%I FORCE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('DROP POLICY IF EXISTS rls_sfa_%I_tenant ON sfa.%I;', tbl, tbl);
         EXECUTE format(
             'CREATE POLICY rls_sfa_%I_tenant ON sfa.%I USING (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid);',
             tbl, tbl
@@ -1483,18 +1504,21 @@ CREATE TABLE IF NOT EXISTS compliance_promo.promotion_rules (
 -- Fail-closed Row-Level Security
 ALTER TABLE compliance_promo.tax_rules ENABLE ROW LEVEL SECURITY;
 ALTER TABLE compliance_promo.tax_rules FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_isolation_tax_rules ON compliance_promo.tax_rules;
 CREATE POLICY tenant_isolation_tax_rules ON compliance_promo.tax_rules
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 ALTER TABLE compliance_promo.tax_invoices ENABLE ROW LEVEL SECURITY;
 ALTER TABLE compliance_promo.tax_invoices FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_isolation_tax_invoices ON compliance_promo.tax_invoices;
 CREATE POLICY tenant_isolation_tax_invoices ON compliance_promo.tax_invoices
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 ALTER TABLE compliance_promo.promotion_rules ENABLE ROW LEVEL SECURITY;
 ALTER TABLE compliance_promo.promotion_rules FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_isolation_promotion_rules ON compliance_promo.promotion_rules;
 CREATE POLICY tenant_isolation_promotion_rules ON compliance_promo.promotion_rules
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
@@ -1565,24 +1589,28 @@ CREATE TABLE IF NOT EXISTS integrations_bi.bi_report_executions (
 -- Fail-closed Row-Level Security
 ALTER TABLE integrations_bi.webhook_subscriptions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE integrations_bi.webhook_subscriptions FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_isolation_webhook_subscriptions ON integrations_bi.webhook_subscriptions;
 CREATE POLICY tenant_isolation_webhook_subscriptions ON integrations_bi.webhook_subscriptions
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 ALTER TABLE integrations_bi.webhook_deliveries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE integrations_bi.webhook_deliveries FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_isolation_webhook_deliveries ON integrations_bi.webhook_deliveries;
 CREATE POLICY tenant_isolation_webhook_deliveries ON integrations_bi.webhook_deliveries
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 ALTER TABLE integrations_bi.inbound_connector_events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE integrations_bi.inbound_connector_events FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_isolation_inbound_connector_events ON integrations_bi.inbound_connector_events;
 CREATE POLICY tenant_isolation_inbound_connector_events ON integrations_bi.inbound_connector_events
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 
 ALTER TABLE integrations_bi.bi_report_executions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE integrations_bi.bi_report_executions FORCE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS tenant_isolation_bi_report_executions ON integrations_bi.bi_report_executions;
 CREATE POLICY tenant_isolation_bi_report_executions ON integrations_bi.bi_report_executions
     USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
     WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
@@ -1724,5 +1752,63 @@ ALTER TABLE masterdata.products FORCE ROW LEVEL SECURITY;
 ALTER TABLE inventory.stock_transfers FORCE ROW LEVEL SECURITY;
 -- Verified fail-closed tenant context expression across all RLS policies:
 -- tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid
+
+
+-- -----------------------------------------------------------------------------
+-- Source: src/NERP.Modules.Platform/Persistence/Migrations/004_platform_outbox_and_hardening.sql
+-- -----------------------------------------------------------------------------
+-- NERP Enterprise V3 — Wave 1 PostgreSQL 16 Runtime Hardening & Platform Outbox (004)
+-- Closes BUG-P0-08 (missing platform.outbox_messages) and BUG-P0-12 (GL immutability + unique natural_key in module_documents).
+-- 100% idempotent & fail-closed FORCE ROW LEVEL SECURITY compliant.
+
+-- 1. Shared transactional platform.outbox_messages table mapped by OutboxRecordConfiguration
+CREATE TABLE IF NOT EXISTS platform.outbox_messages (
+    id UUID PRIMARY KEY,
+    tenant_id UUID NOT NULL REFERENCES platform.tenants(id),
+    event_type VARCHAR(128) NOT NULL,
+    payload_json JSONB NOT NULL,
+    correlation_id VARCHAR(128) NOT NULL,
+    occurred_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    attempt_count INT NOT NULL DEFAULT 0 CHECK (attempt_count >= 0),
+    processed_at_utc TIMESTAMPTZ NULL,
+    last_error TEXT NULL
+);
+
+CREATE INDEX IF NOT EXISTS ix_platform_outbox_pending
+    ON platform.outbox_messages (tenant_id, processed_at_utc, occurred_at_utc)
+    WHERE processed_at_utc IS NULL;
+
+ALTER TABLE platform.outbox_messages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE platform.outbox_messages FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS rls_platform_outbox_messages_tenant ON platform.outbox_messages;
+CREATE POLICY rls_platform_outbox_messages_tenant ON platform.outbox_messages
+    USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+    WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+
+-- 2. Enforce UNIQUE natural_key per (tenant_id, module_name, entity_type) to prevent concurrent duplicate idempotency/user/code inserts
+DROP INDEX IF EXISTS platform.ix_module_documents_natural_key;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_module_documents_natural_key
+    ON platform.module_documents (tenant_id, module_name, entity_type, natural_key)
+    WHERE natural_key IS NOT NULL;
+
+-- 3. Enforce DB-level append-only immutability on Finance GL journals persisted in platform.module_documents
+--    (until Wave DB-2 completes full relational migration of PostgresFinanceRepository to finance.journal_entries)
+CREATE OR REPLACE FUNCTION platform.prevent_module_doc_gl_mutation() RETURNS TRIGGER AS $$
+BEGIN
+    IF OLD.module_name = 'finance' AND OLD.entity_type = 'journal' THEN
+        RAISE EXCEPTION 'Posted GL journal documents in platform.module_documents are append-only and immutable; use a reversal journal instead.';
+    END IF;
+    IF TG_OP = 'DELETE' THEN
+        RETURN OLD;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_module_documents_gl_immutable ON platform.module_documents;
+CREATE TRIGGER trg_module_documents_gl_immutable
+    BEFORE UPDATE OR DELETE ON platform.module_documents
+    FOR EACH ROW EXECUTE FUNCTION platform.prevent_module_doc_gl_mutation();
 
 COMMIT;

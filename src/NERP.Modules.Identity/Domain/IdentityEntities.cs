@@ -179,6 +179,14 @@ public sealed record RefreshTokenRecord(
     string? RevokedReason,
     DateTimeOffset CreatedAtUtc) : ITenantScoped;
 
+public sealed record ScopedRoleGrant(
+    Guid RoleId,
+    IReadOnlySet<string> Permissions,
+    Guid TenantId,
+    Guid? LegalEntityId,
+    Guid? BranchId,
+    Guid? WarehouseId);
+
 public sealed record AuthenticatedPrincipal(
     Guid TenantId,
     Guid UserId,
@@ -186,4 +194,5 @@ public sealed record AuthenticatedPrincipal(
     Guid DeviceId,
     bool MustChangePassword,
     IReadOnlySet<string> Permissions,
-    IReadOnlyList<UserScopeAssignment> Scopes);
+    IReadOnlyList<UserScopeAssignment> Scopes,
+    IReadOnlyList<ScopedRoleGrant>? Grants = null);

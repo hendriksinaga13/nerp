@@ -21,10 +21,12 @@ public interface IIdentityRepository
     Task SaveDeviceAsync(DeviceSessionRecord device, CancellationToken cancellationToken = default);
 
     Task AddRefreshTokenAsync(RefreshTokenRecord token, CancellationToken cancellationToken = default);
-    Task<RefreshTokenRecord?> GetRefreshTokenByHashAsync(string tokenHash, CancellationToken cancellationToken = default);
+    Task<RefreshTokenRecord?> GetRefreshTokenByHashAsync(string tokenHash, Guid? tenantId = null, CancellationToken cancellationToken = default);
+    Task<bool> TryMarkRefreshTokenUsedAsync(Guid tenantId, Guid tokenId, DateTimeOffset usedAtUtc, CancellationToken cancellationToken = default);
     Task UpdateRefreshTokenAsync(RefreshTokenRecord token, CancellationToken cancellationToken = default);
     Task RevokeTokenFamilyAsync(Guid tenantId, Guid familyId, string reason, DateTimeOffset revokedAtUtc, CancellationToken cancellationToken = default);
     Task RevokeDeviceTokensAsync(Guid tenantId, Guid deviceId, string reason, DateTimeOffset revokedAtUtc, CancellationToken cancellationToken = default);
+    Task RevokeUserTokensAsync(Guid tenantId, Guid userId, string reason, DateTimeOffset revokedAtUtc, CancellationToken cancellationToken = default);
 }
 
 public sealed record AuthTokenResponse(
@@ -50,11 +52,17 @@ public sealed class IdentityService(
         string email,
         string initialPassword,
         string createdBy,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool mustChangePassword = true)
     {
         if (tenantId == Guid.Empty)
         {
             return Result<UserRecord>.Failure("IAM_INVALID_TENANT", "Tenant ID is required.");
+        }
+
+        if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(email))
+        {
+            return Result<UserRecord>.Failure("IAM_INVALID_USER", "Username and email are required.");
         }
 
         if (string.IsNullOrWhiteSpace(initialPassword) || initialPassword.Length < 12)
@@ -88,11 +96,11 @@ public sealed class IdentityService(
             normalizedUser,
             email.Trim().ToLowerInvariant(),
             passwordHasher.HashPassword(initialPassword),
-            MustChangePassword: true,
+            MustChangePassword: mustChangePassword,
             IsActive: true,
             Version: 0,
             CreatedAtUtc: clock.UtcNow,
-            CreatedBy: createdBy);
+            CreatedBy: string.IsNullOrWhiteSpace(createdBy) ? "system" : createdBy.Trim());
 
         await repository.SaveUserAsync(user, cancellationToken);
         await repository.AddScopeAssignmentAsync(
@@ -113,37 +121,98 @@ public sealed class IdentityService(
         Guid? branchId,
         Guid? warehouseId,
         string createdBy,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        AuthenticatedPrincipal? creator = null)
     {
+        if (tenantId == Guid.Empty)
+        {
+            return Result<UserRecord>.Failure("IAM_INVALID_TENANT", "Tenant ID is required.");
+        }
+
+        if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(roleCode))
+        {
+            return Result<UserRecord>.Failure("IAM_INVALID_USER", "Username, email, and roleCode are required.");
+        }
+
         if (string.IsNullOrWhiteSpace(password) || password.Length < 12)
         {
             return Result<UserRecord>.Failure("IAM_WEAK_PASSWORD", "Password must be at least 12 characters.");
         }
 
-        var role = await repository.GetRoleByCodeAsync(tenantId, roleCode.Trim().ToUpperInvariant(), cancellationToken);
+        var normalizedUser = username.Trim().ToLowerInvariant();
+        var duplicateUser = await repository.GetUserByUsernameAsync(tenantId, normalizedUser, cancellationToken);
+        if (duplicateUser is not null)
+        {
+            return Result<UserRecord>.Failure("IAM_DUPLICATE_USERNAME", $"Username '{normalizedUser}' already exists in this tenant.");
+        }
+
+        var normalizedRoleCode = roleCode.Trim().ToUpperInvariant();
+        var cleanPermissions = new HashSet<string>(
+            (rolePermissions ?? new HashSet<string>()).Where(p => !string.IsNullOrWhiteSpace(p)).Select(p => p.Trim()),
+            StringComparer.Ordinal);
+
+        var role = await repository.GetRoleByCodeAsync(tenantId, normalizedRoleCode, cancellationToken);
+
+        if (creator is not null)
+        {
+            var canWriteTargetScope = ScopedAuthorizationEvaluator.IsAuthorized(
+                creator,
+                PermissionCodes.IamUserWrite,
+                tenantId,
+                legalEntityId,
+                branchId,
+                warehouseId,
+                requireWildcardForNullTarget: true);
+            if (!canWriteTargetScope)
+            {
+                return Result<UserRecord>.Failure("IAM_SCOPE_ESCALATION_DENIED", "Caller scope cannot provision a user outside or broader than caller's own scope.");
+            }
+
+            var canAssignAnyRole = ScopedAuthorizationEvaluator.IsAuthorized(
+                creator,
+                PermissionCodes.IamRoleAssign,
+                tenantId,
+                legalEntityId,
+                branchId,
+                warehouseId,
+                requireWildcardForNullTarget: true);
+
+            if (role is not null && role.IsSystem && !canAssignAnyRole)
+            {
+                return Result<UserRecord>.Failure("IAM_SYSTEM_ROLE_DENIED", $"Assigning system role '{role.Code}' requires iam:role:assign covering the target scope.");
+            }
+
+            var effectivePerms = role is not null ? role.Permissions : cleanPermissions;
+            if (!canAssignAnyRole && !ScopedAuthorizationEvaluator.CanDelegatePermissions(
+                    creator, tenantId, effectivePerms, legalEntityId, branchId, warehouseId))
+            {
+                return Result<UserRecord>.Failure("IAM_PRIVILEGE_ESCALATION_DENIED", "Caller cannot grant permissions they do not hold in the target scope.");
+            }
+        }
+
         if (role is null)
         {
             role = new RoleRecord(
                 Guid.NewGuid(),
                 tenantId,
-                roleCode.Trim().ToUpperInvariant(),
+                normalizedRoleCode,
                 roleCode.Trim(),
                 false,
-                rolePermissions);
+                cleanPermissions);
             await repository.SaveRoleAsync(role, cancellationToken);
         }
 
         var user = new UserRecord(
             Guid.NewGuid(),
             tenantId,
-            username.Trim().ToLowerInvariant(),
+            normalizedUser,
             email.Trim().ToLowerInvariant(),
             passwordHasher.HashPassword(password),
             MustChangePassword: false,
             IsActive: true,
             Version: 0,
             CreatedAtUtc: clock.UtcNow,
-            CreatedBy: createdBy);
+            CreatedBy: string.IsNullOrWhiteSpace(createdBy) ? "system" : createdBy.Trim());
 
         await repository.SaveUserAsync(user, cancellationToken);
         await repository.AddScopeAssignmentAsync(
@@ -162,6 +231,11 @@ public sealed class IdentityService(
         string? fingerprint = null,
         CancellationToken cancellationToken = default)
     {
+        if (tenantId == Guid.Empty || string.IsNullOrWhiteSpace(username) || string.IsNullOrEmpty(password))
+        {
+            return Result<AuthTokenResponse>.Failure("IAM_INVALID_CREDENTIALS", "Invalid username or password.");
+        }
+
         var user = await repository.GetUserByUsernameAsync(tenantId, username.Trim().ToLowerInvariant(), cancellationToken);
         if (user is null || !user.IsActive || !passwordHasher.VerifyPassword(password, user.PasswordHash))
         {
@@ -208,8 +282,12 @@ public sealed class IdentityService(
             return Result<AuthTokenResponse>.Failure("IAM_INVALID_REFRESH_TOKEN", "Refresh token is required.");
         }
 
+        Guid? hintedTenantId = HmacJwtTokenService.TryExtractTenantIdFromRefreshToken(rawRefreshToken, out var parsedTid)
+            ? parsedTid
+            : null;
+
         var hash = jwtTokenService.HashToken(rawRefreshToken);
-        var existing = await repository.GetRefreshTokenByHashAsync(hash, cancellationToken);
+        var existing = await repository.GetRefreshTokenByHashAsync(hash, hintedTenantId, cancellationToken);
         if (existing is null)
         {
             return Result<AuthTokenResponse>.Failure("IAM_INVALID_REFRESH_TOKEN", "Refresh token is invalid.");
@@ -233,7 +311,7 @@ public sealed class IdentityService(
         }
 
         var device = await repository.GetDeviceByIdAsync(existing.TenantId, existing.DeviceId, cancellationToken);
-        if (device is null || device.IsRevoked)
+        if (device is null || device.IsRevoked || device.UserId != existing.UserId)
         {
             return Result<AuthTokenResponse>.Failure("IAM_DEVICE_REVOKED", "Device session has been revoked.");
         }
@@ -244,20 +322,21 @@ public sealed class IdentityService(
             return Result<AuthTokenResponse>.Failure("IAM_USER_INACTIVE", "User account is inactive.");
         }
 
-        var principal = await BuildPrincipalAsync(user, device.Id, cancellationToken);
-        var newPair = await IssueTokenPairAsync(principal, existing.TokenFamilyId, cancellationToken);
-        if (!newPair.IsSuccess || newPair.Value is null)
+        // Atomic mark-used BEFORE minting replacement pair to prevent TOCTOU replay race (BUG-P0-05)
+        var marked = await repository.TryMarkRefreshTokenUsedAsync(existing.TenantId, existing.Id, clock.UtcNow, cancellationToken);
+        if (!marked)
         {
-            return newPair;
+            await repository.RevokeTokenFamilyAsync(
+                existing.TenantId,
+                existing.TokenFamilyId,
+                "Concurrent refresh token replay detected; entire token family revoked.",
+                clock.UtcNow,
+                cancellationToken);
+            return Result<AuthTokenResponse>.Failure("IAM_REFRESH_REUSE_DETECTED", "Refresh token reuse detected. Session family has been revoked.");
         }
 
-        var newTokenHash = jwtTokenService.HashToken(newPair.Value.RefreshToken);
-        var newRecord = await repository.GetRefreshTokenByHashAsync(newTokenHash, cancellationToken);
-        await repository.UpdateRefreshTokenAsync(
-            existing with { UsedAtUtc = clock.UtcNow, ReplacedByTokenId = newRecord?.Id },
-            cancellationToken);
-
-        return newPair;
+        var principal = await BuildPrincipalAsync(user, device.Id, cancellationToken);
+        return await IssueTokenPairAsync(principal, existing.TokenFamilyId, cancellationToken);
     }
 
     public async Task<Result<bool>> ChangePasswordAsync(
@@ -267,15 +346,25 @@ public sealed class IdentityService(
         string newPassword,
         CancellationToken cancellationToken = default)
     {
+        if (tenantId == Guid.Empty || userId == Guid.Empty)
+        {
+            return Result<bool>.Failure("IAM_INVALID_CREDENTIALS", "Tenant and user context are required.");
+        }
+
         if (string.IsNullOrWhiteSpace(newPassword) || newPassword.Length < 12)
         {
             return Result<bool>.Failure("IAM_WEAK_PASSWORD", "New password must be at least 12 characters.");
         }
 
-        var user = await repository.GetUserByIdAsync(tenantId, userId, cancellationToken);
-        if (user is null || !passwordHasher.VerifyPassword(currentPassword, user.PasswordHash))
+        if (string.Equals(currentPassword, newPassword, StringComparison.Ordinal))
         {
-            return Result<bool>.Failure("IAM_INVALID_CREDENTIALS", "Current password is invalid.");
+            return Result<bool>.Failure("IAM_PASSWORD_REUSE", "New password must differ from current password.");
+        }
+
+        var user = await repository.GetUserByIdAsync(tenantId, userId, cancellationToken);
+        if (user is null || !user.IsActive || !passwordHasher.VerifyPassword(currentPassword, user.PasswordHash))
+        {
+            return Result<bool>.Failure("IAM_INVALID_CREDENTIALS", "Current password is invalid or user is inactive.");
         }
 
         var updated = user with
@@ -286,6 +375,7 @@ public sealed class IdentityService(
         };
 
         await repository.SaveUserAsync(updated, cancellationToken);
+        await repository.RevokeUserTokensAsync(tenantId, userId, "Password changed; all active refresh tokens revoked.", clock.UtcNow, cancellationToken);
         return Result<bool>.Success(true);
     }
 
@@ -299,6 +389,12 @@ public sealed class IdentityService(
         if (device is null)
         {
             return Result<DeviceSessionRecord>.Failure("IAM_DEVICE_NOT_FOUND", "Device not found in tenant scope.");
+        }
+
+        if (device.IsRevoked)
+        {
+            await repository.RevokeDeviceTokensAsync(tenantId, deviceId, device.RevokedReason ?? "Revoked by administrator", clock.UtcNow, cancellationToken);
+            return Result<DeviceSessionRecord>.Success(device);
         }
 
         var revoked = device with
@@ -316,7 +412,7 @@ public sealed class IdentityService(
     public async Task<AuthenticatedPrincipal?> ResolvePrincipalAsync(JwtTokenPayload payload, CancellationToken cancellationToken = default)
     {
         var device = await repository.GetDeviceByIdAsync(payload.TenantId, payload.DeviceId, cancellationToken);
-        if (device is null || device.IsRevoked)
+        if (device is null || device.IsRevoked || device.UserId != payload.UserId)
         {
             return null;
         }
@@ -334,15 +430,32 @@ public sealed class IdentityService(
     {
         var assignments = await repository.ListUserAssignmentsAsync(user.TenantId, user.Id, cancellationToken);
         var perms = new HashSet<string>(StringComparer.Ordinal);
+        var grants = new List<ScopedRoleGrant>(assignments.Count);
+        var roleCache = new Dictionary<Guid, RoleRecord?>();
+
         foreach (var assignment in assignments)
         {
-            var role = await repository.GetRoleByIdAsync(user.TenantId, assignment.RoleId, cancellationToken);
+            if (!roleCache.TryGetValue(assignment.RoleId, out var role))
+            {
+                role = await repository.GetRoleByIdAsync(user.TenantId, assignment.RoleId, cancellationToken);
+                roleCache[assignment.RoleId] = role;
+            }
+
             if (role is not null)
             {
-                foreach (var perm in role.Permissions)
+                var rolePermSet = new HashSet<string>(role.Permissions ?? new HashSet<string>(), StringComparer.Ordinal);
+                foreach (var perm in rolePermSet)
                 {
                     perms.Add(perm);
                 }
+
+                grants.Add(new ScopedRoleGrant(
+                    role.Id,
+                    rolePermSet,
+                    assignment.TenantId,
+                    assignment.LegalEntityId,
+                    assignment.BranchId,
+                    assignment.WarehouseId));
             }
         }
 
@@ -353,7 +466,8 @@ public sealed class IdentityService(
             deviceId,
             user.MustChangePassword,
             perms,
-            assignments);
+            assignments,
+            grants);
     }
 
     private async Task<Result<AuthTokenResponse>> IssueTokenPairAsync(
@@ -362,7 +476,7 @@ public sealed class IdentityService(
         CancellationToken cancellationToken)
     {
         var accessToken = jwtTokenService.IssueAccessToken(principal, out var accessExp);
-        var rawRefresh = jwtTokenService.GenerateOpaqueRefreshToken();
+        var rawRefresh = $"t_{principal.TenantId:N}.{jwtTokenService.GenerateOpaqueRefreshToken()}";
         var refreshRecord = new RefreshTokenRecord(
             Guid.NewGuid(),
             principal.TenantId,

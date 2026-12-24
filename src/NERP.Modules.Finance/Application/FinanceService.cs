@@ -280,6 +280,11 @@ public sealed class FinanceService(IFinanceRepository repository, IClock clock)
         return Result<SubledgerDocumentRecord>.Success(doc);
     }
 
+    public Task<SubledgerDocumentRecord?> GetSubledgerDocumentAsync(Guid tenantId, Guid subledgerDocumentId, CancellationToken ct = default) =>
+        tenantId == Guid.Empty
+            ? Task.FromResult<SubledgerDocumentRecord?>(null)
+            : repository.GetSubledgerDocByIdAsync(tenantId, subledgerDocumentId, ct);
+
     public async Task<Result<SubledgerSettlementRecord>> PostSettlementAsync(
         Guid tenantId, Guid subledgerDocId, Guid cashBankAccountId, decimal amount, DateTimeOffset postingDateUtc,
         string idempotencyKey, string correlationId, string actor, CancellationToken ct = default)

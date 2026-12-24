@@ -76,27 +76,37 @@ public sealed class PostgresInventoryRepository(IDbContextFactory<NerpPostgresDb
     public async Task SaveBalanceAsync(StockBalance balance, CancellationToken ct = default)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var strategy = db.Database.CreateExecutionStrategy();
+        await strategy.ExecuteAsync(async () =>
+        {
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
 
-        // PostgreSQL row-level lock (FOR UPDATE) prevents concurrent reservation/balance lost updates
-        var locked = await db.StockBalances
-            .FromSqlRaw(
-                """
-                SELECT * FROM inventory.stock_balances
-                WHERE tenant_id = {0} AND warehouse_id = {1} AND product_id = {2} AND lot_no = {3}
-                FOR UPDATE
-                """,
-                balance.TenantId, balance.WarehouseId, balance.ProductId, balance.LotNo)
-            .AsNoTracking()
-            .FirstOrDefaultAsync(ct);
+            // PostgreSQL row-level lock (FOR UPDATE) prevents concurrent reservation/balance lost updates
+            var locked = await db.StockBalances
+                .FromSqlRaw(
+                    """
+                    SELECT * FROM inventory.stock_balances
+                    WHERE tenant_id = {0} AND warehouse_id = {1} AND product_id = {2} AND lot_no = {3}
+                    FOR UPDATE
+                    """,
+                    balance.TenantId, balance.WarehouseId, balance.ProductId, balance.LotNo)
+                .AsNoTracking()
+                .FirstOrDefaultAsync(ct);
 
-        if (locked is null)
-            db.StockBalances.Add(balance);
-        else
-            db.StockBalances.Update(balance with { Id = locked.Id });
+            if (locked is null)
+            {
+                db.StockBalances.Add(balance);
+            }
+            else
+            {
+                var updated = balance with { Id = locked.Id };
+                db.StockBalances.Update(updated);
+                db.Entry(updated).Property(x => x.Version).OriginalValue = locked.Version;
+            }
 
-        await db.SaveChangesAsync(ct);
-        await tx.CommitAsync(ct);
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+        });
     }
 
     public async Task AddFifoLayerAsync(FifoCostLayer layer, CancellationToken ct = default)
@@ -147,7 +157,15 @@ public sealed class PostgresInventoryRepository(IDbContextFactory<NerpPostgresDb
         var existing = await db.StockTransfers.AsNoTracking()
             .FirstOrDefaultAsync(x => x.TenantId == transfer.TenantId && x.Id == transfer.Id, ct);
         var row = ToRow(transfer, idempotencyKey ?? existing?.IdempotencyKey);
-        if (existing is null) db.StockTransfers.Add(row); else db.StockTransfers.Update(row);
+        if (existing is null)
+        {
+            db.StockTransfers.Add(row);
+        }
+        else
+        {
+            db.StockTransfers.Update(row);
+            db.Entry(row).Property(x => x.Version).OriginalValue = existing.Version;
+        }
         await db.SaveChangesAsync(ct);
     }
 

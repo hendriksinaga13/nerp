@@ -11,6 +11,10 @@ on:
       - "Directory.Packages.props"
       - "src/**"
       - "tests/**"
+      - "deploy/**"
+      - "installer/**"
+      - "scripts/**"
+      - ".agents/**"
       - ".github/workflows/dotnet-v3-ci.yml"
   pull_request:
     branches: [main]
@@ -22,21 +26,71 @@ on:
       - "Directory.Packages.props"
       - "src/**"
       - "tests/**"
+      - "deploy/**"
+      - "installer/**"
+      - "scripts/**"
+      - ".agents/**"
       - ".github/workflows/dotnet-v3-ci.yml"
 
 jobs:
   build-and-verify-linux:
-    name: Build & Verify NERP.sln (.NET 8 Linux)
+    name: Build & Verify NERP.sln (.NET 8 Linux + Audit Script)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "8.0.x"
-      - name: Build Cross-Platform Solution
+      - name: Build Cross-Platform Solution (EF Core 8 + Npgsql enabled)
         run: dotnet build NERP.sln --configuration Release
-      - name: Run Phase 1 Foundation Verification
+      - name: Run NERP.Foundation.Checks (InMemory + Architecture + Security)
         run: dotnet run --project tests/NERP.Foundation.Checks/NERP.Foundation.Checks.csproj --configuration Release --no-build
+      - name: Run Static Audit Gate Script
+        run: bash .agents/skills/nerp-enterprise-v3-application-audit/scripts/run-nerp-audit.sh --skip-tests
+
+  verify-live-postgres16:
+    name: Live PostgreSQL 16 RLS, Outbox & EF Core/Npgsql Integration
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: nerp_admin
+          POSTGRES_PASSWORD: ci_admin_password_2026
+          POSTGRES_DB: nerp_v3_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U nerp_admin -d nerp_v3_ci"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+      - name: Install PostgreSQL Client
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
+      - name: Bootstrap 15 Migrations + Idempotent Re-Run + Least-Privilege nerp_app Role (NOBYPASSRLS)
+        env:
+          PGPASSWORD: ci_admin_password_2026
+        run: |
+          psql -h 127.0.0.1 -U nerp_admin -d nerp_v3_ci -v ON_ERROR_STOP=1 -f deploy/nerp-v3-portable-bootstrap.sql
+          psql -h 127.0.0.1 -U nerp_admin -d nerp_v3_ci -v ON_ERROR_STOP=1 -f deploy/nerp-v3-portable-bootstrap.sql
+          psql -h 127.0.0.1 -U nerp_admin -d nerp_v3_ci -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE nerp_app LOGIN PASSWORD 'ci_app_password_2026' NOSUPERUSER NOBYPASSRLS;
+          GRANT USAGE ON SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi TO nerp_app;
+          GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi TO nerp_app;
+          GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi TO nerp_app;
+          REVOKE UPDATE, DELETE ON platform.audit_logs, inventory.stock_ledger_entries, finance.journal_entries, finance.journal_lines FROM nerp_app;
+          SQL
+      - name: Build & Run Live PostgreSQL 16 Integration Check (PG-001)
+        env:
+          NERP_LIVE_PG_CONNECTION_STRING: "Host=127.0.0.1;Port=5432;Database=nerp_v3_ci;Username=nerp_app;Password=ci_app_password_2026"
+        run: |
+          dotnet build NERP.sln --configuration Release
+          dotnet run --project tests/NERP.Foundation.Checks/NERP.Foundation.Checks.csproj --configuration Release --no-build
 
   build-wpf-windows:
     name: Build NERP.Windows.sln (WPF Windows)

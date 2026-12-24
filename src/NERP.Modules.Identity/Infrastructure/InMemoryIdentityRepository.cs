@@ -121,8 +121,29 @@ public sealed class InMemoryIdentityRepository : IIdentityRepository
         return Task.CompletedTask;
     }
 
-    public Task<RefreshTokenRecord?> GetRefreshTokenByHashAsync(string tokenHash, CancellationToken cancellationToken = default) =>
-        Task.FromResult(_refreshTokens.Values.FirstOrDefault(t => string.Equals(t.TokenHash, tokenHash, StringComparison.Ordinal)));
+    private readonly object _refreshLock = new();
+
+    public Task<RefreshTokenRecord?> GetRefreshTokenByHashAsync(string tokenHash, Guid? tenantId = null, CancellationToken cancellationToken = default) =>
+        Task.FromResult(_refreshTokens.Values.FirstOrDefault(t =>
+            (!tenantId.HasValue || t.TenantId == tenantId.Value)
+            && string.Equals(t.TokenHash, tokenHash, StringComparison.Ordinal)));
+
+    public Task<bool> TryMarkRefreshTokenUsedAsync(Guid tenantId, Guid tokenId, DateTimeOffset usedAtUtc, CancellationToken cancellationToken = default)
+    {
+        lock (_refreshLock)
+        {
+            if (!_refreshTokens.TryGetValue(tokenId, out var current)
+                || current.TenantId != tenantId
+                || current.UsedAtUtc.HasValue
+                || current.RevokedAtUtc.HasValue)
+            {
+                return Task.FromResult(false);
+            }
+
+            _refreshTokens[tokenId] = current with { UsedAtUtc = usedAtUtc };
+            return Task.FromResult(true);
+        }
+    }
 
     public Task UpdateRefreshTokenAsync(RefreshTokenRecord token, CancellationToken cancellationToken = default)
     {
@@ -132,11 +153,14 @@ public sealed class InMemoryIdentityRepository : IIdentityRepository
 
     public Task RevokeTokenFamilyAsync(Guid tenantId, Guid familyId, string reason, DateTimeOffset revokedAtUtc, CancellationToken cancellationToken = default)
     {
-        foreach (var kv in _refreshTokens.Where(x => x.Value.TenantId == tenantId && x.Value.TokenFamilyId == familyId).ToArray())
+        lock (_refreshLock)
         {
-            if (!kv.Value.RevokedAtUtc.HasValue)
+            foreach (var kv in _refreshTokens.Where(x => x.Value.TenantId == tenantId && x.Value.TokenFamilyId == familyId).ToArray())
             {
-                _refreshTokens[kv.Key] = kv.Value with { RevokedAtUtc = revokedAtUtc, RevokedReason = reason };
+                if (!kv.Value.RevokedAtUtc.HasValue)
+                {
+                    _refreshTokens[kv.Key] = kv.Value with { RevokedAtUtc = revokedAtUtc, RevokedReason = reason };
+                }
             }
         }
 
@@ -145,11 +169,30 @@ public sealed class InMemoryIdentityRepository : IIdentityRepository
 
     public Task RevokeDeviceTokensAsync(Guid tenantId, Guid deviceId, string reason, DateTimeOffset revokedAtUtc, CancellationToken cancellationToken = default)
     {
-        foreach (var kv in _refreshTokens.Where(x => x.Value.TenantId == tenantId && x.Value.DeviceId == deviceId).ToArray())
+        lock (_refreshLock)
         {
-            if (!kv.Value.RevokedAtUtc.HasValue)
+            foreach (var kv in _refreshTokens.Where(x => x.Value.TenantId == tenantId && x.Value.DeviceId == deviceId).ToArray())
             {
-                _refreshTokens[kv.Key] = kv.Value with { RevokedAtUtc = revokedAtUtc, RevokedReason = reason };
+                if (!kv.Value.RevokedAtUtc.HasValue)
+                {
+                    _refreshTokens[kv.Key] = kv.Value with { RevokedAtUtc = revokedAtUtc, RevokedReason = reason };
+                }
+            }
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public Task RevokeUserTokensAsync(Guid tenantId, Guid userId, string reason, DateTimeOffset revokedAtUtc, CancellationToken cancellationToken = default)
+    {
+        lock (_refreshLock)
+        {
+            foreach (var kv in _refreshTokens.Where(x => x.Value.TenantId == tenantId && x.Value.UserId == userId).ToArray())
+            {
+                if (!kv.Value.RevokedAtUtc.HasValue)
+                {
+                    _refreshTokens[kv.Key] = kv.Value with { RevokedAtUtc = revokedAtUtc, RevokedReason = reason };
+                }
             }
         }
 

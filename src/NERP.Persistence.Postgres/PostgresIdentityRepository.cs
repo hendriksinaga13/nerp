@@ -43,8 +43,19 @@ public sealed class PostgresIdentityRepository(PostgresDocumentStore store) : II
     public Task AddRefreshTokenAsync(RefreshTokenRecord token, CancellationToken cancellationToken = default) =>
         store.UpsertAsync(token.TenantId, Mod, "refresh_token", token.Id.ToString("D"), token, naturalKey: token.TokenHash, parentId: token.TokenFamilyId.ToString("D"), ct: cancellationToken);
 
-    public Task<RefreshTokenRecord?> GetRefreshTokenByHashAsync(string tokenHash, CancellationToken cancellationToken = default) =>
-        store.GetGlobalByNaturalKeyAsync<RefreshTokenRecord>(Mod, "refresh_token", tokenHash, cancellationToken);
+    public Task<RefreshTokenRecord?> GetRefreshTokenByHashAsync(string tokenHash, Guid? tenantId = null, CancellationToken cancellationToken = default) =>
+        tenantId.HasValue && tenantId.Value != Guid.Empty
+            ? store.GetByNaturalKeyAsync<RefreshTokenRecord>(tenantId.Value, Mod, "refresh_token", tokenHash, cancellationToken)
+            : store.GetGlobalByNaturalKeyAsync<RefreshTokenRecord>(Mod, "refresh_token", tokenHash, cancellationToken);
+
+    public Task<bool> TryMarkRefreshTokenUsedAsync(Guid tenantId, Guid tokenId, DateTimeOffset usedAtUtc, CancellationToken cancellationToken = default) =>
+        store.TryUpdateLockedAsync<RefreshTokenRecord>(
+            tenantId,
+            Mod,
+            "refresh_token",
+            tokenId.ToString("D"),
+            current => current.UsedAtUtc.HasValue || current.RevokedAtUtc.HasValue ? null : current with { UsedAtUtc = usedAtUtc },
+            cancellationToken);
 
     public Task UpdateRefreshTokenAsync(RefreshTokenRecord token, CancellationToken cancellationToken = default) =>
         store.UpsertAsync(token.TenantId, Mod, "refresh_token", token.Id.ToString("D"), token, naturalKey: token.TokenHash, parentId: token.TokenFamilyId.ToString("D"), ct: cancellationToken);
@@ -66,6 +77,16 @@ public sealed class PostgresIdentityRepository(PostgresDocumentStore store) : II
     {
         var tokens = await store.ListAsync<RefreshTokenRecord>(tenantId, Mod, "refresh_token", cancellationToken);
         foreach (var token in tokens.Where(t => t.DeviceId == deviceId && !t.RevokedAtUtc.HasValue))
+        {
+            var updated = token with { RevokedAtUtc = revokedAtUtc, RevokedReason = reason };
+            await UpdateRefreshTokenAsync(updated, cancellationToken);
+        }
+    }
+
+    public async Task RevokeUserTokensAsync(Guid tenantId, Guid userId, string reason, DateTimeOffset revokedAtUtc, CancellationToken cancellationToken = default)
+    {
+        var tokens = await store.ListAsync<RefreshTokenRecord>(tenantId, Mod, "refresh_token", cancellationToken);
+        foreach (var token in tokens.Where(t => t.UserId == userId && !t.RevokedAtUtc.HasValue))
         {
             var updated = token with { RevokedAtUtc = revokedAtUtc, RevokedReason = reason };
             await UpdateRefreshTokenAsync(updated, cancellationToken);
