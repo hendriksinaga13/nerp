@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using NERP.Domain.Shared;
 
@@ -11,10 +12,17 @@ namespace NERP.Persistence.Postgres;
 /// </summary>
 public sealed class PostgresDocumentStore(IDbContextFactory<NerpPostgresDbContext> factory)
 {
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    private static readonly JsonSerializerOptions JsonOptions = CreateJsonOptions();
+
+    private static JsonSerializerOptions CreateJsonOptions()
     {
-        PropertyNameCaseInsensitive = true
-    };
+        var opts = new JsonSerializerOptions(JsonSerializerDefaults.Web)
+        {
+            PropertyNameCaseInsensitive = true
+        };
+        opts.Converters.Add(new ReadOnlySetJsonConverterFactory());
+        return opts;
+    }
 
     public async Task<T?> GetByIdAsync<T>(
         Guid tenantId,
@@ -324,4 +332,51 @@ public sealed class PostgresDocumentStore(IDbContextFactory<NerpPostgresDbContex
 
     private static T? Deserialize<T>(string json) where T : class =>
         JsonSerializer.Deserialize<T>(json, JsonOptions);
+
+    private sealed class ReadOnlySetJsonConverterFactory : JsonConverterFactory
+    {
+        public override bool CanConvert(Type typeToConvert) =>
+            typeToConvert.IsGenericType && typeToConvert.GetGenericTypeDefinition() == typeof(IReadOnlySet<>);
+
+        public override JsonConverter CreateConverter(Type typeToConvert, JsonSerializerOptions options)
+        {
+            var elementType = typeToConvert.GetGenericArguments()[0];
+            var converterType = typeof(ReadOnlySetJsonConverter<>).MakeGenericType(elementType);
+            return (JsonConverter)Activator.CreateInstance(converterType)!;
+        }
+    }
+
+    private sealed class ReadOnlySetJsonConverter<T> : JsonConverter<IReadOnlySet<T>>
+    {
+        public override IReadOnlySet<T>? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            if (reader.TokenType == JsonTokenType.Null)
+            {
+                return null;
+            }
+
+            var items = JsonSerializer.Deserialize<List<T>>(ref reader, options);
+            if (items is null)
+            {
+                return null;
+            }
+
+            if (typeof(T) == typeof(string))
+            {
+                return (IReadOnlySet<T>)(object)new HashSet<string>((IEnumerable<string>)(object)items, StringComparer.Ordinal);
+            }
+
+            return new HashSet<T>(items);
+        }
+
+        public override void Write(Utf8JsonWriter writer, IReadOnlySet<T> value, JsonSerializerOptions options)
+        {
+            writer.WriteStartArray();
+            foreach (var item in value)
+            {
+                JsonSerializer.Serialize(writer, item, options);
+            }
+            writer.WriteEndArray();
+        }
+    }
 }
