@@ -3475,7 +3475,7 @@ public static class Program
         await using (var host1 = await TestApiHost.StartAsync(livePg))
         {
             using var readyResp = await host1.Client.GetAsync("/ready");
-            AssertTrue(readyResp.StatusCode == HttpStatusCode.OK, $"Live PG16 /ready failed: {(int)readyResp.StatusCode}");
+            AssertTrue(readyResp.StatusCode == HttpStatusCode.OK, $"Live PG16 /ready failed: {(int)readyResp.StatusCode} {await readyResp.Content.ReadAsStringAsync()}");
 
             using var bootResp = await host1.Client.PostAsJsonAsync("/api/v1/setup/bootstrap", new
             {
@@ -3495,10 +3495,10 @@ public static class Program
             var login = await host1.LoginAsync(companyCode, "pgadmin", "LivePgStrongPass#2026!", "pg-dev-1", "PG Test PC");
 
             using var meResp = await host1.Client.SendAsync(host1.AuthGet("/api/v1/auth/me", login.AccessToken));
-            AssertTrue(meResp.StatusCode == HttpStatusCode.OK, $"Live PG16 /auth/me failed: {(int)meResp.StatusCode}");
+            AssertTrue(meResp.StatusCode == HttpStatusCode.OK, $"Live PG16 /auth/me failed: {(int)meResp.StatusCode} {await meResp.Content.ReadAsStringAsync()}");
 
             using var rotResp = await host1.Client.PostAsJsonAsync("/api/v1/auth/refresh", new { refreshToken = login.RefreshToken });
-            AssertTrue(rotResp.StatusCode == HttpStatusCode.OK, $"Live PG16 /auth/refresh failed: {(int)rotResp.StatusCode}");
+            AssertTrue(rotResp.StatusCode == HttpStatusCode.OK, $"Live PG16 /auth/refresh failed: {(int)rotResp.StatusCode} {await rotResp.Content.ReadAsStringAsync()}");
             var rotated = (await rotResp.Content.ReadFromJsonAsync<AuthTokenResponse>(TestApiHost.JsonOptions))!;
             refreshedAccessToken = rotated.AccessToken;
 
@@ -3548,7 +3548,7 @@ public static class Program
 
             // Audit logs (proves jsonb after_json persistence & filtered query)
             using var auditResp = await host1.Client.SendAsync(host1.AuthGet("/api/v1/platform/audit-logs?limit=20", refreshedAccessToken));
-            AssertTrue(auditResp.StatusCode == HttpStatusCode.OK, $"Live PG16 /platform/audit-logs failed: {(int)auditResp.StatusCode}");
+            AssertTrue(auditResp.StatusCode == HttpStatusCode.OK, $"Live PG16 /platform/audit-logs failed: {(int)auditResp.StatusCode} {await auditResp.Content.ReadAsStringAsync()}");
             var auditArr = await auditResp.Content.ReadFromJsonAsync<JsonElement>();
             AssertTrue(auditArr.ValueKind == JsonValueKind.Array && auditArr.GetArrayLength() >= 4,
                 "Expected >= 4 persisted JSONB audit logs in live PostgreSQL 16.");
@@ -3558,7 +3558,7 @@ public static class Program
         await using (var host2 = await TestApiHost.StartAsync(livePg))
         {
             using var stResp = await host2.Client.GetAsync("/api/v1/setup/status");
-            AssertTrue(stResp.StatusCode == HttpStatusCode.OK, "Restarted PG16 /setup/status failed.");
+            AssertTrue(stResp.StatusCode == HttpStatusCode.OK, $"Restarted PG16 /setup/status failed: {(int)stResp.StatusCode} {await stResp.Content.ReadAsStringAsync()}");
             var stJson = await stResp.Content.ReadFromJsonAsync<JsonElement>();
             AssertTrue(stJson.GetProperty("isInitialized").GetBoolean(),
                 "BUG-P0-06 regression: FirstRunSetupGate reset to false after server restart on live PostgreSQL 16!");
@@ -3579,13 +3579,13 @@ public static class Program
     private static void RunCheck(string name, Action action)
     {
         try { action(); _passed++; Console.WriteLine($"[PASS] {name}"); }
-        catch (Exception ex) { _failed++; Console.WriteLine($"[FAIL] {name}: {ex.Message}"); }
+        catch (Exception ex) { _failed++; Console.WriteLine($"[FAIL] {name}: {ex.Message}{(ex.InnerException is not null ? $" | Inner: {ex.InnerException.Message}" : string.Empty)}"); }
     }
 
     private static async Task RunAsyncCheck(string name, Func<Task> action)
     {
         try { await action(); _passed++; Console.WriteLine($"[PASS] {name}"); }
-        catch (Exception ex) { _failed++; Console.WriteLine($"[FAIL] {name}: {ex.Message}"); }
+        catch (Exception ex) { _failed++; Console.WriteLine($"[FAIL] {name}: {ex.Message}{(ex.InnerException is not null ? $" | Inner: {ex.InnerException.Message}" : string.Empty)}"); }
     }
 
     private static void AssertTrue(bool condition, string message)

@@ -176,8 +176,9 @@ public sealed class PostgresDocumentStore(IDbContextFactory<NerpPostgresDbContex
         var strategy = db.Database.CreateExecutionStrategy();
         return await strategy.ExecuteAsync(async () =>
         {
+            db.ChangeTracker.Clear();
             await using var tx = await db.Database.BeginTransactionAsync(ct);
-            var row = await db.ModuleDocuments
+            var rows = await db.ModuleDocuments
                 .FromSqlRaw(
                     """
                     SELECT * FROM platform.module_documents
@@ -185,7 +186,8 @@ public sealed class PostgresDocumentStore(IDbContextFactory<NerpPostgresDbContex
                     FOR UPDATE
                     """,
                     tenantId, moduleName, entityType, entityId)
-                .FirstOrDefaultAsync(ct);
+                .ToListAsync(ct);
+            var row = rows.FirstOrDefault();
 
             if (row is null)
             {

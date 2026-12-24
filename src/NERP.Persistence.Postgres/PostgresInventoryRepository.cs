@@ -79,10 +79,11 @@ public sealed class PostgresInventoryRepository(IDbContextFactory<NerpPostgresDb
         var strategy = db.Database.CreateExecutionStrategy();
         await strategy.ExecuteAsync(async () =>
         {
+            db.ChangeTracker.Clear();
             await using var tx = await db.Database.BeginTransactionAsync(ct);
 
             // PostgreSQL row-level lock (FOR UPDATE) prevents concurrent reservation/balance lost updates
-            var locked = await db.StockBalances
+            var rows = await db.StockBalances
                 .FromSqlRaw(
                     """
                     SELECT * FROM inventory.stock_balances
@@ -91,7 +92,8 @@ public sealed class PostgresInventoryRepository(IDbContextFactory<NerpPostgresDb
                     """,
                     balance.TenantId, balance.WarehouseId, balance.ProductId, balance.LotNo)
                 .AsNoTracking()
-                .FirstOrDefaultAsync(ct);
+                .ToListAsync(ct);
+            var locked = rows.FirstOrDefault();
 
             if (locked is null)
             {

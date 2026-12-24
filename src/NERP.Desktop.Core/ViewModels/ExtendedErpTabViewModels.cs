@@ -94,6 +94,7 @@ public sealed class ExecutiveBiTabViewModel : WorkspaceTabViewModel
 public sealed class AuditDiagnosticsTabViewModel : WorkspaceTabViewModel
 {
     private readonly NerpDesktopApiClient _api;
+    private readonly SemaphoreSlim _refreshLock = new(1, 1);
     private string _actionFilter = string.Empty;
     private string _entityTypeFilter = string.Empty;
     private string _searchText = string.Empty;
@@ -149,44 +150,60 @@ public sealed class AuditDiagnosticsTabViewModel : WorkspaceTabViewModel
 
     public async Task<bool> RefreshDiagnosticsAsync()
     {
-        var res = await _api.GetSystemDiagnosticsAsync();
-        if (!res.IsSuccess || res.Value is null)
+        await _refreshLock.WaitAsync();
+        try
         {
-            StatusMessage = $"Gagal memuat diagnostik sistem: {res.Problem?.Detail ?? "Unknown error"}";
-            return false;
+            var res = await _api.GetSystemDiagnosticsAsync();
+            if (!res.IsSuccess || res.Value is null)
+            {
+                StatusMessage = $"Gagal memuat diagnostik sistem: {res.Problem?.Detail ?? "Unknown error"}";
+                return false;
+            }
+
+            var d = res.Value;
+            PersistenceModeLabel = d.PersistenceMode;
+            OverallStatusLabel = $"{d.OverallStatus} ({d.Environment} v{d.Version})";
+            OrganizationSummary = $"{d.LegalEntityCount} PT / {d.BranchCount} Cabang / {d.WarehouseCount} Gudang";
+            OpenSfaConflictsLabel = d.OpenSfaConflictCount.ToString();
+            LastCheckedText = d.CheckedAtUtc.ToString("yyyy-MM-dd HH:mm:ss 'UTC'");
+
+            DiagnosticChecks.Clear();
+            foreach (var check in d.Checks)
+                DiagnosticChecks.Add(check);
+
+            StatusMessage = $"Diagnostik selesai ({d.OverallStatus}): {DiagnosticChecks.Count} pemeriksaan, {d.RecentAuditLogCount} entri audit terbaru.";
+            return true;
         }
-
-        var d = res.Value;
-        PersistenceModeLabel = d.PersistenceMode;
-        OverallStatusLabel = $"{d.OverallStatus} ({d.Environment} v{d.Version})";
-        OrganizationSummary = $"{d.LegalEntityCount} PT / {d.BranchCount} Cabang / {d.WarehouseCount} Gudang";
-        OpenSfaConflictsLabel = d.OpenSfaConflictCount.ToString();
-        LastCheckedText = d.CheckedAtUtc.ToString("yyyy-MM-dd HH:mm:ss 'UTC'");
-
-        DiagnosticChecks.Clear();
-        foreach (var check in d.Checks)
-            DiagnosticChecks.Add(check);
-
-        StatusMessage = $"Diagnostik selesai ({d.OverallStatus}): {DiagnosticChecks.Count} pemeriksaan, {d.RecentAuditLogCount} entri audit terbaru.";
-        return true;
+        finally
+        {
+            _refreshLock.Release();
+        }
     }
 
     public async Task<bool> RefreshAuditLogsAsync()
     {
-        var res = await _api.ListAuditLogsAsync(ActionFilter, EntityTypeFilter, SearchText, 100);
-        if (!res.IsSuccess || res.Value is null)
+        await _refreshLock.WaitAsync();
+        try
         {
-            StatusMessage = $"Gagal memuat jejak audit: {res.Problem?.Detail ?? "Unknown error"}";
-            return false;
+            var res = await _api.ListAuditLogsAsync(ActionFilter, EntityTypeFilter, SearchText, 100);
+            if (!res.IsSuccess || res.Value is null)
+            {
+                StatusMessage = $"Gagal memuat jejak audit: {res.Problem?.Detail ?? "Unknown error"}";
+                return false;
+            }
+
+            AuditLogs.Clear();
+            foreach (var item in res.Value)
+                AuditLogs.Add(item);
+
+            SelectedAuditLog = AuditLogs.FirstOrDefault();
+            StatusMessage = $"Menampilkan {AuditLogs.Count} entri jejak audit (append-only, data sensitif ter-redact).";
+            return true;
         }
-
-        AuditLogs.Clear();
-        foreach (var item in res.Value)
-            AuditLogs.Add(item);
-
-        SelectedAuditLog = AuditLogs.FirstOrDefault();
-        StatusMessage = $"Menampilkan {AuditLogs.Count} entri jejak audit (append-only, data sensitif ter-redact).";
-        return true;
+        finally
+        {
+            _refreshLock.Release();
+        }
     }
 
     public async Task<bool> RefreshAllAsync()

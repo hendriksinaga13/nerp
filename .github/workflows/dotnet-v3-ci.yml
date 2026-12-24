@@ -90,7 +90,16 @@ jobs:
           NERP_LIVE_PG_CONNECTION_STRING: "Host=127.0.0.1;Port=5432;Database=nerp_v3_ci;Username=nerp_app;Password=ci_app_password_2026"
         run: |
           dotnet build NERP.sln --configuration Release
-          dotnet run --project tests/NERP.Foundation.Checks/NERP.Foundation.Checks.csproj --configuration Release --no-build
+          set +e
+          dotnet run --project tests/NERP.Foundation.Checks/NERP.Foundation.Checks.csproj --configuration Release --no-build 2>&1 | tee /tmp/pg16-checks.log
+          rc=${PIPESTATUS[0]}
+          set -e
+          if [ "$rc" -ne 0 ]; then
+            grep -E '\[FAIL\]|Exception|Error|Npgsql|PostgresException' /tmp/pg16-checks.log | head -n 15 | while IFS= read -r line; do
+              echo "::error::${line}"
+            done
+            exit "$rc"
+          fi
 
   build-wpf-windows:
     name: Build NERP.Windows.sln (WPF Windows)
