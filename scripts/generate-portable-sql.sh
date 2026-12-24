@@ -21,6 +21,7 @@ MIGRATIONS=(
   "src/NERP.Modules.SfaSync/Persistence/Migrations/001_sfa_sync_schema_and_rls.sql"
   "src/NERP.Modules.ComplianceAndPromotions/Persistence/Migrations/001_compliance_promo_schema_and_rls.sql"
   "src/NERP.Modules.IntegrationsAndBi/Persistence/Migrations/001_integrations_bi_schema_and_rls.sql"
+  "src/NERP.Modules.Platform/Persistence/Migrations/003_composite_tenant_fks_and_locks.sql"
 )
 
 cat > "$OUT_FILE" <<'HEADER'

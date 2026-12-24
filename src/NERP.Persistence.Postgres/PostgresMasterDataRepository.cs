@@ -1,105 +1,289 @@
+using Microsoft.EntityFrameworkCore;
+using NERP.Domain.Shared;
 using NERP.Modules.MasterData.Application;
 using NERP.Modules.MasterData.Domain;
+using NERP.Persistence.Postgres.Configurations;
 
 namespace NERP.Persistence.Postgres;
 
-public sealed class PostgresMasterDataRepository(PostgresDocumentStore store) : IMasterDataRepository
+/// <summary>
+/// Direct relational EF Core 8 + Npgsql repository for all 10 masterdata.* tables
+/// (Wave DB-1 — zero JSONB document indirection, fail-closed RLS + Composite Tenant FKs).
+/// </summary>
+public sealed class PostgresMasterDataRepository(IDbContextFactory<NerpPostgresDbContext> factory) : IMasterDataRepository
 {
-    private const string Mod = "masterdata";
+    public async Task<UnitOfMeasure?> GetUomByCodeAsync(Guid tenantId, string code, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return null;
+        var norm = code.Trim().ToUpperInvariant();
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.Uoms.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Code == norm, ct);
+    }
 
-    public Task<UnitOfMeasure?> GetUomByCodeAsync(Guid tenantId, string code, CancellationToken ct = default) =>
-        store.GetByNaturalKeyAsync<UnitOfMeasure>(tenantId, Mod, "uom", code.Trim().ToUpperInvariant(), ct);
+    public async Task<UnitOfMeasure?> GetUomByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return null;
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.Uoms.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Id == id, ct);
+    }
 
-    public Task<UnitOfMeasure?> GetUomByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default) =>
-        store.GetByIdAsync<UnitOfMeasure>(tenantId, Mod, "uom", id.ToString("D"), ct);
+    public async Task<IReadOnlyList<UnitOfMeasure>> ListUomsAsync(Guid tenantId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.Uoms.AsNoTracking().Where(x => x.TenantId == tenantId).OrderBy(x => x.Code).ToListAsync(ct);
+    }
 
-    public async Task<IReadOnlyList<UnitOfMeasure>> ListUomsAsync(Guid tenantId, CancellationToken ct = default) =>
-        (await store.ListAsync<UnitOfMeasure>(tenantId, Mod, "uom", ct)).OrderBy(x => x.Code).ToList();
+    public async Task SaveUomAsync(UnitOfMeasure uom, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var exists = await db.Uoms.AsNoTracking().AnyAsync(x => x.TenantId == uom.TenantId && x.Id == uom.Id, ct);
+        if (exists) db.Uoms.Update(uom); else db.Uoms.Add(uom);
+        await db.SaveChangesAsync(ct);
+    }
 
-    public Task SaveUomAsync(UnitOfMeasure uom, CancellationToken ct = default) =>
-        store.UpsertAsync(uom.TenantId, Mod, "uom", uom.Id.ToString("D"), uom, naturalKey: uom.Code.Trim().ToUpperInvariant(), ct: ct);
+    public async Task<ProductCategory?> GetCategoryByCodeAsync(Guid tenantId, string code, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return null;
+        var norm = code.Trim().ToUpperInvariant();
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.Categories.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Code == norm, ct);
+    }
 
-    public Task<ProductCategory?> GetCategoryByCodeAsync(Guid tenantId, string code, CancellationToken ct = default) =>
-        store.GetByNaturalKeyAsync<ProductCategory>(tenantId, Mod, "category", code.Trim().ToUpperInvariant(), ct);
+    public async Task<ProductCategory?> GetCategoryByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return null;
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.Categories.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Id == id, ct);
+    }
 
-    public Task<ProductCategory?> GetCategoryByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default) =>
-        store.GetByIdAsync<ProductCategory>(tenantId, Mod, "category", id.ToString("D"), ct);
+    public async Task<IReadOnlyList<ProductCategory>> ListCategoriesAsync(Guid tenantId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.Categories.AsNoTracking().Where(x => x.TenantId == tenantId).OrderBy(x => x.Code).ToListAsync(ct);
+    }
 
-    public async Task<IReadOnlyList<ProductCategory>> ListCategoriesAsync(Guid tenantId, CancellationToken ct = default) =>
-        (await store.ListAsync<ProductCategory>(tenantId, Mod, "category", ct)).OrderBy(x => x.Code).ToList();
+    public async Task SaveCategoryAsync(ProductCategory category, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var exists = await db.Categories.AsNoTracking().AnyAsync(x => x.TenantId == category.TenantId && x.Id == category.Id, ct);
+        if (exists) db.Categories.Update(category); else db.Categories.Add(category);
+        await db.SaveChangesAsync(ct);
+    }
 
-    public Task SaveCategoryAsync(ProductCategory category, CancellationToken ct = default) =>
-        store.UpsertAsync(category.TenantId, Mod, "category", category.Id.ToString("D"), category, naturalKey: category.Code.Trim().ToUpperInvariant(), ct: ct);
+    public async Task<ProductBrand?> GetBrandByCodeAsync(Guid tenantId, string code, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return null;
+        var norm = code.Trim().ToUpperInvariant();
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.Brands.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Code == norm, ct);
+    }
 
-    public Task<ProductBrand?> GetBrandByCodeAsync(Guid tenantId, string code, CancellationToken ct = default) =>
-        store.GetByNaturalKeyAsync<ProductBrand>(tenantId, Mod, "brand", code.Trim().ToUpperInvariant(), ct);
+    public async Task<ProductBrand?> GetBrandByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return null;
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.Brands.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Id == id, ct);
+    }
 
-    public Task<ProductBrand?> GetBrandByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default) =>
-        store.GetByIdAsync<ProductBrand>(tenantId, Mod, "brand", id.ToString("D"), ct);
+    public async Task<IReadOnlyList<ProductBrand>> ListBrandsAsync(Guid tenantId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.Brands.AsNoTracking().Where(x => x.TenantId == tenantId).OrderBy(x => x.Code).ToListAsync(ct);
+    }
 
-    public async Task<IReadOnlyList<ProductBrand>> ListBrandsAsync(Guid tenantId, CancellationToken ct = default) =>
-        (await store.ListAsync<ProductBrand>(tenantId, Mod, "brand", ct)).OrderBy(x => x.Code).ToList();
+    public async Task SaveBrandAsync(ProductBrand brand, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var exists = await db.Brands.AsNoTracking().AnyAsync(x => x.TenantId == brand.TenantId && x.Id == brand.Id, ct);
+        if (exists) db.Brands.Update(brand); else db.Brands.Add(brand);
+        await db.SaveChangesAsync(ct);
+    }
 
-    public Task SaveBrandAsync(ProductBrand brand, CancellationToken ct = default) =>
-        store.UpsertAsync(brand.TenantId, Mod, "brand", brand.Id.ToString("D"), brand, naturalKey: brand.Code.Trim().ToUpperInvariant(), ct: ct);
+    public async Task<ProductRecord?> GetProductBySkuAsync(Guid tenantId, string sku, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return null;
+        var norm = sku.Trim().ToUpperInvariant();
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.Products.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Sku == norm, ct);
+    }
 
-    public Task<ProductRecord?> GetProductBySkuAsync(Guid tenantId, string sku, CancellationToken ct = default) =>
-        store.GetByNaturalKeyAsync<ProductRecord>(tenantId, Mod, "product", sku.Trim().ToUpperInvariant(), ct);
+    public async Task<ProductRecord?> GetProductByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return null;
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.Products.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Id == id, ct);
+    }
 
-    public Task<ProductRecord?> GetProductByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default) =>
-        store.GetByIdAsync<ProductRecord>(tenantId, Mod, "product", id.ToString("D"), ct);
+    public async Task<IReadOnlyList<ProductRecord>> ListProductsAsync(Guid tenantId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.Products.AsNoTracking().Where(x => x.TenantId == tenantId).OrderBy(x => x.Sku).ToListAsync(ct);
+    }
 
-    public async Task<IReadOnlyList<ProductRecord>> ListProductsAsync(Guid tenantId, CancellationToken ct = default) =>
-        (await store.ListAsync<ProductRecord>(tenantId, Mod, "product", ct)).OrderBy(x => x.Sku).ToList();
+    public async Task SaveProductAsync(ProductRecord product, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var exists = await db.Products.AsNoTracking().AnyAsync(x => x.TenantId == product.TenantId && x.Id == product.Id, ct);
+        if (exists) db.Products.Update(product); else db.Products.Add(product);
+        await db.SaveChangesAsync(ct);
+    }
 
-    public Task SaveProductAsync(ProductRecord product, CancellationToken ct = default) =>
-        store.UpsertAsync(product.TenantId, Mod, "product", product.Id.ToString("D"), product, naturalKey: product.Sku.Trim().ToUpperInvariant(), ct: ct);
+    public async Task<IReadOnlyList<ProductUomConversion>> ListConversionsAsync(Guid tenantId, Guid productId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.ProductUomConversions.AsNoTracking()
+            .Where(x => x.TenantId == tenantId && x.ProductId == productId)
+            .ToListAsync(ct);
+    }
 
-    public async Task<IReadOnlyList<ProductUomConversion>> ListConversionsAsync(Guid tenantId, Guid productId, CancellationToken ct = default) =>
-        await store.ListByParentAsync<ProductUomConversion>(tenantId, Mod, "uom_conversion", productId.ToString("D"), ct);
+    public async Task SaveConversionAsync(ProductUomConversion conversion, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var exists = await db.ProductUomConversions.AsNoTracking().AnyAsync(x => x.TenantId == conversion.TenantId && x.Id == conversion.Id, ct);
+        if (exists) db.ProductUomConversions.Update(conversion); else db.ProductUomConversions.Add(conversion);
+        await db.SaveChangesAsync(ct);
+    }
 
-    public Task SaveConversionAsync(ProductUomConversion conversion, CancellationToken ct = default) =>
-        store.UpsertAsync(conversion.TenantId, Mod, "uom_conversion", conversion.Id.ToString("D"), conversion, parentId: conversion.ProductId.ToString("D"), ct: ct);
+    public async Task<ProductBarcode?> GetBarcodeAsync(Guid tenantId, string barcode, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return null;
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.ProductBarcodes.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Barcode == barcode, ct);
+    }
 
-    public Task<ProductBarcode?> GetBarcodeAsync(Guid tenantId, string barcode, CancellationToken ct = default) =>
-        store.GetByNaturalKeyAsync<ProductBarcode>(tenantId, Mod, "barcode", barcode, ct);
+    public async Task SaveBarcodeAsync(ProductBarcode barcode, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var exists = await db.ProductBarcodes.AsNoTracking().AnyAsync(x => x.TenantId == barcode.TenantId && x.Id == barcode.Id, ct);
+        if (exists) db.ProductBarcodes.Update(barcode); else db.ProductBarcodes.Add(barcode);
+        await db.SaveChangesAsync(ct);
+    }
 
-    public Task SaveBarcodeAsync(ProductBarcode barcode, CancellationToken ct = default) =>
-        store.UpsertAsync(barcode.TenantId, Mod, "barcode", barcode.Id.ToString("D"), barcode, naturalKey: barcode.Barcode, parentId: barcode.ProductId.ToString("D"), ct: ct);
+    public async Task<CustomerRecord?> GetCustomerByCodeAsync(Guid tenantId, string code, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return null;
+        var norm = code.Trim().ToUpperInvariant();
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var row = await db.Customers.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Code == norm, ct);
+        return row is null ? null : ToDomain(row);
+    }
 
-    public Task<CustomerRecord?> GetCustomerByCodeAsync(Guid tenantId, string code, CancellationToken ct = default) =>
-        store.GetByNaturalKeyAsync<CustomerRecord>(tenantId, Mod, "customer", code.Trim().ToUpperInvariant(), ct);
+    public async Task<IReadOnlyList<CustomerRecord>> ListCustomersAsync(Guid tenantId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var rows = await db.Customers.AsNoTracking().Where(x => x.TenantId == tenantId).OrderBy(x => x.Code).ToListAsync(ct);
+        return rows.Select(ToDomain).ToList();
+    }
 
-    public async Task<IReadOnlyList<CustomerRecord>> ListCustomersAsync(Guid tenantId, CancellationToken ct = default) =>
-        (await store.ListAsync<CustomerRecord>(tenantId, Mod, "customer", ct)).OrderBy(x => x.Code).ToList();
+    public async Task SaveCustomerAsync(CustomerRecord customer, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var row = ToRow(customer);
+        var exists = await db.Customers.AsNoTracking().AnyAsync(x => x.TenantId == customer.TenantId && x.Id == customer.Id, ct);
+        if (exists) db.Customers.Update(row); else db.Customers.Add(row);
+        await db.SaveChangesAsync(ct);
+    }
 
-    public Task SaveCustomerAsync(CustomerRecord customer, CancellationToken ct = default) =>
-        store.UpsertAsync(customer.TenantId, Mod, "customer", customer.Id.ToString("D"), customer, naturalKey: customer.Code.Trim().ToUpperInvariant(), ct: ct);
+    public async Task<SupplierRecord?> GetSupplierByCodeAsync(Guid tenantId, string code, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return null;
+        var norm = code.Trim().ToUpperInvariant();
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.Suppliers.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Code == norm, ct);
+    }
 
-    public Task<SupplierRecord?> GetSupplierByCodeAsync(Guid tenantId, string code, CancellationToken ct = default) =>
-        store.GetByNaturalKeyAsync<SupplierRecord>(tenantId, Mod, "supplier", code.Trim().ToUpperInvariant(), ct);
+    public async Task<IReadOnlyList<SupplierRecord>> ListSuppliersAsync(Guid tenantId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.Suppliers.AsNoTracking().Where(x => x.TenantId == tenantId).OrderBy(x => x.Code).ToListAsync(ct);
+    }
 
-    public async Task<IReadOnlyList<SupplierRecord>> ListSuppliersAsync(Guid tenantId, CancellationToken ct = default) =>
-        (await store.ListAsync<SupplierRecord>(tenantId, Mod, "supplier", ct)).OrderBy(x => x.Code).ToList();
+    public async Task SaveSupplierAsync(SupplierRecord supplier, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var exists = await db.Suppliers.AsNoTracking().AnyAsync(x => x.TenantId == supplier.TenantId && x.Id == supplier.Id, ct);
+        if (exists) db.Suppliers.Update(supplier); else db.Suppliers.Add(supplier);
+        await db.SaveChangesAsync(ct);
+    }
 
-    public Task SaveSupplierAsync(SupplierRecord supplier, CancellationToken ct = default) =>
-        store.UpsertAsync(supplier.TenantId, Mod, "supplier", supplier.Id.ToString("D"), supplier, naturalKey: supplier.Code.Trim().ToUpperInvariant(), ct: ct);
+    public async Task<PriceListRecord?> GetPriceListByCodeAsync(Guid tenantId, string code, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return null;
+        var norm = code.Trim().ToUpperInvariant();
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.PriceLists.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Code == norm, ct);
+    }
 
-    public Task<PriceListRecord?> GetPriceListByCodeAsync(Guid tenantId, string code, CancellationToken ct = default) =>
-        store.GetByNaturalKeyAsync<PriceListRecord>(tenantId, Mod, "price_list", code.Trim().ToUpperInvariant(), ct);
+    public async Task<PriceListRecord?> GetPriceListByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return null;
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.PriceLists.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Id == id, ct);
+    }
 
-    public Task<PriceListRecord?> GetPriceListByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default) =>
-        store.GetByIdAsync<PriceListRecord>(tenantId, Mod, "price_list", id.ToString("D"), ct);
+    public async Task<IReadOnlyList<PriceListRecord>> ListPriceListsAsync(Guid tenantId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.PriceLists.AsNoTracking().Where(x => x.TenantId == tenantId).OrderBy(x => x.Code).ToListAsync(ct);
+    }
 
-    public async Task<IReadOnlyList<PriceListRecord>> ListPriceListsAsync(Guid tenantId, CancellationToken ct = default) =>
-        (await store.ListAsync<PriceListRecord>(tenantId, Mod, "price_list", ct)).OrderBy(x => x.Code).ToList();
+    public async Task SavePriceListAsync(PriceListRecord priceList, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var exists = await db.PriceLists.AsNoTracking().AnyAsync(x => x.TenantId == priceList.TenantId && x.Id == priceList.Id, ct);
+        if (exists) db.PriceLists.Update(priceList); else db.PriceLists.Add(priceList);
+        await db.SaveChangesAsync(ct);
+    }
 
-    public Task SavePriceListAsync(PriceListRecord priceList, CancellationToken ct = default) =>
-        store.UpsertAsync(priceList.TenantId, Mod, "price_list", priceList.Id.ToString("D"), priceList, naturalKey: priceList.Code.Trim().ToUpperInvariant(), ct: ct);
+    public async Task<IReadOnlyList<PriceListItemRecord>> ListPriceListItemsAsync(Guid tenantId, Guid priceListId, Guid productId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var rows = await db.PriceListItems.AsNoTracking()
+            .Where(x => x.TenantId == tenantId && x.PriceListId == priceListId && x.ProductId == productId)
+            .ToListAsync(ct);
+        return rows.Select(ToDomain).ToList();
+    }
 
-    public async Task<IReadOnlyList<PriceListItemRecord>> ListPriceListItemsAsync(Guid tenantId, Guid priceListId, Guid productId, CancellationToken ct = default) =>
-        await store.ListByParentAsync<PriceListItemRecord>(tenantId, Mod, "price_list_item", $"{priceListId:D}:{productId:D}", ct);
+    public async Task SavePriceListItemAsync(PriceListItemRecord item, CancellationToken ct = default)
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var row = ToRow(item);
+        var exists = await db.PriceListItems.AsNoTracking().AnyAsync(x => x.TenantId == item.TenantId && x.Id == item.Id, ct);
+        if (exists) db.PriceListItems.Update(row); else db.PriceListItems.Add(row);
+        await db.SaveChangesAsync(ct);
+    }
 
-    public Task SavePriceListItemAsync(PriceListItemRecord item, CancellationToken ct = default) =>
-        store.UpsertAsync(item.TenantId, Mod, "price_list_item", item.Id.ToString("D"), item, parentId: $"{item.PriceListId:D}:{item.ProductId:D}", ct: ct);
+    private static CustomerRecord ToDomain(CustomerRow r) => new(
+        r.Id, r.TenantId, r.Code, r.Name, r.TaxId, r.TerritoryCode,
+        new Money(r.CreditLimitAmount, r.CurrencyCode), r.PaymentTermsDays,
+        r.IsActive, r.Version, r.CreatedAtUtc, r.CreatedBy);
+
+    private static CustomerRow ToRow(CustomerRecord c) => new()
+    {
+        Id = c.Id, TenantId = c.TenantId, Code = c.Code, Name = c.Name,
+        TaxId = c.TaxId, TerritoryCode = c.TerritoryCode,
+        CreditLimitAmount = c.CreditLimit.Amount, CurrencyCode = c.CreditLimit.CurrencyCode,
+        PaymentTermsDays = c.PaymentTermsDays, IsActive = c.IsActive,
+        Version = c.Version, CreatedAtUtc = c.CreatedAtUtc, CreatedBy = c.CreatedBy
+    };
+
+    private static PriceListItemRecord ToDomain(PriceListItemRow r) => new(
+        r.Id, r.TenantId, r.PriceListId, r.ProductId, r.UomId,
+        new Money(r.UnitPrice, r.CurrencyCode), r.ValidFromUtc, r.ValidToUtc, r.Version);
+
+    private static PriceListItemRow ToRow(PriceListItemRecord i) => new()
+    {
+        Id = i.Id, TenantId = i.TenantId, PriceListId = i.PriceListId, ProductId = i.ProductId,
+        UomId = i.UomId, UnitPrice = i.UnitPrice.Amount, CurrencyCode = i.UnitPrice.CurrencyCode,
+        ValidFromUtc = i.ValidFromUtc, ValidToUtc = i.ValidToUtc, Version = i.Version
+    };
 }

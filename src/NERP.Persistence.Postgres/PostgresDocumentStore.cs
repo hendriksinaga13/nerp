@@ -207,30 +207,20 @@ public sealed class PostgresDocumentStore(IDbContextFactory<NerpPostgresDbContex
         }
 
         await using var db = await factory.CreateDbContextAsync(ct);
-        var now = DateTimeOffset.UtcNow;
-        var seq = await db.DocumentSequences.FirstOrDefaultAsync(
-            x => x.TenantId == tenantId && x.SequenceKey == sequenceKey,
-            ct);
+        var values = await db.Database
+            .SqlQueryRaw<long>(
+                """
+                INSERT INTO platform.document_sequences (tenant_id, sequence_key, current_value, updated_at_utc)
+                VALUES ({0}, {1}, 1, NOW())
+                ON CONFLICT (tenant_id, sequence_key)
+                DO UPDATE SET current_value = platform.document_sequences.current_value + 1, updated_at_utc = NOW()
+                RETURNING current_value AS "Value"
+                """,
+                tenantId,
+                sequenceKey)
+            .ToListAsync(ct);
 
-        if (seq is null)
-        {
-            seq = new DocumentSequenceEntity
-            {
-                TenantId = tenantId,
-                SequenceKey = sequenceKey,
-                CurrentValue = 1,
-                UpdatedAtUtc = now
-            };
-            db.DocumentSequences.Add(seq);
-        }
-        else
-        {
-            seq.CurrentValue += 1;
-            seq.UpdatedAtUtc = now;
-        }
-
-        await db.SaveChangesAsync(ct);
-        return seq.CurrentValue;
+        return values[0];
     }
 
     public async Task EnqueueOutboxAsync(OutboxMessage message, CancellationToken ct = default)

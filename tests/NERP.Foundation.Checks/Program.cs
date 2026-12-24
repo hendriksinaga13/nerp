@@ -126,6 +126,7 @@ public static class Program
         RunCheck("DB-002: All 12/12 domain modules wired to EF Core 8 + Npgsql + RLS module_documents & document_sequences", CheckAllTwelveModulesPostgresPersistence);
         await RunAsyncCheck("SFA-001: Live GET /sfa/policy + 5-command sync (incl. OUTLET_REGISTRATION NOO) + Kotlin Android SFA OWASP contract", CheckSfaAndroidKotlinWave1Async);
         await RunAsyncCheck("DESK-013: Zero-Dummy PT/Branch org hydration after First-Run Setup + Full MasterData CRUD GUI (1-Click Defaults, Product, Customer, Supplier, PriceList)", CheckDesktopZeroDummyAndMasterDataCrudAsync);
+        RunCheck("DB-003: Database Engineering Skill synced + Composite Tenant FKs + IEntityTypeConfiguration + Relational MasterData/Inventory + FOR UPDATE", CheckWaveDb1RelationalAndSkillSync);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -2560,15 +2561,18 @@ public static class Program
         var repoRoot = FindRepoRoot();
         var apiDocker = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Api", "Dockerfile"));
         var workerDocker = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Worker", "Dockerfile"));
-        var dbCtx = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Persistence.Postgres", "NerpPostgresDbContext.cs"));
-        var diExt = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Persistence.Postgres", "PostgresPersistenceServiceCollectionExtensions.cs"));
+        var pgDir = Path.Combine(repoRoot, "src", "NERP.Persistence.Postgres");
+        var dbCtx = File.ReadAllText(Path.Combine(pgDir, "NerpPostgresDbContext.cs"));
+        var cfgAll = string.Join("\n", Directory.GetFiles(Path.Combine(pgDir, "Configurations"), "*.cs").Select(File.ReadAllText));
+        var efAll = dbCtx + "\n" + cfgAll;
+        var diExt = File.ReadAllText(Path.Combine(pgDir, "PostgresPersistenceServiceCollectionExtensions.cs"));
 
         AssertTrue(apiDocker.Contains("USER nerp", StringComparison.Ordinal) && apiDocker.Contains("HEALTHCHECK", StringComparison.Ordinal),
             "NERP.Api Dockerfile must run as non-root user with HEALTHCHECK.");
         AssertTrue(workerDocker.Contains("USER nerp", StringComparison.Ordinal),
             "NERP.Worker Dockerfile must run as non-root user.");
-        AssertTrue(dbCtx.Contains("numeric(18,2)", StringComparison.Ordinal) && dbCtx.Contains("IsConcurrencyToken", StringComparison.Ordinal),
-            "NerpPostgresDbContext missing decimal numeric(18,2) or concurrency token configuration.");
+        AssertTrue(efAll.Contains("numeric(18,2)", StringComparison.Ordinal) && efAll.Contains("IsConcurrencyToken", StringComparison.Ordinal),
+            "EF Core configurations missing decimal numeric(18,2) or concurrency token configuration.");
         AssertTrue(diExt.Contains("UseNpgsql", StringComparison.Ordinal) && diExt.Contains("AddInterceptors(rlsInterceptor)", StringComparison.Ordinal),
             "PostgresPersistenceServiceCollectionExtensions missing UseNpgsql or TenantRlsConnectionInterceptor wiring.");
     }
@@ -2955,6 +2959,44 @@ public static class Program
 
         md.NewItemUnitPrice = 75_000m;
         AssertTrue(await md.AddPriceListItemAsync(), $"AddPriceListItemAsync failed: {md.StatusMessage}");
+    }
+
+    private static void CheckWaveDb1RelationalAndSkillSync()
+    {
+        var repoRoot = FindRepoRoot();
+        var skillPath = Path.Combine(repoRoot, ".agents", "skills", "nerp-enterprise-v3-database-engineering", "SKILL.md");
+        var regPath = Path.Combine(repoRoot, ".agents", "skills", "nerp-enterprise-v3-database-engineering", "references", "06-decision-register.md");
+        var mig3Path = Path.Combine(repoRoot, "src", "NERP.Modules.Platform", "Persistence", "Migrations", "003_composite_tenant_fks_and_locks.sql");
+        var portable = File.ReadAllText(Path.Combine(repoRoot, "deploy", "nerp-v3-portable-bootstrap.sql"));
+        var pgDir = Path.Combine(repoRoot, "src", "NERP.Persistence.Postgres");
+
+        AssertTrue(File.Exists(skillPath) && File.Exists(regPath), "Database Engineering Skill files missing.");
+        var reg = File.ReadAllText(regPath);
+        AssertTrue(reg.Contains("| ADR-DB-016 | Subdistributor classification | LOCKED |", StringComparison.Ordinal)
+                   && reg.Contains("| ADR-DB-017 | Decimal precision/rounding | LOCKED |", StringComparison.Ordinal)
+                   && reg.Contains("| ADR-DB-021 | Document numbering gap policy | LOCKED |", StringComparison.Ordinal),
+            "06-decision-register.md missing LOCKED owner decisions (ADR-DB-016/017/021).");
+
+        AssertTrue(File.Exists(mig3Path), "Missing 003_composite_tenant_fks_and_locks.sql.");
+        AssertTrue(portable.Contains("fk_branches_legal_entity_tenant", StringComparison.Ordinal)
+                   && portable.Contains("fk_products_category_tenant", StringComparison.Ordinal),
+            "deploy/nerp-v3-portable-bootstrap.sql missing Composite Tenant FKs from 003 migration.");
+
+        var dbCtx = File.ReadAllText(Path.Combine(pgDir, "NerpPostgresDbContext.cs"));
+        var mdRepo = File.ReadAllText(Path.Combine(pgDir, "PostgresMasterDataRepository.cs"));
+        var invRepo = File.ReadAllText(Path.Combine(pgDir, "PostgresInventoryRepository.cs"));
+        var docStore = File.ReadAllText(Path.Combine(pgDir, "PostgresDocumentStore.cs"));
+
+        AssertTrue(dbCtx.Contains("ApplyConfigurationsFromAssembly", StringComparison.Ordinal), "DbContext must use ApplyConfigurationsFromAssembly.");
+        AssertTrue(File.Exists(Path.Combine(pgDir, "Configurations", "MasterDataConfigurations.cs"))
+                   && File.Exists(Path.Combine(pgDir, "Configurations", "InventoryConfigurations.cs")),
+            "Missing MasterDataConfigurations.cs or InventoryConfigurations.cs.");
+        AssertTrue(!mdRepo.Contains("PostgresDocumentStore", StringComparison.Ordinal) && mdRepo.Contains("db.Products", StringComparison.Ordinal),
+            "PostgresMasterDataRepository must use direct relational tables, not JSONB PostgresDocumentStore.");
+        AssertTrue(!invRepo.Contains("PostgresDocumentStore", StringComparison.Ordinal) && invRepo.Contains("FOR UPDATE", StringComparison.Ordinal),
+            "PostgresInventoryRepository must use direct relational tables with FOR UPDATE row locking.");
+        AssertTrue(docStore.Contains("ON CONFLICT (tenant_id, sequence_key)", StringComparison.Ordinal),
+            "PostgresDocumentStore.NextSequenceAsync must use atomic PostgreSQL ON CONFLICT DO UPDATE RETURNING.");
     }
 
     private static void RunCheck(string name, Action action)
