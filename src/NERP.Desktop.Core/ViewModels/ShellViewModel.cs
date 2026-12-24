@@ -102,6 +102,7 @@ public sealed class ShellViewModel : ViewModelBase
     private readonly NerpDesktopApiClient _api;
     private readonly ITokenStore _tokenStore;
     private readonly HashSet<string> _permissions = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SemaphoreSlim _orgLoadLock = new(1, 1);
 
     private bool _isAuthenticated;
     private bool _isDarkTheme;
@@ -259,31 +260,39 @@ public sealed class ShellViewModel : ViewModelBase
 
     public async Task LoadOrganizationContextAsync()
     {
-        var infoRes = await _api.CheckServerCompatibilityAsync();
-        if (infoRes.IsSuccess && infoRes.Value is not null)
-            DatabaseModeBadge = $"DB: {infoRes.Value.PersistenceMode}";
+        await _orgLoadLock.WaitAsync();
+        try
+        {
+            var infoRes = await _api.CheckServerCompatibilityAsync();
+            if (infoRes.IsSuccess && infoRes.Value is not null)
+                DatabaseModeBadge = $"DB: {infoRes.Value.PersistenceMode}";
 
-        var leRes = await _api.ListLegalEntitiesAsync();
-        LegalEntities.Clear();
-        if (leRes.IsSuccess && leRes.Value is not null && leRes.Value.Count > 0)
-        {
-            foreach (var le in leRes.Value)
-                LegalEntities.Add(le.Name);
-            SelectedLegalEntity = LegalEntities[0];
-        }
-        else if (!string.IsNullOrWhiteSpace(Login.TenantCode))
-        {
-            LegalEntities.Add(Login.TenantCode.Trim().ToUpperInvariant());
-            SelectedLegalEntity = LegalEntities[0];
-        }
+            var leRes = await _api.ListLegalEntitiesAsync();
+            LegalEntities.Clear();
+            if (leRes.IsSuccess && leRes.Value is not null && leRes.Value.Count > 0)
+            {
+                foreach (var le in leRes.Value)
+                    LegalEntities.Add(le.Name);
+                SelectedLegalEntity = LegalEntities.FirstOrDefault() ?? string.Empty;
+            }
+            else if (!string.IsNullOrWhiteSpace(Login.TenantCode))
+            {
+                LegalEntities.Add(Login.TenantCode.Trim().ToUpperInvariant());
+                SelectedLegalEntity = LegalEntities.FirstOrDefault() ?? string.Empty;
+            }
 
-        var brRes = await _api.ListBranchesAsync();
-        Branches.Clear();
-        if (brRes.IsSuccess && brRes.Value is not null && brRes.Value.Count > 0)
+            var brRes = await _api.ListBranchesAsync();
+            Branches.Clear();
+            if (brRes.IsSuccess && brRes.Value is not null && brRes.Value.Count > 0)
+            {
+                foreach (var br in brRes.Value)
+                    Branches.Add(br.Name);
+                SelectedBranch = Branches.FirstOrDefault() ?? string.Empty;
+            }
+        }
+        finally
         {
-            foreach (var br in brRes.Value)
-                Branches.Add(br.Name);
-            SelectedBranch = Branches[0];
+            _orgLoadLock.Release();
         }
     }
 
