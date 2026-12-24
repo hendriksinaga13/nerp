@@ -44,6 +44,10 @@ public static class FinanceEndpoints
                 return res.IsSuccess ? Results.Created($"/api/v1/finance/cost-centers/{res.Value!.Id}", res.Value) : MapError(http, res.Error!.Code, res.Error.Message);
             }));
 
+        fin.MapGet("/periods", async (HttpContext http, Guid legalEntityId, FinanceService service, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.FinanceRead, legalEntityId, async p =>
+                Results.Ok(await service.ListPeriodsAsync(p.TenantId, legalEntityId, ct))));
+
         fin.MapPost("/periods", async (HttpContext http, CreateFiscalPeriodRequest req, FinanceService service, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.FinancePeriodManage, req.LegalEntityId, async p =>
             {

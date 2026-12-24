@@ -167,6 +167,13 @@ public sealed class PostgresMasterDataRepository(IDbContextFactory<NerpPostgresD
         return await db.ProductBarcodes.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Barcode == barcode, ct);
     }
 
+    public async Task<IReadOnlyList<ProductBarcode>> ListBarcodesAsync(Guid tenantId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.ProductBarcodes.AsNoTracking().Where(x => x.TenantId == tenantId).ToListAsync(ct);
+    }
+
     public async Task SaveBarcodeAsync(ProductBarcode barcode, CancellationToken ct = default)
     {
         await using var db = await factory.CreateDbContextAsync(ct);
@@ -293,6 +300,16 @@ public sealed class PostgresMasterDataRepository(IDbContextFactory<NerpPostgresD
         await using var db = await factory.CreateDbContextAsync(ct);
         var rows = await db.PriceListItems.AsNoTracking()
             .Where(x => x.TenantId == tenantId && x.PriceListId == priceListId && x.ProductId == productId)
+            .ToListAsync(ct);
+        return rows.Select(ToDomain).ToList();
+    }
+
+    public async Task<IReadOnlyList<PriceListItemRecord>> ListPriceListItemsByPriceListAsync(Guid tenantId, Guid priceListId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var rows = await db.PriceListItems.AsNoTracking()
+            .Where(x => x.TenantId == tenantId && x.PriceListId == priceListId)
             .ToListAsync(ct);
         return rows.Select(ToDomain).ToList();
     }

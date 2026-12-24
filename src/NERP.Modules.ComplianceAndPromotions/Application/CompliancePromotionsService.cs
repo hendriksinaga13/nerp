@@ -584,6 +584,7 @@ public sealed class CompliancePromotionsService
         }
     }
 
+    public Task<IReadOnlyList<TaxRule>> ListTaxRulesAsync(Guid tenantId, CancellationToken ct = default) => _repo.ListTaxRulesAsync(tenantId, ct);
     public Task<IReadOnlyList<TaxInvoice>> ListTaxInvoicesAsync(Guid tenantId, CancellationToken ct = default) => _repo.ListTaxInvoicesAsync(tenantId, ct);
     public Task<IReadOnlyList<PromotionRule>> ListPromotionsAsync(Guid tenantId, CancellationToken ct = default) => _repo.ListPromotionsAsync(tenantId, ct);
 

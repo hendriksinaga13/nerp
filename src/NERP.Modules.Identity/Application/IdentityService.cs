@@ -7,6 +7,7 @@ public interface IIdentityRepository
 {
     Task<UserRecord?> GetUserByUsernameAsync(Guid tenantId, string username, CancellationToken cancellationToken = default);
     Task<UserRecord?> GetUserByIdAsync(Guid tenantId, Guid userId, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<UserRecord>> ListUsersAsync(Guid tenantId, CancellationToken cancellationToken = default);
     Task SaveUserAsync(UserRecord user, CancellationToken cancellationToken = default);
 
     Task<RoleRecord?> GetRoleByCodeAsync(Guid tenantId, string code, CancellationToken cancellationToken = default);
@@ -18,6 +19,7 @@ public interface IIdentityRepository
 
     Task<DeviceSessionRecord?> GetDeviceByKeyAsync(Guid tenantId, Guid userId, string deviceKey, CancellationToken cancellationToken = default);
     Task<DeviceSessionRecord?> GetDeviceByIdAsync(Guid tenantId, Guid deviceId, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<DeviceSessionRecord>> ListDevicesAsync(Guid tenantId, CancellationToken cancellationToken = default);
     Task SaveDeviceAsync(DeviceSessionRecord device, CancellationToken cancellationToken = default);
 
     Task AddRefreshTokenAsync(RefreshTokenRecord token, CancellationToken cancellationToken = default);
@@ -503,4 +505,10 @@ public sealed class IdentityService(
             principal.MustChangePassword,
             principal.Permissions.OrderBy(p => p, StringComparer.Ordinal).ToArray()));
     }
+
+    public Task<IReadOnlyList<UserRecord>> ListUsersAsync(Guid tenantId, CancellationToken cancellationToken = default) =>
+        repository.ListUsersAsync(tenantId, cancellationToken);
+
+    public Task<IReadOnlyList<DeviceSessionRecord>> ListDevicesAsync(Guid tenantId, CancellationToken cancellationToken = default) =>
+        repository.ListDevicesAsync(tenantId, cancellationToken);
 }

@@ -13,6 +13,9 @@ public sealed class PostgresIdentityRepository(PostgresDocumentStore store) : II
     public Task<UserRecord?> GetUserByIdAsync(Guid tenantId, Guid userId, CancellationToken cancellationToken = default) =>
         store.GetByIdAsync<UserRecord>(tenantId, Mod, "user", userId.ToString("D"), cancellationToken);
 
+    public async Task<IReadOnlyList<UserRecord>> ListUsersAsync(Guid tenantId, CancellationToken cancellationToken = default) =>
+        (await store.ListAsync<UserRecord>(tenantId, Mod, "user", cancellationToken)).OrderBy(u => u.Username).ToList();
+
     public Task SaveUserAsync(UserRecord user, CancellationToken cancellationToken = default) =>
         store.UpsertAsync(user.TenantId, Mod, "user", user.Id.ToString("D"), user, naturalKey: user.Username.Trim().ToLowerInvariant(), ct: cancellationToken);
 
@@ -36,6 +39,9 @@ public sealed class PostgresIdentityRepository(PostgresDocumentStore store) : II
 
     public Task<DeviceSessionRecord?> GetDeviceByIdAsync(Guid tenantId, Guid deviceId, CancellationToken cancellationToken = default) =>
         store.GetByIdAsync<DeviceSessionRecord>(tenantId, Mod, "device", deviceId.ToString("D"), cancellationToken);
+
+    public async Task<IReadOnlyList<DeviceSessionRecord>> ListDevicesAsync(Guid tenantId, CancellationToken cancellationToken = default) =>
+        (await store.ListAsync<DeviceSessionRecord>(tenantId, Mod, "device", cancellationToken)).OrderByDescending(d => d.LastSeenUtc).ToList();
 
     public Task SaveDeviceAsync(DeviceSessionRecord device, CancellationToken cancellationToken = default) =>
         store.UpsertAsync(device.TenantId, Mod, "device", device.Id.ToString("D"), device, naturalKey: $"{device.UserId:D}:{device.DeviceKey}", parentId: device.UserId.ToString("D"), ct: cancellationToken);

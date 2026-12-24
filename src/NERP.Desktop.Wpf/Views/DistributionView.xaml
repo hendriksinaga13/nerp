@@ -1,8 +1,154 @@
 <UserControl x:Class="NERP.Desktop.Wpf.Views.DistributionView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <StackPanel Margin="12">
-        <TextBlock Text="Distribution — Fleet Capacity Guard, Dispatch Manifest &amp; POD" FontSize="18" FontWeight="Bold" Margin="0,0,0,8" />
-        <TextBlock Text="{Binding StatusMessage}" Foreground="{DynamicResource AccentBrush}" />
-    </StackPanel>
+    <DockPanel Margin="12">
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+            <TextBlock Text="Distribution — Fleet Capacity Guard, Dispatch Manifest &amp; POD" FontSize="18" FontWeight="Bold" Margin="0,0,0,8" />
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,6">
+                <StackPanel Margin="0,0,10,0" Width="230">
+                    <TextBlock Text="Gudang Asal (Warehouse)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                    <ComboBox ItemsSource="{Binding WarehouseLookups}" SelectedItem="{Binding SelectedWarehouse}" DisplayMemberPath="DisplayLabel" Padding="4" />
+                </StackPanel>
+                <Button Content="Refresh Distribution (F5)" Command="{Binding RefreshCommand}" Padding="12,6" VerticalAlignment="Bottom" />
+                <TextBlock Text="{Binding StatusMessage}" VerticalAlignment="Bottom" Margin="12,0,0,4" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" />
+            </StackPanel>
+        </StackPanel>
+
+        <TabControl Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}">
+            <TabItem Header="1. Armada (Vehicles) &amp; Rute">
+                <Grid Margin="10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="12" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+
+                    <DockPanel Grid.Column="0">
+                        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                            <TextBlock Text="Armada Pengiriman" FontWeight="Bold" Margin="0,0,0,6" />
+                            <WrapPanel>
+                                <StackPanel Margin="0,0,8,6" Width="125">
+                                    <TextBlock Text="No. Polisi *" FontSize="11" />
+                                    <TextBox Text="{Binding NewPlateNumber, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,8,6" Width="130">
+                                    <TextBlock Text="Tipe Armada *" FontSize="11" />
+                                    <TextBox Text="{Binding NewVehicleType, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,8,6" Width="90">
+                                    <TextBlock Text="Max Kg" FontSize="11" />
+                                    <TextBox Text="{Binding NewMaxWeightKg, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,8,6" Width="80">
+                                    <TextBlock Text="Max m³" FontSize="11" />
+                                    <TextBox Text="{Binding NewMaxVolumeM3, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                                </StackPanel>
+                                <Button Content="+ Tambah Armada" Command="{Binding CreateVehicleCommand}" Padding="10,6" VerticalAlignment="Bottom" Margin="0,0,0,6" />
+                            </WrapPanel>
+                        </StackPanel>
+                        <DataGrid ItemsSource="{Binding Vehicles}" SelectedItem="{Binding SelectedVehicle}" AutoGenerateColumns="False" IsReadOnly="True"
+                                  Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Plat" Binding="{Binding PlateNumber}" Width="115" />
+                                <DataGridTextColumn Header="Tipe" Binding="{Binding VehicleType}" Width="*" />
+                                <DataGridTextColumn Header="Max Kg" Binding="{Binding MaxWeightKg, StringFormat=N0}" Width="85" />
+                                <DataGridTextColumn Header="Max m³" Binding="{Binding MaxVolumeM3, StringFormat=N1}" Width="75" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </DockPanel>
+
+                    <DockPanel Grid.Column="2">
+                        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                            <TextBlock Text="Rute Distribusi" FontWeight="Bold" Margin="0,0,0,6" />
+                            <WrapPanel>
+                                <StackPanel Margin="0,0,8,6" Width="115">
+                                    <TextBlock Text="Kode Rute *" FontSize="11" />
+                                    <TextBox Text="{Binding NewRouteCode, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,8,6" Width="165">
+                                    <TextBlock Text="Nama Rute *" FontSize="11" />
+                                    <TextBox Text="{Binding NewRouteName, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                                </StackPanel>
+                                <StackPanel Margin="0,0,8,6" Width="110">
+                                    <TextBlock Text="Wilayah" FontSize="11" />
+                                    <TextBox Text="{Binding NewRouteTerritory, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                                </StackPanel>
+                                <Button Content="+ Tambah Rute" Command="{Binding CreateRouteCommand}" Padding="10,6" VerticalAlignment="Bottom" Margin="0,0,0,6" />
+                            </WrapPanel>
+                        </StackPanel>
+                        <DataGrid ItemsSource="{Binding Routes}" SelectedItem="{Binding SelectedRoute}" AutoGenerateColumns="False" IsReadOnly="True"
+                                  Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Kode" Binding="{Binding Code}" Width="110" />
+                                <DataGridTextColumn Header="Nama Rute" Binding="{Binding Name}" Width="*" />
+                                <DataGridTextColumn Header="Wilayah" Binding="{Binding TerritoryCode}" Width="110" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                    </DockPanel>
+                </Grid>
+            </TabItem>
+
+            <TabItem Header="2. Dispatch Manifest &amp; Proof of Delivery (POD)">
+                <DockPanel Margin="10">
+                    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                        <WrapPanel Margin="0,0,0,8">
+                            <StackPanel Margin="0,0,10,6" Width="230">
+                                <TextBlock Text="Armada" FontSize="11" />
+                                <ComboBox ItemsSource="{Binding Vehicles}" SelectedItem="{Binding SelectedVehicle}" DisplayMemberPath="DisplayLabel" Padding="4" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,10,6" Width="200">
+                                <TextBlock Text="Rute" FontSize="11" />
+                                <ComboBox ItemsSource="{Binding Routes}" SelectedItem="{Binding SelectedRoute}" DisplayMemberPath="DisplayLabel" Padding="4" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,10,6" Width="145">
+                                <TextBlock Text="Nama Driver *" FontSize="11" />
+                                <TextBox Text="{Binding DriverName, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,10,6" Width="165">
+                                <TextBlock Text="Tujuan / Customer *" FontSize="11" />
+                                <TextBox Text="{Binding StopCustomerName, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,10,6" Width="85">
+                                <TextBlock Text="Berat (Kg)" FontSize="11" />
+                                <TextBox Text="{Binding StopWeightKg, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,10,6" Width="85">
+                                <TextBlock Text="Vol (m³)" FontSize="11" />
+                                <TextBox Text="{Binding StopVolumeM3, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                            </StackPanel>
+                            <Button Content="+ Dispatch Manifest" Command="{Binding CreateManifestCommand}" Padding="12,6" VerticalAlignment="Bottom" Margin="0,0,0,6" FontWeight="SemiBold" />
+                        </WrapPanel>
+
+                        <WrapPanel>
+                            <StackPanel Margin="0,0,10,6" Width="140">
+                                <TextBlock Text="Status POD" FontSize="11" />
+                                <ComboBox ItemsSource="{Binding PodStatuses}" SelectedItem="{Binding SelectedPodStatus}" Padding="4" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,10,6" Width="180">
+                                <TextBlock Text="Nama Penerima" FontSize="11" />
+                                <TextBox Text="{Binding PodRecipientName, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,10,6" Width="220">
+                                <TextBlock Text="Alasan Tolak / Gagal (Jika Ada)" FontSize="11" />
+                                <TextBox Text="{Binding PodRejectionReason, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                            </StackPanel>
+                            <Button Content="Catat POD untuk Manifest Terpilih" Command="{Binding RecordPodCommand}" Padding="12,6" VerticalAlignment="Bottom" Margin="0,0,0,6" />
+                        </WrapPanel>
+                    </StackPanel>
+
+                    <DataGrid ItemsSource="{Binding Manifests}" SelectedItem="{Binding SelectedManifest}" AutoGenerateColumns="False" IsReadOnly="True"
+                              Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="No. Manifest" Binding="{Binding ManifestNumber}" Width="150" />
+                            <DataGridTextColumn Header="Driver" Binding="{Binding DriverName}" Width="150" />
+                            <DataGridTextColumn Header="Stops" Binding="{Binding StopCount}" Width="70" />
+                            <DataGridTextColumn Header="Berat (Kg)" Binding="{Binding TotalWeightKg, StringFormat=N1}" Width="100" />
+                            <DataGridTextColumn Header="Volume (m³)" Binding="{Binding TotalVolumeM3, StringFormat=N2}" Width="100" />
+                            <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="*" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+        </TabControl>
+    </DockPanel>
 </UserControl>

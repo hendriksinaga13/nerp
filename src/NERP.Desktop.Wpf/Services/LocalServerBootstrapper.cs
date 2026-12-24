@@ -7,12 +7,15 @@ using System.Text.Json;
 namespace NERP.Desktop.Wpf.Services;
 
 /// <summary>
-/// Automatically starts the bundled local NERP.Api.exe in All-in-One installations when
-/// localhost:8080 is not yet responding — requires zero Admin rights and avoids Windows Service
-/// Error 1053 so First-Run Setup Wizard appears immediately on first launch.
+/// Automatically starts the bundled local NERP.Api.exe in All-in-One installations bound
+/// strictly to loopback (127.0.0.1) and cleanly shuts down the spawned server on exit
+/// (BUG-P1-37 — zero LAN exposure, zero orphan API processes).
 /// </summary>
 public static class LocalServerBootstrapper
 {
+    private static readonly object ProcessLock = new();
+    private static Process? _spawnedProcess;
+
     public static async Task EnsureLocalServerRunningAsync(string serverUrl, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(serverUrl)) return;
@@ -34,7 +37,7 @@ public static class LocalServerBootstrapper
         var psi = new ProcessStartInfo
         {
             FileName = apiExe,
-            Arguments = $"--urls http://0.0.0.0:{port}",
+            Arguments = $"--urls http://127.0.0.1:{port}",
             WorkingDirectory = Path.GetDirectoryName(apiExe)!,
             UseShellExecute = false,
             CreateNoWindow = true,
@@ -43,7 +46,11 @@ public static class LocalServerBootstrapper
 
         try
         {
-            Process.Start(psi);
+            var proc = Process.Start(psi);
+            lock (ProcessLock)
+            {
+                _spawnedProcess = proc;
+            }
         }
         catch
         {
@@ -55,6 +62,35 @@ public static class LocalServerBootstrapper
         {
             await Task.Delay(500, ct);
             if (await IsReadyAsync(uri, ct)) return;
+        }
+    }
+
+    public static void ShutdownLocalServer()
+    {
+        Process? proc;
+        lock (ProcessLock)
+        {
+            proc = _spawnedProcess;
+            _spawnedProcess = null;
+        }
+
+        if (proc is null) return;
+
+        try
+        {
+            if (!proc.HasExited)
+            {
+                proc.Kill(entireProcessTree: true);
+                proc.WaitForExit(3000);
+            }
+        }
+        catch
+        {
+            // Best-effort cleanup during application exit
+        }
+        finally
+        {
+            proc.Dispose();
         }
     }
 

@@ -28,7 +28,8 @@ public sealed record MeProfileDto(
     Guid UserId,
     string Username,
     Guid DeviceId,
-    IReadOnlyList<string> Permissions);
+    IReadOnlyList<string> Permissions,
+    bool MustChangePassword = false);
 
 public sealed record ProductSummaryDto(
     Guid Id,
@@ -36,7 +37,43 @@ public sealed record ProductSummaryDto(
     string Name,
     string? Barcode,
     decimal StandardPrice,
-    long Version);
+    long Version,
+    Guid BaseUomId = default);
+
+public sealed record CustomerSummaryDto(
+    Guid Id,
+    string Code,
+    string Name,
+    decimal CreditLimitAmount,
+    string CurrencyCode,
+    int PaymentTermsDays)
+{
+    public string DisplayLabel => string.IsNullOrWhiteSpace(Code) ? Name : $"{Code} — {Name}";
+}
+
+public sealed record SupplierSummaryDto(
+    Guid Id,
+    string Code,
+    string Name,
+    string CurrencyCode,
+    int PaymentTermsDays)
+{
+    public string DisplayLabel => string.IsNullOrWhiteSpace(Code) ? Name : $"{Code} — {Name}";
+}
+
+public sealed record TaxRuleDto(
+    Guid Id,
+    string Code,
+    string Name,
+    string TaxType,
+    decimal RatePercent,
+    decimal DppFactorNumerator,
+    decimal DppFactorDenominator,
+    DateTimeOffset EffectiveFromUtc,
+    bool IsActive)
+{
+    public string DisplayLabel => $"{Code} — {Name} ({RatePercent:0.##}%)";
+}
 
 public sealed record TaxInvoiceDto(
     Guid Id,
@@ -58,7 +95,13 @@ public sealed record InventoryBalanceDto(
     decimal OnHandQty,
     decimal ReservedQty,
     decimal AvailableQty,
-    decimal AverageUnitCost);
+    decimal AverageUnitCost,
+    string WarehouseLabel = "",
+    string ProductLabel = "")
+{
+    public string WarehouseDisplay => string.IsNullOrWhiteSpace(WarehouseLabel) ? WarehouseId.ToString("N")[..8].ToUpperInvariant() : WarehouseLabel;
+    public string ProductDisplay => string.IsNullOrWhiteSpace(ProductLabel) ? ProductId.ToString("N")[..8].ToUpperInvariant() : ProductLabel;
+}
 
 public sealed record PurchaseOrderSummaryDto(
     Guid Id,
@@ -66,7 +109,11 @@ public sealed record PurchaseOrderSummaryDto(
     Guid SupplierId,
     string CurrencyCode,
     decimal TotalAmount,
-    string Status);
+    string Status,
+    string SupplierLabel = "")
+{
+    public string SupplierDisplay => string.IsNullOrWhiteSpace(SupplierLabel) ? SupplierId.ToString("N")[..8].ToUpperInvariant() : SupplierLabel;
+}
 
 public sealed record SalesOrderSummaryDto(
     Guid Id,
@@ -74,7 +121,11 @@ public sealed record SalesOrderSummaryDto(
     Guid CustomerId,
     string CurrencyCode,
     decimal TotalAmount,
-    string Status);
+    string Status,
+    string CustomerLabel = "")
+{
+    public string CustomerDisplay => string.IsNullOrWhiteSpace(CustomerLabel) ? CustomerId.ToString("N")[..8].ToUpperInvariant() : CustomerLabel;
+}
 
 public sealed record TrialBalanceRowDto(
     Guid AccountId,
@@ -88,6 +139,17 @@ public sealed record TrialBalanceReportDto(
     decimal TotalCredit,
     bool IsBalanced,
     IReadOnlyList<TrialBalanceRowDto> Lines);
+
+public sealed record FiscalPeriodDto(
+    Guid Id,
+    Guid LegalEntityId,
+    string Code,
+    DateTimeOffset StartDateUtc,
+    DateTimeOffset EndDateUtc,
+    string Status)
+{
+    public string DisplayLabel => $"{Code} ({Status})";
+}
 
 public sealed record LookupItemDto(Guid Id, string Code, string Name)
 {
@@ -108,6 +170,12 @@ public sealed record SfaConflictDto(
     string Reason,
     string Status);
 
+public sealed record BiAgingBucketInput(
+    decimal Bucket0To30,
+    decimal Bucket31To60,
+    decimal Bucket61To90,
+    decimal BucketOver90);
+
 public sealed record ExecutiveKpiSnapshotDto(
     decimal SalesRevenue,
     decimal CostOfGoodsSold,
@@ -115,6 +183,110 @@ public sealed record ExecutiveKpiSnapshotDto(
     decimal GrossMarginPercent,
     string ReportCode,
     string ContentSha256);
+
+public sealed record BiReportLineageDto(
+    Guid Id,
+    string ReportCode,
+    string ScopeSummary,
+    string ContentSha256,
+    int SourceRowCount,
+    DateTimeOffset GeneratedAtUtc);
+
+public sealed record WmsBinDto(
+    Guid Id,
+    Guid WarehouseId,
+    string ZoneCode,
+    string BinCode,
+    string BinType,
+    bool IsActive)
+{
+    public string DisplayLabel => $"{ZoneCode}/{BinCode} ({BinType})";
+}
+
+public sealed record WmsPutawayTaskDto(
+    Guid Id,
+    Guid WarehouseId,
+    Guid TargetBinId,
+    string TargetBinCode,
+    Guid ProductId,
+    string LotNo,
+    decimal Qty,
+    string Status);
+
+public sealed record WmsPickTaskDto(
+    Guid Id,
+    Guid WarehouseId,
+    string SourceDocId,
+    Guid ProductId,
+    decimal RequestedQty,
+    string Status,
+    IReadOnlyList<string> AllocatedBinCodes)
+{
+    public string AllocatedSummary => AllocatedBinCodes.Count == 0 ? "-" : string.Join(", ", AllocatedBinCodes);
+}
+
+public sealed record WmsBinStockDto(
+    Guid BinId,
+    string BinCode,
+    Guid ProductId,
+    string LotNo,
+    DateOnly? ExpiryDate,
+    decimal QtyOnHand);
+
+public sealed record DistributionVehicleDto(
+    Guid Id,
+    string PlateNumber,
+    string VehicleType,
+    decimal MaxWeightKg,
+    decimal MaxVolumeM3,
+    bool IsActive)
+{
+    public string DisplayLabel => $"{PlateNumber} — {VehicleType} ({MaxWeightKg:N0}kg / {MaxVolumeM3:0.##}m³)";
+}
+
+public sealed record DistributionRouteDto(
+    Guid Id,
+    string Code,
+    string Name,
+    string? TerritoryCode,
+    bool IsActive)
+{
+    public string DisplayLabel => string.IsNullOrWhiteSpace(Code) ? Name : $"{Code} — {Name}";
+}
+
+public sealed record DistributionManifestDto(
+    Guid Id,
+    Guid WarehouseId,
+    Guid VehicleId,
+    Guid RouteId,
+    string ManifestNumber,
+    string DriverName,
+    decimal TotalWeightKg,
+    decimal TotalVolumeM3,
+    string Status,
+    int StopCount,
+    Guid FirstDeliveryOrderId,
+    DateTimeOffset DispatchedAtUtc);
+
+public sealed record IamUserDto(
+    Guid Id,
+    string Username,
+    string Email,
+    bool IsActive,
+    bool MustChangePassword,
+    DateTimeOffset CreatedAtUtc);
+
+public sealed record IamDeviceDto(
+    Guid Id,
+    Guid UserId,
+    string DeviceKey,
+    string DeviceName,
+    bool IsRevoked,
+    string? RevokedReason,
+    DateTimeOffset LastSeenUtc)
+{
+    public string StatusLabel => IsRevoked ? $"Revoked ({RevokedReason})" : "Active";
+}
 
 public sealed record AuditLogRowDto(
     Guid Id,
@@ -207,9 +379,9 @@ public sealed class NerpDesktopApiClient
                 return new ApiCallResult<bool>(false, false, await ReadProblemAsync(resp, ct));
 
             var root = await resp.Content.ReadFromJsonAsync<JsonElement>(JsonOptions, ct);
-            return ApiCallResult<bool>.Ok(root.GetProperty("isInitialized").GetBoolean());
+            return ApiCallResult<bool>.Ok(root.TryGetProperty("isInitialized", out var init) && init.GetBoolean());
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException)
         {
             return ApiCallResult<bool>.Fail(0, "SETUP_STATUS_FAILED", ex.Message);
         }
@@ -223,24 +395,33 @@ public sealed class NerpDesktopApiClient
         string adminPassword,
         CancellationToken ct = default)
     {
-        using var resp = await _http.PostAsJsonAsync(BuildUri("/api/v1/setup/bootstrap"), new
+        try
         {
-            companyCode,
-            companyName,
-            adminUsername,
-            adminEmail,
-            adminPassword
-        }, ct);
+            using var resp = await _http.PostAsJsonAsync(BuildUri("/api/v1/setup/bootstrap"), new
+            {
+                companyCode,
+                companyName,
+                adminUsername,
+                adminEmail,
+                adminPassword
+            }, ct);
 
-        if (!resp.IsSuccessStatusCode)
+            if (!resp.IsSuccessStatusCode)
+            {
+                var prob = await ReadProblemAsync(resp, ct);
+                ApiProblemOccurred?.Invoke(this, prob);
+                return new ApiCallResult<JsonElement>(false, default, prob);
+            }
+
+            var json = await resp.Content.ReadFromJsonAsync<JsonElement>(JsonOptions, ct);
+            return ApiCallResult<JsonElement>.Ok(json);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException)
         {
-            var prob = await ReadProblemAsync(resp, ct);
+            var prob = new ApiProblem(0, "SETUP_REQUEST_FAILED", ex.Message, string.Empty);
             ApiProblemOccurred?.Invoke(this, prob);
             return new ApiCallResult<JsonElement>(false, default, prob);
         }
-
-        var json = await resp.Content.ReadFromJsonAsync<JsonElement>(JsonOptions, ct);
-        return ApiCallResult<JsonElement>.Ok(json);
     }
 
     public async Task<ApiCallResult<AuthSessionDto>> LoginAsync(
@@ -251,47 +432,60 @@ public sealed class NerpDesktopApiClient
         string deviceName,
         CancellationToken ct = default)
     {
-        using var resp = await _http.PostAsJsonAsync(BuildUri("/api/v1/auth/login"), new
+        try
         {
-            tenantCode,
-            username,
-            password,
-            deviceKey,
-            deviceName
-        }, ct);
+            using var resp = await _http.PostAsJsonAsync(BuildUri("/api/v1/auth/login"), new
+            {
+                tenantCode,
+                username,
+                password,
+                deviceKey,
+                deviceName
+            }, ct);
 
-        if (!resp.IsSuccessStatusCode)
+            if (!resp.IsSuccessStatusCode)
+            {
+                var problem = await ReadProblemAsync(resp, ct);
+                ApiProblemOccurred?.Invoke(this, problem);
+                return new ApiCallResult<AuthSessionDto>(false, null, problem);
+            }
+
+            var json = await resp.Content.ReadFromJsonAsync<JsonElement>(JsonOptions, ct);
+            var accessToken = json.GetProperty("accessToken").GetString()!;
+            var refreshToken = json.GetProperty("refreshToken").GetString()!;
+            var tenantId = json.GetProperty("tenantId").GetGuid();
+            var userId = json.GetProperty("userId").GetGuid();
+            var deviceId = json.GetProperty("deviceId").GetGuid();
+            var perms = json.TryGetProperty("permissions", out var pEl) && pEl.ValueKind == JsonValueKind.Array
+                ? pEl.EnumerateArray().Select(x => x.GetString() ?? string.Empty).Where(x => x.Length > 0).ToArray()
+                : Array.Empty<string>();
+
+            _tokenStore.Save(new StoredSessionTokens(accessToken, refreshToken, tenantId, userId, deviceId, username));
+
+            if (perms.Length == 0)
+            {
+                var me = await GetMeAsync(ct);
+                if (me.IsSuccess && me.Value is not null)
+                    perms = me.Value.Permissions.ToArray();
+            }
+
+            return ApiCallResult<AuthSessionDto>.Ok(new AuthSessionDto(accessToken, refreshToken, tenantId, userId, deviceId, username, perms));
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException or KeyNotFoundException)
         {
-            var problem = await ReadProblemAsync(resp, ct);
+            var problem = new ApiProblem(0, "LOGIN_CONNECTION_FAILED", ex.Message, string.Empty);
             ApiProblemOccurred?.Invoke(this, problem);
             return new ApiCallResult<AuthSessionDto>(false, null, problem);
         }
-
-        var json = await resp.Content.ReadFromJsonAsync<JsonElement>(JsonOptions, ct);
-        var accessToken = json.GetProperty("accessToken").GetString()!;
-        var refreshToken = json.GetProperty("refreshToken").GetString()!;
-        var tenantId = json.GetProperty("tenantId").GetGuid();
-        var userId = json.GetProperty("userId").GetGuid();
-        var deviceId = json.GetProperty("deviceId").GetGuid();
-        var perms = json.TryGetProperty("permissions", out var pEl) && pEl.ValueKind == JsonValueKind.Array
-            ? pEl.EnumerateArray().Select(x => x.GetString() ?? string.Empty).Where(x => x.Length > 0).ToArray()
-            : Array.Empty<string>();
-
-        _tokenStore.Save(new StoredSessionTokens(accessToken, refreshToken, tenantId, userId, deviceId, username));
-
-        if (perms.Length == 0)
-        {
-            var me = await GetMeAsync(ct);
-            if (me.IsSuccess && me.Value is not null)
-                perms = me.Value.Permissions.ToArray();
-        }
-
-        return ApiCallResult<AuthSessionDto>.Ok(new AuthSessionDto(accessToken, refreshToken, tenantId, userId, deviceId, username, perms));
     }
 
-    public Task<ApiCallResult<MeProfileDto>> GetMeAsync(CancellationToken ct = default) =>
-        SendAuthenticatedAsync<MeProfileDto>(HttpMethod.Get, "/api/v1/auth/me", null, ct);
+    public Task<ApiCallResult<MeProfileDto>> GetMeAsync(CancellationToken ct = default, bool suppressProblemBanner = false) =>
+        SendAuthenticatedAsync<MeProfileDto>(HttpMethod.Get, "/api/v1/auth/me", null, ct, suppressProblemBanner);
 
+    public Task<ApiCallResult<JsonElement>> ChangePasswordAsync(string currentPassword, string newPassword, CancellationToken ct = default) =>
+        SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, "/api/v1/auth/change-password", new { currentPassword, newPassword }, ct);
+
+    // --- Master Data ---
     public async Task<ApiCallResult<IReadOnlyList<ProductSummaryDto>>> ListProductsAsync(CancellationToken ct = default)
     {
         var res = await SendAuthenticatedAsync<JsonElement>(HttpMethod.Get, "/api/v1/masterdata/products", null, ct);
@@ -308,17 +502,80 @@ public sealed class NerpDesktopApiClient
         {
             foreach (var el in arr.EnumerateArray())
             {
+                var baseUomId = el.TryGetProperty("baseUomId", out var bu) && bu.ValueKind == JsonValueKind.String && Guid.TryParse(bu.GetString(), out var parsedUom)
+                    ? parsedUom
+                    : Guid.Empty;
+
                 items.Add(new ProductSummaryDto(
                     el.GetProperty("id").GetGuid(),
                     el.GetProperty("sku").GetString() ?? string.Empty,
                     el.GetProperty("name").GetString() ?? string.Empty,
                     el.TryGetProperty("barcode", out var bc) && bc.ValueKind == JsonValueKind.String ? bc.GetString() : null,
                     el.TryGetProperty("standardPrice", out var sp) && sp.ValueKind == JsonValueKind.Number ? sp.GetDecimal() : 0m,
-                    el.TryGetProperty("version", out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt64() : 1));
+                    el.TryGetProperty("version", out var v) && v.ValueKind == JsonValueKind.Number ? v.GetInt64() : 0L,
+                    baseUomId));
             }
         }
 
         return ApiCallResult<IReadOnlyList<ProductSummaryDto>>.Ok(items);
+    }
+
+    public async Task<ApiCallResult<IReadOnlyList<CustomerSummaryDto>>> ListCustomersDetailedAsync(CancellationToken ct = default)
+    {
+        var res = await SendAuthenticatedAsync<JsonElement>(HttpMethod.Get, "/api/v1/masterdata/customers", null, ct);
+        if (!res.IsSuccess) return new ApiCallResult<IReadOnlyList<CustomerSummaryDto>>(false, null, res.Problem);
+
+        var items = new List<CustomerSummaryDto>();
+        if (res.Value.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var el in res.Value.EnumerateArray())
+            {
+                decimal creditAmt = 0m;
+                string currency = "IDR";
+                if (el.TryGetProperty("creditLimit", out var cl))
+                {
+                    if (cl.ValueKind == JsonValueKind.Object)
+                    {
+                        if (cl.TryGetProperty("amount", out var a) && a.ValueKind == JsonValueKind.Number) creditAmt = a.GetDecimal();
+                        if (cl.TryGetProperty("currencyCode", out var c) && c.ValueKind == JsonValueKind.String) currency = c.GetString() ?? "IDR";
+                    }
+                    else if (cl.ValueKind == JsonValueKind.Number)
+                    {
+                        creditAmt = cl.GetDecimal();
+                    }
+                }
+
+                items.Add(new CustomerSummaryDto(
+                    el.GetProperty("id").GetGuid(),
+                    el.TryGetProperty("code", out var cd) ? cd.GetString() ?? string.Empty : string.Empty,
+                    el.TryGetProperty("name", out var nm) ? nm.GetString() ?? string.Empty : string.Empty,
+                    creditAmt,
+                    currency,
+                    el.TryGetProperty("paymentTermsDays", out var pt) && pt.ValueKind == JsonValueKind.Number ? pt.GetInt32() : 0));
+            }
+        }
+        return ApiCallResult<IReadOnlyList<CustomerSummaryDto>>.Ok(items);
+    }
+
+    public async Task<ApiCallResult<IReadOnlyList<SupplierSummaryDto>>> ListSuppliersDetailedAsync(CancellationToken ct = default)
+    {
+        var res = await SendAuthenticatedAsync<JsonElement>(HttpMethod.Get, "/api/v1/masterdata/suppliers", null, ct);
+        if (!res.IsSuccess) return new ApiCallResult<IReadOnlyList<SupplierSummaryDto>>(false, null, res.Problem);
+
+        var items = new List<SupplierSummaryDto>();
+        if (res.Value.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var el in res.Value.EnumerateArray())
+            {
+                items.Add(new SupplierSummaryDto(
+                    el.GetProperty("id").GetGuid(),
+                    el.TryGetProperty("code", out var cd) ? cd.GetString() ?? string.Empty : string.Empty,
+                    el.TryGetProperty("name", out var nm) ? nm.GetString() ?? string.Empty : string.Empty,
+                    el.TryGetProperty("currencyCode", out var cc) ? cc.GetString() ?? "IDR" : "IDR",
+                    el.TryGetProperty("paymentTermsDays", out var pt) && pt.ValueKind == JsonValueKind.Number ? pt.GetInt32() : 0));
+            }
+        }
+        return ApiCallResult<IReadOnlyList<SupplierSummaryDto>>.Ok(items);
     }
 
     public Task<ApiCallResult<JsonElement>> CreateUomAsync(string code, string name, CancellationToken ct = default) =>
@@ -342,14 +599,84 @@ public sealed class NerpDesktopApiClient
         {
             sku,
             name,
-            baseUomId,
             categoryId,
             brandId,
-            primaryBarcode = barcode,
-            trackLot = false,
-            trackSerial = false,
-            trackExpiry = false
+            baseUomId,
+            trackingMode = 0,
+            taxClassCode = "STANDARD",
+            barcode = string.IsNullOrWhiteSpace(barcode) ? null : barcode.Trim()
         }, ct);
+
+    public Task<ApiCallResult<JsonElement>> CreateCustomerAsync(
+        string code, string name, decimal creditLimit, int paymentTermsDays, CancellationToken ct = default) =>
+        SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, "/api/v1/masterdata/customers", new
+        {
+            code,
+            name,
+            taxId = (string?)null,
+            territoryCode = (string?)null,
+            creditLimitAmount = creditLimit,
+            currencyCode = "IDR",
+            paymentTermsDays
+        }, ct);
+
+    public Task<ApiCallResult<JsonElement>> CreateSupplierAsync(
+        string code, string name, int paymentTermsDays, CancellationToken ct = default) =>
+        SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, "/api/v1/masterdata/suppliers", new
+        {
+            code,
+            name,
+            taxId = (string?)null,
+            currencyCode = "IDR",
+            paymentTermsDays
+        }, ct);
+
+    public Task<ApiCallResult<JsonElement>> CreatePriceListAsync(
+        string code, string name, string currencyCode = "IDR", bool isDefault = true, CancellationToken ct = default) =>
+        SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, "/api/v1/masterdata/price-lists", new
+        {
+            code,
+            name,
+            currencyCode,
+            isDefault
+        }, ct);
+
+    public Task<ApiCallResult<JsonElement>> AddPriceListItemAsync(
+        Guid priceListId, Guid productId, decimal unitPrice, CancellationToken ct = default, Guid? uomId = null) =>
+        SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, $"/api/v1/masterdata/price-lists/{priceListId}/items", new
+        {
+            productId,
+            uomId = uomId ?? Guid.Empty,
+            unitPrice,
+            validFromUtc = DateTimeOffset.UtcNow.AddMinutes(-5),
+            validToUtc = DateTimeOffset.UtcNow.AddYears(5)
+        }, ct);
+
+    // --- Indonesia Tax & Coretax ---
+    public async Task<ApiCallResult<IReadOnlyList<TaxRuleDto>>> ListTaxRulesAsync(CancellationToken ct = default)
+    {
+        var res = await SendAuthenticatedAsync<JsonElement>(HttpMethod.Get, "/api/v1/tax/rules", null, ct);
+        if (!res.IsSuccess) return new ApiCallResult<IReadOnlyList<TaxRuleDto>>(false, null, res.Problem);
+
+        var items = new List<TaxRuleDto>();
+        if (res.Value.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var el in res.Value.EnumerateArray())
+            {
+                items.Add(new TaxRuleDto(
+                    el.GetProperty("id").GetGuid(),
+                    el.TryGetProperty("code", out var cd) ? cd.GetString() ?? string.Empty : string.Empty,
+                    el.TryGetProperty("name", out var nm) ? nm.GetString() ?? string.Empty : string.Empty,
+                    el.TryGetProperty("taxType", out var tt) ? MapTaxRuleType(tt) : "PpnStandard",
+                    el.TryGetProperty("ratePercent", out var rp) ? rp.GetDecimal() : 0m,
+                    el.TryGetProperty("dppFactorNumerator", out var dn) ? dn.GetDecimal() : 1m,
+                    el.TryGetProperty("dppFactorDenominator", out var dd) ? dd.GetDecimal() : 1m,
+                    el.TryGetProperty("effectiveFromUtc", out var ef) ? ef.GetDateTimeOffset() : DateTimeOffset.UtcNow,
+                    !el.TryGetProperty("isActive", out var act) || act.GetBoolean()));
+            }
+        }
+        return ApiCallResult<IReadOnlyList<TaxRuleDto>>.Ok(items);
+    }
 
     public Task<ApiCallResult<JsonElement>> CreateTaxRuleAsync(
         string code,
@@ -372,6 +699,12 @@ public sealed class NerpDesktopApiClient
             effectiveFromUtc,
             effectiveToUtc
         }, ct);
+
+    public async Task<ApiCallResult<IReadOnlyList<TaxInvoiceDto>>> ListTaxInvoicesAsync(CancellationToken ct = default)
+    {
+        var res = await SendAuthenticatedAsync<IReadOnlyList<TaxInvoiceDto>>(HttpMethod.Get, "/api/v1/tax/faktur-pajak", null, ct);
+        return res;
+    }
 
     public Task<ApiCallResult<TaxInvoiceDto>> IssueFakturPajakAsync(
         string nsfpNumber,
@@ -401,6 +734,10 @@ public sealed class NerpDesktopApiClient
     public Task<ApiCallResult<string>> ExportCoretaxXmlAsync(CancellationToken ct = default) =>
         SendAuthenticatedTextAsync("/api/v1/tax/faktur-pajak/export/coretax.xml", ct);
 
+    // --- Sales O2C & Approvals ---
+    public Task<ApiCallResult<JsonElement>> ApproveSalesDiscountAsync(Guid salesOrderId, CancellationToken ct = default) =>
+        SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, $"/api/v1/sales/orders/{salesOrderId}/approve-discount", new { }, ct);
+
     public Task<ApiCallResult<JsonElement>> ReleaseCreditHoldAsync(Guid salesOrderId, string reason, CancellationToken ct = default) =>
         SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, $"/api/v1/sales/orders/{salesOrderId}/release-credit-hold", new { reason }, ct);
 
@@ -417,8 +754,8 @@ public sealed class NerpDesktopApiClient
             qty,
             unitCost,
             currencyCode,
-            sourceDocumentType = "WPF_RECEIPT",
-            sourceDocumentNo = $"RCV-{DateTimeOffset.UtcNow:yyyyMMddHHmmss}",
+            sourceDocType = "WPF_RECEIPT",
+            sourceDocId = $"RCV-{DateTimeOffset.UtcNow:yyyyMMddHHmmss}",
             idempotencyKey = idempotencyKey ?? Guid.NewGuid().ToString("N")
         }, ct);
 
@@ -437,14 +774,20 @@ public sealed class NerpDesktopApiClient
         {
             foreach (var el in res.Value.EnumerateArray())
             {
+                decimal avgCost = 0m;
+                if (el.TryGetProperty("avgUnitCost", out var c1) && c1.ValueKind == JsonValueKind.Number)
+                    avgCost = c1.GetDecimal();
+                else if (el.TryGetProperty("averageUnitCost", out var c2) && c2.ValueKind == JsonValueKind.Number)
+                    avgCost = c2.GetDecimal();
+
                 items.Add(new InventoryBalanceDto(
                     el.GetProperty("warehouseId").GetGuid(),
                     el.GetProperty("productId").GetGuid(),
                     el.TryGetProperty("lotNo", out var lot) && lot.ValueKind == JsonValueKind.String ? lot.GetString() : null,
                     el.GetProperty("onHandQty").GetDecimal(),
-                    el.TryGetProperty("reservedQty", out var r) ? r.GetDecimal() : 0m,
-                    el.TryGetProperty("availableQty", out var a) ? a.GetDecimal() : el.GetProperty("onHandQty").GetDecimal(),
-                    el.TryGetProperty("averageUnitCost", out var c) ? c.GetDecimal() : 0m));
+                    el.TryGetProperty("reservedQty", out var r) && r.ValueKind == JsonValueKind.Number ? r.GetDecimal() : 0m,
+                    el.TryGetProperty("availableQty", out var a) && a.ValueKind == JsonValueKind.Number ? a.GetDecimal() : el.GetProperty("onHandQty").GetDecimal(),
+                    avgCost));
             }
         }
         return ApiCallResult<IReadOnlyList<InventoryBalanceDto>>.Ok(items);
@@ -484,7 +827,7 @@ public sealed class NerpDesktopApiClient
                     el.GetProperty("supplierId").GetGuid(),
                     el.TryGetProperty("currencyCode", out var cc) ? cc.GetString() ?? "IDR" : "IDR",
                     el.TryGetProperty("totalAmount", out var ta) ? ta.GetDecimal() : 0m,
-                    el.TryGetProperty("status", out var st) ? st.ToString() : ""));
+                    el.TryGetProperty("status", out var st) ? MapPurchaseOrderStatus(st) : ""));
             }
         }
         return ApiCallResult<IReadOnlyList<PurchaseOrderSummaryDto>>.Ok(list);
@@ -520,7 +863,7 @@ public sealed class NerpDesktopApiClient
                     el.GetProperty("customerId").GetGuid(),
                     el.TryGetProperty("currencyCode", out var cc) ? cc.GetString() ?? "IDR" : "IDR",
                     el.TryGetProperty("totalAmount", out var ta) ? ta.GetDecimal() : 0m,
-                    el.TryGetProperty("status", out var st) ? st.ToString() : ""));
+                    el.TryGetProperty("status", out var st) ? MapSalesOrderStatus(st) : ""));
             }
         }
         return ApiCallResult<IReadOnlyList<SalesOrderSummaryDto>>.Ok(list);
@@ -572,6 +915,269 @@ public sealed class NerpDesktopApiClient
             rows));
     }
 
+    public async Task<ApiCallResult<IReadOnlyList<FiscalPeriodDto>>> ListFiscalPeriodsAsync(Guid legalEntityId, CancellationToken ct = default)
+    {
+        var res = await SendAuthenticatedAsync<JsonElement>(HttpMethod.Get, $"/api/v1/finance/periods?legalEntityId={legalEntityId}", null, ct);
+        if (!res.IsSuccess) return new ApiCallResult<IReadOnlyList<FiscalPeriodDto>>(false, null, res.Problem);
+
+        var items = new List<FiscalPeriodDto>();
+        if (res.Value.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var el in res.Value.EnumerateArray())
+            {
+                items.Add(new FiscalPeriodDto(
+                    el.GetProperty("id").GetGuid(),
+                    el.TryGetProperty("legalEntityId", out var le) ? le.GetGuid() : legalEntityId,
+                    el.TryGetProperty("code", out var cd) ? cd.GetString() ?? "" : "",
+                    el.TryGetProperty("startDateUtc", out var sd) ? sd.GetDateTimeOffset() : DateTimeOffset.MinValue,
+                    el.TryGetProperty("endDateUtc", out var ed) ? ed.GetDateTimeOffset() : DateTimeOffset.MinValue,
+                    el.TryGetProperty("status", out var st) ? MapPeriodStatus(st) : "Open"));
+            }
+        }
+        return ApiCallResult<IReadOnlyList<FiscalPeriodDto>>.Ok(items);
+    }
+
+    // --- WMS ---
+    public async Task<ApiCallResult<IReadOnlyList<WmsBinDto>>> ListWmsBinsAsync(Guid? warehouseId = null, CancellationToken ct = default)
+    {
+        var path = warehouseId.HasValue && warehouseId.Value != Guid.Empty
+            ? $"/api/v1/wms/bins?warehouseId={warehouseId.Value}"
+            : "/api/v1/wms/bins";
+        var res = await SendAuthenticatedAsync<JsonElement>(HttpMethod.Get, path, null, ct);
+        if (!res.IsSuccess) return new ApiCallResult<IReadOnlyList<WmsBinDto>>(false, null, res.Problem);
+
+        var list = new List<WmsBinDto>();
+        if (res.Value.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var el in res.Value.EnumerateArray())
+            {
+                list.Add(new WmsBinDto(
+                    el.GetProperty("id").GetGuid(),
+                    el.GetProperty("warehouseId").GetGuid(),
+                    el.TryGetProperty("zoneCode", out var z) ? z.GetString() ?? "" : "",
+                    el.TryGetProperty("binCode", out var b) ? b.GetString() ?? "" : "",
+                    el.TryGetProperty("binType", out var bt) ? MapBinType(bt) : "Storage",
+                    !el.TryGetProperty("isActive", out var act) || act.GetBoolean()));
+            }
+        }
+        return ApiCallResult<IReadOnlyList<WmsBinDto>>.Ok(list);
+    }
+
+    public Task<ApiCallResult<JsonElement>> CreateWmsBinAsync(Guid warehouseId, string zoneCode, string binCode, int binType = 1, CancellationToken ct = default) =>
+        SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, "/api/v1/wms/bins", new { warehouseId, zoneCode, binCode, binType }, ct);
+
+    public async Task<ApiCallResult<IReadOnlyList<WmsPutawayTaskDto>>> ListWmsPutawayTasksAsync(Guid? warehouseId = null, CancellationToken ct = default)
+    {
+        var path = warehouseId.HasValue && warehouseId.Value != Guid.Empty
+            ? $"/api/v1/wms/putaway?warehouseId={warehouseId.Value}"
+            : "/api/v1/wms/putaway";
+        var res = await SendAuthenticatedAsync<JsonElement>(HttpMethod.Get, path, null, ct);
+        if (!res.IsSuccess) return new ApiCallResult<IReadOnlyList<WmsPutawayTaskDto>>(false, null, res.Problem);
+
+        var list = new List<WmsPutawayTaskDto>();
+        if (res.Value.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var el in res.Value.EnumerateArray())
+            {
+                list.Add(new WmsPutawayTaskDto(
+                    el.GetProperty("id").GetGuid(),
+                    el.GetProperty("warehouseId").GetGuid(),
+                    el.GetProperty("targetBinId").GetGuid(),
+                    el.TryGetProperty("targetBinCode", out var bc) ? bc.GetString() ?? "" : "",
+                    el.GetProperty("productId").GetGuid(),
+                    el.TryGetProperty("lotNo", out var lt) ? lt.GetString() ?? "" : "",
+                    el.TryGetProperty("qty", out var q) ? q.GetDecimal() : 0m,
+                    el.TryGetProperty("status", out var st) ? MapWmsTaskStatus(st) : "Open"));
+            }
+        }
+        return ApiCallResult<IReadOnlyList<WmsPutawayTaskDto>>.Ok(list);
+    }
+
+    public Task<ApiCallResult<JsonElement>> CreateWmsPutawayAsync(Guid warehouseId, Guid targetBinId, Guid productId, string? lotNo, DateOnly? expiryDate, decimal qty, CancellationToken ct = default) =>
+        SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, "/api/v1/wms/putaway", new { warehouseId, targetBinId, productId, lotNo, expiryDate, qty }, ct);
+
+    public Task<ApiCallResult<JsonElement>> ConfirmWmsPutawayAsync(Guid taskId, string scannedBinCode, CancellationToken ct = default) =>
+        SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, $"/api/v1/wms/putaway/{taskId}/confirm", new { scannedBinCode }, ct);
+
+    public async Task<ApiCallResult<IReadOnlyList<WmsPickTaskDto>>> ListWmsPickTasksAsync(Guid? warehouseId = null, CancellationToken ct = default)
+    {
+        var path = warehouseId.HasValue && warehouseId.Value != Guid.Empty
+            ? $"/api/v1/wms/picks?warehouseId={warehouseId.Value}"
+            : "/api/v1/wms/picks";
+        var res = await SendAuthenticatedAsync<JsonElement>(HttpMethod.Get, path, null, ct);
+        if (!res.IsSuccess) return new ApiCallResult<IReadOnlyList<WmsPickTaskDto>>(false, null, res.Problem);
+
+        var list = new List<WmsPickTaskDto>();
+        if (res.Value.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var el in res.Value.EnumerateArray())
+            {
+                var binCodes = new List<string>();
+                if (el.TryGetProperty("allocations", out var allocs) && allocs.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var a in allocs.EnumerateArray())
+                    {
+                        var bc = a.TryGetProperty("binCode", out var bcEl) ? bcEl.GetString() ?? "" : "";
+                        var lot = a.TryGetProperty("lotNo", out var ltEl) ? ltEl.GetString() ?? "" : "";
+                        if (!string.IsNullOrWhiteSpace(bc))
+                            binCodes.Add(string.IsNullOrWhiteSpace(lot) ? bc : $"{bc}|{lot}");
+                    }
+                }
+
+                list.Add(new WmsPickTaskDto(
+                    el.GetProperty("id").GetGuid(),
+                    el.GetProperty("warehouseId").GetGuid(),
+                    el.TryGetProperty("sourceDocId", out var sd) ? sd.GetString() ?? "" : "",
+                    el.GetProperty("productId").GetGuid(),
+                    el.TryGetProperty("requestedQty", out var rq) ? rq.GetDecimal() : 0m,
+                    el.TryGetProperty("status", out var st) ? MapWmsTaskStatus(st) : "Open",
+                    binCodes));
+            }
+        }
+        return ApiCallResult<IReadOnlyList<WmsPickTaskDto>>.Ok(list);
+    }
+
+    public Task<ApiCallResult<JsonElement>> CreateWmsPickAsync(Guid warehouseId, string sourceDocId, Guid productId, decimal requestedQty, CancellationToken ct = default) =>
+        SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, "/api/v1/wms/picks", new { warehouseId, sourceDocId, productId, requestedQty }, ct);
+
+    public Task<ApiCallResult<JsonElement>> ConfirmWmsPickAsync(Guid pickTaskId, IReadOnlyList<string> scannedBinCodes, CancellationToken ct = default) =>
+        SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, $"/api/v1/wms/picks/{pickTaskId}/confirm", new { scannedBinCodes }, ct);
+
+    public Task<ApiCallResult<JsonElement>> RecordWmsCycleCountAsync(Guid warehouseId, Guid binId, Guid productId, string? lotNo, decimal countedQty, CancellationToken ct = default) =>
+        SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, "/api/v1/wms/cycle-counts", new { warehouseId, binId, productId, lotNo, countedQty }, ct);
+
+    public async Task<ApiCallResult<IReadOnlyList<WmsBinStockDto>>> ListWmsBinStocksAsync(Guid warehouseId, Guid productId, CancellationToken ct = default)
+    {
+        var res = await SendAuthenticatedAsync<JsonElement>(HttpMethod.Get, $"/api/v1/wms/bin-stocks?warehouseId={warehouseId}&productId={productId}", null, ct);
+        if (!res.IsSuccess) return new ApiCallResult<IReadOnlyList<WmsBinStockDto>>(false, null, res.Problem);
+
+        var list = new List<WmsBinStockDto>();
+        if (res.Value.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var el in res.Value.EnumerateArray())
+            {
+                DateOnly? exp = null;
+                if (el.TryGetProperty("expiryDate", out var expEl) && expEl.ValueKind == JsonValueKind.String && DateOnly.TryParse(expEl.GetString(), out var parsed))
+                    exp = parsed;
+
+                list.Add(new WmsBinStockDto(
+                    el.GetProperty("binId").GetGuid(),
+                    el.TryGetProperty("binCode", out var bc) ? bc.GetString() ?? "" : "",
+                    el.GetProperty("productId").GetGuid(),
+                    el.TryGetProperty("lotNo", out var lt) ? lt.GetString() ?? "" : "",
+                    exp,
+                    el.TryGetProperty("qtyOnHand", out var q) ? q.GetDecimal() : 0m));
+            }
+        }
+        return ApiCallResult<IReadOnlyList<WmsBinStockDto>>.Ok(list);
+    }
+
+    // --- Distribution & POD ---
+    public async Task<ApiCallResult<IReadOnlyList<DistributionVehicleDto>>> ListVehiclesAsync(CancellationToken ct = default)
+    {
+        var res = await SendAuthenticatedAsync<JsonElement>(HttpMethod.Get, "/api/v1/distribution/vehicles", null, ct);
+        if (!res.IsSuccess) return new ApiCallResult<IReadOnlyList<DistributionVehicleDto>>(false, null, res.Problem);
+
+        var list = new List<DistributionVehicleDto>();
+        if (res.Value.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var el in res.Value.EnumerateArray())
+            {
+                list.Add(new DistributionVehicleDto(
+                    el.GetProperty("id").GetGuid(),
+                    el.TryGetProperty("plateNumber", out var pn) ? pn.GetString() ?? "" : "",
+                    el.TryGetProperty("vehicleType", out var vt) ? vt.GetString() ?? "" : "",
+                    el.TryGetProperty("maxWeightKg", out var mw) ? mw.GetDecimal() : 0m,
+                    el.TryGetProperty("maxVolumeM3", out var mv) ? mv.GetDecimal() : 0m,
+                    !el.TryGetProperty("isActive", out var act) || act.GetBoolean()));
+            }
+        }
+        return ApiCallResult<IReadOnlyList<DistributionVehicleDto>>.Ok(list);
+    }
+
+    public Task<ApiCallResult<JsonElement>> CreateVehicleAsync(string plateNumber, string vehicleType, decimal maxWeightKg, decimal maxVolumeM3, CancellationToken ct = default) =>
+        SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, "/api/v1/distribution/vehicles", new { plateNumber, vehicleType, maxWeightKg, maxVolumeM3 }, ct);
+
+    public async Task<ApiCallResult<IReadOnlyList<DistributionRouteDto>>> ListRoutesAsync(CancellationToken ct = default)
+    {
+        var res = await SendAuthenticatedAsync<JsonElement>(HttpMethod.Get, "/api/v1/distribution/routes", null, ct);
+        if (!res.IsSuccess) return new ApiCallResult<IReadOnlyList<DistributionRouteDto>>(false, null, res.Problem);
+
+        var list = new List<DistributionRouteDto>();
+        if (res.Value.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var el in res.Value.EnumerateArray())
+            {
+                list.Add(new DistributionRouteDto(
+                    el.GetProperty("id").GetGuid(),
+                    el.TryGetProperty("code", out var c) ? c.GetString() ?? "" : "",
+                    el.TryGetProperty("name", out var n) ? n.GetString() ?? "" : "",
+                    el.TryGetProperty("territoryCode", out var tc) && tc.ValueKind == JsonValueKind.String ? tc.GetString() : null,
+                    !el.TryGetProperty("isActive", out var act) || act.GetBoolean()));
+            }
+        }
+        return ApiCallResult<IReadOnlyList<DistributionRouteDto>>.Ok(list);
+    }
+
+    public Task<ApiCallResult<JsonElement>> CreateRouteAsync(string code, string name, string? territoryCode = null, CancellationToken ct = default) =>
+        SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, "/api/v1/distribution/routes", new { code, name, territoryCode }, ct);
+
+    public async Task<ApiCallResult<IReadOnlyList<DistributionManifestDto>>> ListManifestsAsync(CancellationToken ct = default)
+    {
+        var res = await SendAuthenticatedAsync<JsonElement>(HttpMethod.Get, "/api/v1/distribution/manifests", null, ct);
+        if (!res.IsSuccess) return new ApiCallResult<IReadOnlyList<DistributionManifestDto>>(false, null, res.Problem);
+
+        var list = new List<DistributionManifestDto>();
+        if (res.Value.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var el in res.Value.EnumerateArray())
+            {
+                int stopCount = 0;
+                Guid firstDoId = Guid.Empty;
+                if (el.TryGetProperty("stops", out var stops) && stops.ValueKind == JsonValueKind.Array)
+                {
+                    stopCount = stops.GetArrayLength();
+                    if (stopCount > 0 && stops[0].TryGetProperty("deliveryOrderId", out var doEl))
+                        firstDoId = doEl.GetGuid();
+                }
+
+                list.Add(new DistributionManifestDto(
+                    el.GetProperty("id").GetGuid(),
+                    el.GetProperty("warehouseId").GetGuid(),
+                    el.GetProperty("vehicleId").GetGuid(),
+                    el.GetProperty("routeId").GetGuid(),
+                    el.TryGetProperty("manifestNumber", out var mn) ? mn.GetString() ?? "" : "",
+                    el.TryGetProperty("driverName", out var dn) ? dn.GetString() ?? "" : "",
+                    el.TryGetProperty("totalWeightKg", out var tw) ? tw.GetDecimal() : 0m,
+                    el.TryGetProperty("totalVolumeM3", out var tv) ? tv.GetDecimal() : 0m,
+                    el.TryGetProperty("status", out var st) ? MapManifestStatus(st) : "Dispatched",
+                    stopCount,
+                    firstDoId,
+                    el.TryGetProperty("dispatchedAtUtc", out var dt) ? dt.GetDateTimeOffset() : DateTimeOffset.UtcNow));
+            }
+        }
+        return ApiCallResult<IReadOnlyList<DistributionManifestDto>>.Ok(list);
+    }
+
+    public Task<ApiCallResult<JsonElement>> CreateManifestAsync(Guid warehouseId, Guid vehicleId, Guid routeId, string driverName, Guid deliveryOrderId, string customerName, decimal weightKg, decimal volumeM3, CancellationToken ct = default) =>
+        SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, "/api/v1/distribution/manifests", new
+        {
+            warehouseId,
+            vehicleId,
+            routeId,
+            driverName,
+            stops = new[] { new { deliveryOrderId, customerName, weightKg, volumeM3 } }
+        }, ct);
+
+    public Task<ApiCallResult<JsonElement>> RecordPodAsync(Guid manifestId, Guid deliveryOrderId, int status, string? recipientName, string? rejectionReason = null, CancellationToken ct = default) =>
+        SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, $"/api/v1/distribution/manifests/{manifestId}/pod", new
+        {
+            deliveryOrderId,
+            status,
+            recipientName,
+            rejectionReason
+        }, ct);
+
     // --- Version & Capability Negotiation (§11) ---
     public async Task<ApiCallResult<ServerInfoDto>> CheckServerCompatibilityAsync(CancellationToken ct = default)
     {
@@ -605,7 +1211,7 @@ public sealed class NerpDesktopApiClient
 
             return ApiCallResult<ServerInfoDto>.Ok(new ServerInfoDto(product, version, modules, persistenceMode, isPersistent));
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException)
         {
             return ApiCallResult<ServerInfoDto>.Fail(0, "SERVER_INFO_UNREACHABLE", ex.Message);
         }
@@ -627,9 +1233,9 @@ public sealed class NerpDesktopApiClient
     public Task<ApiCallResult<IReadOnlyList<LookupItemDto>>> ListAccountLookupsAsync(Guid legalEntityId, CancellationToken ct = default) =>
         ListLookupsAsync($"/api/v1/finance/accounts?legalEntityId={legalEntityId}", codeProp: "code", nameProp: "name", ct);
 
-    private async Task<ApiCallResult<IReadOnlyList<LookupItemDto>>> ListLookupsAsync(string path, string codeProp, string nameProp, CancellationToken ct)
+    private async Task<ApiCallResult<IReadOnlyList<LookupItemDto>>> ListLookupsAsync(string path, string codeProp, string nameProp, CancellationToken ct, bool suppressProblemBanner = false)
     {
-        var res = await SendAuthenticatedAsync<JsonElement>(HttpMethod.Get, path, null, ct);
+        var res = await SendAuthenticatedAsync<JsonElement>(HttpMethod.Get, path, null, ct, suppressProblemBanner);
         if (!res.IsSuccess) return new ApiCallResult<IReadOnlyList<LookupItemDto>>(false, null, res.Problem);
 
         var items = new List<LookupItemDto>();
@@ -651,14 +1257,98 @@ public sealed class NerpDesktopApiClient
         return ApiCallResult<IReadOnlyList<LookupItemDto>>.Ok(items);
     }
 
-    // --- Platform Organization Context (Zero-Dummy Header) ---
-    public Task<ApiCallResult<IReadOnlyList<LookupItemDto>>> ListLegalEntitiesAsync(CancellationToken ct = default) =>
-        ListLookupsAsync("/api/v1/platform/legal-entities", "code", "name", ct);
+    // --- Platform Organization Context & Admin CRUD ---
+    public Task<ApiCallResult<IReadOnlyList<LookupItemDto>>> ListLegalEntitiesAsync(CancellationToken ct = default, bool suppressProblemBanner = false) =>
+        ListLookupsAsync("/api/v1/platform/legal-entities", "code", "name", ct, suppressProblemBanner);
 
-    public Task<ApiCallResult<IReadOnlyList<LookupItemDto>>> ListBranchesAsync(CancellationToken ct = default) =>
-        ListLookupsAsync("/api/v1/platform/branches", "code", "name", ct);
+    public Task<ApiCallResult<IReadOnlyList<LookupItemDto>>> ListBranchesAsync(CancellationToken ct = default, Guid? legalEntityId = null, bool suppressProblemBanner = false) =>
+        ListLookupsAsync(
+            legalEntityId.HasValue && legalEntityId.Value != Guid.Empty
+                ? $"/api/v1/platform/branches?legalEntityId={legalEntityId.Value}"
+                : "/api/v1/platform/branches",
+            "code", "name", ct, suppressProblemBanner);
 
-    // --- MasterData Full CRUD Lookups & Creation ---
+    public Task<ApiCallResult<IReadOnlyList<LookupItemDto>>> ListWarehousesAsync(CancellationToken ct = default, Guid? branchId = null, bool suppressProblemBanner = false) =>
+        ListLookupsAsync(
+            branchId.HasValue && branchId.Value != Guid.Empty
+                ? $"/api/v1/platform/warehouses?branchId={branchId.Value}"
+                : "/api/v1/platform/warehouses",
+            "code", "name", ct, suppressProblemBanner);
+
+    public Task<ApiCallResult<JsonElement>> CreateLegalEntityAsync(string code, string name, string? taxId = null, string baseCurrency = "IDR", CancellationToken ct = default) =>
+        SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, "/api/v1/platform/legal-entities", new { code, name, taxId, baseCurrency }, ct);
+
+    public Task<ApiCallResult<JsonElement>> CreateBranchAsync(Guid legalEntityId, string code, string name, string timezoneIana = "Asia/Jakarta", CancellationToken ct = default) =>
+        SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, "/api/v1/platform/branches", new { legalEntityId, code, name, timezoneIana }, ct);
+
+    public Task<ApiCallResult<JsonElement>> CreateWarehouseAsync(Guid branchId, string code, string name, CancellationToken ct = default) =>
+        SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, "/api/v1/platform/warehouses", new { branchId, code, name }, ct);
+
+    // --- IAM Admin ---
+    public async Task<ApiCallResult<IReadOnlyList<IamUserDto>>> ListUsersAsync(CancellationToken ct = default)
+    {
+        var res = await SendAuthenticatedAsync<JsonElement>(HttpMethod.Get, "/api/v1/iam/users", null, ct);
+        if (!res.IsSuccess) return new ApiCallResult<IReadOnlyList<IamUserDto>>(false, null, res.Problem);
+
+        var list = new List<IamUserDto>();
+        if (res.Value.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var el in res.Value.EnumerateArray())
+            {
+                list.Add(new IamUserDto(
+                    el.GetProperty("id").GetGuid(),
+                    el.TryGetProperty("username", out var u) ? u.GetString() ?? "" : "",
+                    el.TryGetProperty("email", out var em) ? em.GetString() ?? "" : "",
+                    !el.TryGetProperty("isActive", out var act) || act.GetBoolean(),
+                    el.TryGetProperty("mustChangePassword", out var mcp) && mcp.GetBoolean(),
+                    el.TryGetProperty("createdAtUtc", out var cat) ? cat.GetDateTimeOffset() : DateTimeOffset.UtcNow));
+            }
+        }
+        return ApiCallResult<IReadOnlyList<IamUserDto>>.Ok(list);
+    }
+
+    public Task<ApiCallResult<JsonElement>> CreateScopedUserAsync(
+        string username, string email, string password, string roleCode, IReadOnlyList<string> permissions,
+        Guid? legalEntityId = null, Guid? branchId = null, Guid? warehouseId = null, CancellationToken ct = default) =>
+        SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, "/api/v1/iam/users", new
+        {
+            username,
+            email,
+            password,
+            roleCode,
+            permissions,
+            legalEntityId,
+            branchId,
+            warehouseId
+        }, ct);
+
+    public async Task<ApiCallResult<IReadOnlyList<IamDeviceDto>>> ListDevicesAsync(CancellationToken ct = default)
+    {
+        var res = await SendAuthenticatedAsync<JsonElement>(HttpMethod.Get, "/api/v1/iam/devices", null, ct);
+        if (!res.IsSuccess) return new ApiCallResult<IReadOnlyList<IamDeviceDto>>(false, null, res.Problem);
+
+        var list = new List<IamDeviceDto>();
+        if (res.Value.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var el in res.Value.EnumerateArray())
+            {
+                list.Add(new IamDeviceDto(
+                    el.GetProperty("id").GetGuid(),
+                    el.TryGetProperty("userId", out var uid) ? uid.GetGuid() : Guid.Empty,
+                    el.TryGetProperty("deviceKey", out var dk) ? dk.GetString() ?? "" : "",
+                    el.TryGetProperty("deviceName", out var dn) ? dn.GetString() ?? "" : "",
+                    el.TryGetProperty("isRevoked", out var ir) && ir.GetBoolean(),
+                    el.TryGetProperty("revokedReason", out var rr) && rr.ValueKind == JsonValueKind.String ? rr.GetString() : null,
+                    el.TryGetProperty("lastSeenUtc", out var ls) ? ls.GetDateTimeOffset() : DateTimeOffset.UtcNow));
+            }
+        }
+        return ApiCallResult<IReadOnlyList<IamDeviceDto>>.Ok(list);
+    }
+
+    public Task<ApiCallResult<JsonElement>> RevokeDeviceAsync(Guid deviceId, string reason, CancellationToken ct = default) =>
+        SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, $"/api/v1/iam/devices/{deviceId}/revoke", new { reason }, ct);
+
+    // --- MasterData Simple Lookups ---
     public Task<ApiCallResult<IReadOnlyList<LookupItemDto>>> ListUomsAsync(CancellationToken ct = default) =>
         ListLookupsAsync("/api/v1/masterdata/uoms", "code", "name", ct);
 
@@ -667,45 +1357,6 @@ public sealed class NerpDesktopApiClient
 
     public Task<ApiCallResult<IReadOnlyList<LookupItemDto>>> ListBrandsAsync(CancellationToken ct = default) =>
         ListLookupsAsync("/api/v1/masterdata/brands", "code", "name", ct);
-
-    public Task<ApiCallResult<JsonElement>> CreateCustomerAsync(
-        string code, string name, decimal creditLimit, int paymentTermsDays, CancellationToken ct = default) =>
-        SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, "/api/v1/masterdata/customers", new
-        {
-            code,
-            name,
-            creditLimit,
-            paymentTermsDays
-        }, ct);
-
-    public Task<ApiCallResult<JsonElement>> CreateSupplierAsync(
-        string code, string name, int paymentTermsDays, CancellationToken ct = default) =>
-        SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, "/api/v1/masterdata/suppliers", new
-        {
-            code,
-            name,
-            paymentTermsDays
-        }, ct);
-
-    public Task<ApiCallResult<JsonElement>> CreatePriceListAsync(
-        string code, string name, string currencyCode = "IDR", bool isDefault = true, CancellationToken ct = default) =>
-        SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, "/api/v1/masterdata/price-lists", new
-        {
-            code,
-            name,
-            currencyCode,
-            isDefault
-        }, ct);
-
-    public Task<ApiCallResult<JsonElement>> AddPriceListItemAsync(
-        Guid priceListId, Guid productId, decimal unitPrice, CancellationToken ct = default) =>
-        SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, $"/api/v1/masterdata/price-lists/{priceListId}/items", new
-        {
-            productId,
-            unitPrice,
-            effectiveFromUtc = DateTimeOffset.UtcNow.AddMinutes(-5),
-            effectiveToUtc = DateTimeOffset.UtcNow.AddYears(5)
-        }, ct);
 
     // --- Extended Modules: SFA Conflicts & Executive BI ---
     public async Task<ApiCallResult<IReadOnlyList<SfaConflictDto>>> ListOpenSfaConflictsAsync(CancellationToken ct = default)
@@ -718,28 +1369,58 @@ public sealed class NerpDesktopApiClient
         {
             foreach (var el in res.Value.EnumerateArray())
             {
+                var commandOrEntity = el.TryGetProperty("commandType", out var cmd) && cmd.ValueKind == JsonValueKind.String
+                    ? cmd.GetString() ?? ""
+                    : (el.TryGetProperty("entityType", out var et) ? et.GetString() ?? "" : "");
+
+                var statusLabel = el.TryGetProperty("isResolved", out var resEl) && resEl.ValueKind is JsonValueKind.True or JsonValueKind.False
+                    ? (resEl.GetBoolean() ? "Resolved" : "Open")
+                    : (el.TryGetProperty("status", out var s) ? s.ToString() : "Open");
+
                 list.Add(new SfaConflictDto(
                     el.GetProperty("id").GetGuid(),
                     el.TryGetProperty("deviceId", out var d) ? d.GetGuid() : Guid.Empty,
-                    el.TryGetProperty("entityType", out var et) ? et.GetString() ?? "" : "",
+                    commandOrEntity,
                     el.TryGetProperty("conflictReason", out var r) ? r.GetString() ?? "" : "",
-                    el.TryGetProperty("status", out var s) ? s.ToString() : "Open"));
+                    statusLabel));
             }
         }
         return ApiCallResult<IReadOnlyList<SfaConflictDto>>.Ok(list);
     }
 
+    public Task<ApiCallResult<JsonElement>> ResolveSfaConflictAsync(Guid ticketId, int resolutionAction, string reason, CancellationToken ct = default) =>
+        SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, $"/api/v1/sfa/conflicts/{ticketId}/resolve", new { action = resolutionAction, reason }, ct);
+
+    public Task<ApiCallResult<ExecutiveKpiSnapshotDto>> GenerateExecutiveKpiAsync(
+        decimal salesRevenue, decimal costOfGoodsSold, int sourceRowCount = 100, CancellationToken ct = default) =>
+        GenerateExecutiveKpiAsync(
+            salesRevenue,
+            costOfGoodsSold,
+            new BiAgingBucketInput(0m, 0m, 0m, 0m),
+            new BiAgingBucketInput(0m, 0m, 0m, 0m),
+            new BiAgingBucketInput(0m, 0m, 0m, 0m),
+            null,
+            sourceRowCount,
+            ct);
+
     public async Task<ApiCallResult<ExecutiveKpiSnapshotDto>> GenerateExecutiveKpiAsync(
-        decimal salesRevenue, decimal costOfGoodsSold, int sourceRowCount = 100, CancellationToken ct = default)
+        decimal salesRevenue,
+        decimal costOfGoodsSold,
+        BiAgingBucketInput stockAging,
+        BiAgingBucketInput arAging,
+        BiAgingBucketInput apAging,
+        Guid? branchId = null,
+        int sourceRowCount = 100,
+        CancellationToken ct = default)
     {
         var res = await SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, "/api/v1/bi/reports/executive-snapshot", new
         {
-            branchId = (Guid?)null,
+            branchId,
             salesRevenue,
             costOfGoodsSold,
-            stockAging = new { bucket0To30 = salesRevenue * 0.2m, bucket31To60 = 0m, bucket61To90 = 0m, bucketOver90 = 0m },
-            arAging = new { bucket0To30 = salesRevenue * 0.15m, bucket31To60 = 0m, bucket61To90 = 0m, bucketOver90 = 0m },
-            apAging = new { bucket0To30 = costOfGoodsSold * 0.15m, bucket31To60 = 0m, bucket61To90 = 0m, bucketOver90 = 0m },
+            stockAging = new { bucket0To30 = stockAging.Bucket0To30, bucket31To60 = stockAging.Bucket31To60, bucket61To90 = stockAging.Bucket61To90, bucketOver90 = stockAging.BucketOver90 },
+            arAging = new { bucket0To30 = arAging.Bucket0To30, bucket31To60 = arAging.Bucket31To60, bucket61To90 = arAging.Bucket61To90, bucketOver90 = arAging.BucketOver90 },
+            apAging = new { bucket0To30 = apAging.Bucket0To30, bucket31To60 = apAging.Bucket31To60, bucket61To90 = apAging.Bucket61To90, bucketOver90 = apAging.BucketOver90 },
             sourceRowCount
         }, ct);
 
@@ -754,6 +1435,44 @@ public sealed class NerpDesktopApiClient
             root.GetProperty("grossMarginPercent").GetDecimal(),
             lineage.GetProperty("reportCode").GetString() ?? "EXEC_KPI_SNAPSHOT",
             lineage.GetProperty("contentSha256").GetString() ?? string.Empty));
+    }
+
+    public async Task<ApiCallResult<IReadOnlyList<BiReportLineageDto>>> ListBiReportLineagesAsync(CancellationToken ct = default)
+    {
+        var res = await SendAuthenticatedAsync<JsonElement>(HttpMethod.Get, "/api/v1/bi/reports/lineage", null, ct);
+        if (!res.IsSuccess) return new ApiCallResult<IReadOnlyList<BiReportLineageDto>>(false, null, res.Problem);
+
+        var list = new List<BiReportLineageDto>();
+        if (res.Value.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var el in res.Value.EnumerateArray())
+            {
+                var execId = el.TryGetProperty("executionId", out var eid) && eid.ValueKind == JsonValueKind.String && Guid.TryParse(eid.GetString(), out var g1)
+                    ? g1
+                    : (el.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String && Guid.TryParse(idEl.GetString(), out var g2) ? g2 : Guid.Empty);
+
+                var branchStr = el.TryGetProperty("branchId", out var br) && br.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(br.GetString())
+                    ? $"Branch {br.GetString()![..8]}"
+                    : "Tenant-Wide";
+                var schemaVer = el.TryGetProperty("schemaVersion", out var sv) && sv.ValueKind == JsonValueKind.String ? sv.GetString() : null;
+                var scope = el.TryGetProperty("scopeSummary", out var ss) && ss.ValueKind == JsonValueKind.String
+                    ? ss.GetString() ?? branchStr
+                    : (string.IsNullOrWhiteSpace(schemaVer) ? branchStr : $"{branchStr} ({schemaVer})");
+
+                var rowCount = el.TryGetProperty("rowCount", out var rc2) && rc2.ValueKind == JsonValueKind.Number
+                    ? rc2.GetInt32()
+                    : (el.TryGetProperty("sourceRowCount", out var sr) && sr.ValueKind == JsonValueKind.Number ? sr.GetInt32() : 0);
+
+                list.Add(new BiReportLineageDto(
+                    execId,
+                    el.TryGetProperty("reportCode", out var rc) ? rc.GetString() ?? "" : "",
+                    scope,
+                    el.TryGetProperty("contentSha256", out var sha) ? sha.GetString() ?? "" : "",
+                    rowCount,
+                    el.TryGetProperty("generatedAtUtc", out var gt) ? gt.GetDateTimeOffset() : DateTimeOffset.UtcNow));
+            }
+        }
+        return ApiCallResult<IReadOnlyList<BiReportLineageDto>>.Ok(list);
     }
 
     // --- In-App Audit Trail & Live System Diagnostics (Wave 0) ---
@@ -830,36 +1549,56 @@ public sealed class NerpDesktopApiClient
             checks));
     }
 
-    public async Task<ApiCallResult<T>> SendAuthenticatedAsync<T>(HttpMethod method, string path, object? payload, CancellationToken ct = default)
+    public async Task<ApiCallResult<T>> SendAuthenticatedAsync<T>(HttpMethod method, string path, object? payload, CancellationToken ct = default, bool suppressProblemBanner = false)
     {
-        var resp = await SendWithRefreshRetryAsync(() => BuildRequest(method, path, payload), ct);
-        using (resp)
+        try
         {
-            if (!resp.IsSuccessStatusCode)
+            var resp = await SendWithRefreshRetryAsync(() => BuildRequest(method, path, payload), ct, suppressProblemBanner);
+            using (resp)
             {
-                var problem = await ReadProblemAsync(resp, ct);
-                ApiProblemOccurred?.Invoke(this, problem);
-                return new ApiCallResult<T>(false, default, problem);
-            }
+                if (!resp.IsSuccessStatusCode)
+                {
+                    var problem = await ReadProblemAsync(resp, ct);
+                    if (!suppressProblemBanner)
+                        ApiProblemOccurred?.Invoke(this, problem);
+                    return new ApiCallResult<T>(false, default, problem);
+                }
 
-            var value = await resp.Content.ReadFromJsonAsync<T>(JsonOptions, ct);
-            return ApiCallResult<T>.Ok(value!);
+                var value = await resp.Content.ReadFromJsonAsync<T>(JsonOptions, ct);
+                return ApiCallResult<T>.Ok(value!);
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException or FormatException)
+        {
+            var problem = new ApiProblem(0, "NETWORK_OR_PARSE_ERROR", ex.Message, string.Empty);
+            if (!suppressProblemBanner)
+                ApiProblemOccurred?.Invoke(this, problem);
+            return new ApiCallResult<T>(false, default, problem);
         }
     }
 
     private async Task<ApiCallResult<string>> SendAuthenticatedTextAsync(string path, CancellationToken ct)
     {
-        var resp = await SendWithRefreshRetryAsync(() => BuildRequest(HttpMethod.Get, path, null), ct);
-        using (resp)
+        try
         {
-            if (!resp.IsSuccessStatusCode)
+            var resp = await SendWithRefreshRetryAsync(() => BuildRequest(HttpMethod.Get, path, null), ct, false);
+            using (resp)
             {
-                var problem = await ReadProblemAsync(resp, ct);
-                ApiProblemOccurred?.Invoke(this, problem);
-                return new ApiCallResult<string>(false, null, problem);
-            }
+                if (!resp.IsSuccessStatusCode)
+                {
+                    var problem = await ReadProblemAsync(resp, ct);
+                    ApiProblemOccurred?.Invoke(this, problem);
+                    return new ApiCallResult<string>(false, null, problem);
+                }
 
-            return ApiCallResult<string>.Ok(await resp.Content.ReadAsStringAsync(ct));
+                return ApiCallResult<string>.Ok(await resp.Content.ReadAsStringAsync(ct));
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
+        {
+            var problem = new ApiProblem(0, "NETWORK_ERROR", ex.Message, string.Empty);
+            ApiProblemOccurred?.Invoke(this, problem);
+            return new ApiCallResult<string>(false, null, problem);
         }
     }
 
@@ -874,7 +1613,7 @@ public sealed class NerpDesktopApiClient
         return req;
     }
 
-    private async Task<HttpResponseMessage> SendWithRefreshRetryAsync(Func<HttpRequestMessage> requestFactory, CancellationToken ct)
+    private async Task<HttpResponseMessage> SendWithRefreshRetryAsync(Func<HttpRequestMessage> requestFactory, CancellationToken ct, bool suppressReLoginEvent)
     {
         var firstResp = await _http.SendAsync(requestFactory(), ct);
         if (firstResp.StatusCode != HttpStatusCode.Unauthorized)
@@ -883,7 +1622,8 @@ public sealed class NerpDesktopApiClient
         var refreshed = await TryRefreshTokenAsync(ct);
         if (!refreshed)
         {
-            SessionExpiredReLoginRequired?.Invoke(this, EventArgs.Empty);
+            if (!suppressReLoginEvent)
+                SessionExpiredReLoginRequired?.Invoke(this, EventArgs.Empty);
             return firstResp;
         }
 
@@ -910,6 +1650,10 @@ public sealed class NerpDesktopApiClient
             _tokenStore.Save(current with { AccessToken = nextAccess, RefreshToken = nextRefresh });
             return true;
         }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException or InvalidOperationException or KeyNotFoundException)
+        {
+            return false;
+        }
         finally
         {
             _refreshLock.Release();
@@ -935,4 +1679,88 @@ public sealed class NerpDesktopApiClient
 
     private static string GetCorrelationId(HttpResponseMessage resp) =>
         resp.Headers.TryGetValues("X-Correlation-Id", out var vals) ? vals.FirstOrDefault() ?? string.Empty : string.Empty;
+
+    private static string MapPurchaseOrderStatus(JsonElement el) =>
+        el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out var code)
+            ? code switch
+            {
+                0 => "PendingApproval",
+                1 => "Approved",
+                2 => "PartiallyReceived",
+                3 => "FullyReceived",
+                4 => "ClosedShort",
+                5 => "Cancelled",
+                _ => code.ToString()
+            }
+            : el.GetString() ?? el.ToString();
+
+    private static string MapSalesOrderStatus(JsonElement el) =>
+        el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out var code)
+            ? code switch
+            {
+                0 => "PendingDiscountApproval",
+                1 => "CreditHold",
+                2 => "Confirmed",
+                3 => "PartiallyDelivered",
+                4 => "FullyDelivered",
+                5 => "Cancelled",
+                _ => code.ToString()
+            }
+            : el.GetString() ?? el.ToString();
+
+    private static string MapBinType(JsonElement el) =>
+        el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out var code)
+            ? code switch
+            {
+                0 => "Receiving",
+                1 => "Storage",
+                2 => "Picking",
+                3 => "Packing",
+                4 => "Quarantine",
+                _ => code.ToString()
+            }
+            : el.GetString() ?? el.ToString();
+
+    private static string MapWmsTaskStatus(JsonElement el) =>
+        el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out var code)
+            ? code switch
+            {
+                0 => "Open",
+                1 => "Completed",
+                _ => code.ToString()
+            }
+            : el.GetString() ?? el.ToString();
+
+    private static string MapManifestStatus(JsonElement el) =>
+        el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out var code)
+            ? code switch
+            {
+                0 => "Dispatched",
+                1 => "Completed",
+                _ => code.ToString()
+            }
+            : el.GetString() ?? el.ToString();
+
+    private static string MapTaxRuleType(JsonElement el) =>
+        el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out var code)
+            ? code switch
+            {
+                0 => "PpnStandard",
+                1 => "PpnDppNilaiLain",
+                2 => "Pph22",
+                3 => "Pph23",
+                _ => code.ToString()
+            }
+            : el.GetString() ?? el.ToString();
+
+    private static string MapPeriodStatus(JsonElement el) =>
+        el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out var code)
+            ? code switch
+            {
+                0 => "Open",
+                1 => "Closed",
+                2 => "Locked",
+                _ => code.ToString()
+            }
+            : el.GetString() ?? el.ToString();
 }

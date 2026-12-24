@@ -72,6 +72,9 @@ public sealed class InMemoryMasterDataRepository : IMasterDataRepository
     public Task<ProductBarcode?> GetBarcodeAsync(Guid tenantId, string barcode, CancellationToken ct = default) =>
         Task.FromResult(tenantId == Guid.Empty ? null : _barcodes.Values.FirstOrDefault(x => x.TenantId == tenantId && string.Equals(x.Barcode, barcode, StringComparison.Ordinal)));
 
+    public Task<IReadOnlyList<ProductBarcode>> ListBarcodesAsync(Guid tenantId, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<ProductBarcode>>(tenantId == Guid.Empty ? [] : _barcodes.Values.Where(x => x.TenantId == tenantId).ToList());
+
     public Task SaveBarcodeAsync(ProductBarcode barcode, CancellationToken ct = default) { _barcodes[barcode.Id] = barcode; return Task.CompletedTask; }
 
     public Task<CustomerRecord?> GetCustomerByCodeAsync(Guid tenantId, string code, CancellationToken ct = default) =>
@@ -103,6 +106,9 @@ public sealed class InMemoryMasterDataRepository : IMasterDataRepository
 
     public Task<IReadOnlyList<PriceListItemRecord>> ListPriceListItemsAsync(Guid tenantId, Guid priceListId, Guid productId, CancellationToken ct = default) =>
         Task.FromResult<IReadOnlyList<PriceListItemRecord>>(tenantId == Guid.Empty ? [] : _priceItems.Values.Where(x => x.TenantId == tenantId && x.PriceListId == priceListId && x.ProductId == productId).ToList());
+
+    public Task<IReadOnlyList<PriceListItemRecord>> ListPriceListItemsByPriceListAsync(Guid tenantId, Guid priceListId, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<PriceListItemRecord>>(tenantId == Guid.Empty ? [] : _priceItems.Values.Where(x => x.TenantId == tenantId && x.PriceListId == priceListId).ToList());
 
     public Task SavePriceListItemAsync(PriceListItemRecord item, CancellationToken ct = default) { _priceItems[item.Id] = item; return Task.CompletedTask; }
 }

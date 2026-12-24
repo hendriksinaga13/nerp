@@ -11,6 +11,7 @@ namespace NERP.Desktop.Wpf;
 
 public partial class MainWindow : Window, INotifyPropertyChanged
 {
+    private readonly NerpDesktopApiClient _apiClient;
     private readonly ShellViewModel _shell;
 
     public MainWindow()
@@ -19,8 +20,8 @@ public partial class MainWindow : Window, INotifyPropertyChanged
 
         var tokenStore = new DpapiTokenStore();
         var configStore = new FileClientConfigStore();
-        var apiClient = new NerpDesktopApiClient(new HttpClient(), tokenStore);
-        _shell = new ShellViewModel(apiClient, tokenStore, configStore);
+        _apiClient = new NerpDesktopApiClient(new HttpClient(), tokenStore);
+        _shell = new ShellViewModel(_apiClient, tokenStore, configStore);
         _shell.PropertyChanged += OnShellPropertyChanged;
         _shell.Login.PropertyChanged += (_, e) =>
         {
@@ -29,17 +30,36 @@ public partial class MainWindow : Window, INotifyPropertyChanged
         };
 
         DataContext = _shell;
-        Loaded += async (_, _) =>
-        {
-            apiClient.BaseUrl = _shell.Login.ServerUrl;
-            await LocalServerBootstrapper.EnsureLocalServerRunningAsync(_shell.Login.ServerUrl);
-            await _shell.FirstRunSetup.CheckIfSetupRequiredAsync();
-        };
+        Loaded += OnWindowLoaded;
+        Closed += (_, _) => LocalServerBootstrapper.ShutdownLocalServer();
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public bool ShowLoginOverlay => !_shell.IsAuthenticated || _shell.Login.IsReLoginModal;
+
+    public void ReportUnhandledException(Exception ex)
+    {
+        _shell.ShowUnexpectedError(ex);
+    }
+
+    private async void OnWindowLoaded(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            _apiClient.BaseUrl = _shell.Login.ServerUrl;
+            await LocalServerBootstrapper.EnsureLocalServerRunningAsync(_shell.Login.ServerUrl);
+            var restored = await _shell.TryRestoreSessionAsync();
+            if (!restored)
+            {
+                await _shell.FirstRunSetup.CheckIfSetupRequiredAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _shell.ShowUnexpectedError(ex);
+        }
+    }
 
     private void OnShellPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -79,6 +99,24 @@ public partial class MainWindow : Window, INotifyPropertyChanged
             _shell.FirstRunSetup.ConfirmPassword = pb.Password;
     }
 
+    private void OnLoginPasswordKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && _shell.Login.LoginCommand.CanExecute(null))
+        {
+            _shell.Login.LoginCommand.Execute(null);
+            e.Handled = true;
+        }
+    }
+
+    private void OnSetupConfirmPasswordKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && _shell.FirstRunSetup.CompleteSetupCommand.CanExecute(null))
+        {
+            _shell.FirstRunSetup.CompleteSetupCommand.Execute(null);
+            e.Handled = true;
+        }
+    }
+
     private void OnWindowPreviewTextInput(object sender, TextCompositionEventArgs e)
     {
         if (!string.IsNullOrEmpty(e.Text))
@@ -106,6 +144,15 @@ public partial class MainWindow : Window, INotifyPropertyChanged
     private void OnCancelSensitiveActionClick(object sender, RoutedEventArgs e) =>
         _shell.SensitiveActionModal.Cancel();
 
-    private async void OnConfirmSensitiveActionClick(object sender, RoutedEventArgs e) =>
-        await _shell.SensitiveActionModal.ConfirmAsync();
+    private async void OnConfirmSensitiveActionClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            await _shell.SensitiveActionModal.ConfirmAsync();
+        }
+        catch (Exception ex)
+        {
+            _shell.ShowUnexpectedError(ex);
+        }
+    }
 }

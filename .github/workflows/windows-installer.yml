@@ -4,9 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Installer version (e.g. 3.0.0-rc.1)"
+        description: "Installer version (e.g. 3.0.5)"
         required: true
-        default: "3.0.0-rc.1"
+        default: "3.0.5"
   push:
     tags:
       - "v3.*"
@@ -31,7 +31,11 @@ jobs:
         shell: pwsh
         run: |
           $ver = "${{ github.event.inputs.version }}"
-          if ([string]::IsNullOrWhiteSpace($ver)) { $ver = "3.0.0-rc.1" }
+          if ([string]::IsNullOrWhiteSpace($ver) -and "${{ github.ref_type }}" -eq "tag") {
+            $ver = "${{ github.ref_name }}".TrimStart('v', 'V')
+          }
+          if ([string]::IsNullOrWhiteSpace($ver)) { $ver = "3.0.5" }
+          Write-Host "Building NERP Enterprise V3 Windows Installer version: $ver"
           .\scripts\build-windows-installer.ps1 -Version $ver
 
       - name: Upload Installer & Checksum Artifacts

@@ -137,6 +137,10 @@ public static class Program
         await RunAsyncCheck("DOM-005: Wave 2 Sales O2C & Finance Hardening (Live AR Credit Hold, Lotted DO, COGS Return, Negative Tax, Period Overlap, Double-Reversal, Subledger Idempotency)", CheckWave2SalesAndFinanceHardeningAsync);
         await RunAsyncCheck("DOM-006: Wave 2 WMS, Distribution & SFA Sync Hardening (FEFO Expired/Quarantine Skip, Negative Weight, Busy Vehicle, Clock Skew, Server Non-LWW, Cumulative Exposure)", CheckWave2WmsDistributionAndSfaHardeningAsync);
         await RunAsyncCheck("DOM-007: Wave 2 Tax, Promotions & Integrations/BI Hardening (PPh 22 +, DPP Precision, CSV Formula Injection, BuyXGetY Budget Guard, BI Aging Hash & Async Repo)", CheckWave2TaxPromotionsAndBiHardeningAsync);
+        await RunAsyncCheck("DESK-014: Wave 3 Desktop 7-DTO Parity (Barcode/Price/CreditLimit/AvgCost/SFA/Enums) + Auto-Lookup Hydration + Zero-GUID Views", CheckWave3DesktopDtoParityAndZeroGuidAsync);
+        await RunAsyncCheck("DESK-015: Wave 3 Desktop Crash Immunity (AsyncRelayCommand/API/App.xaml.cs) + Live WMS, Distribution, Tax, SFA Resolve & BI Lineage Tabs", CheckWave3DesktopCrashImmunityAndLiveTabsAsync);
+        await RunAsyncCheck("DESK-016: Wave 3 Admin & Approval Console (Org/IAM/SoD Inbox) + Top-Bar ID Sync & Non-Admin 403 + DPAPI Session Restore & KeyBindings", CheckWave3AdminApprovalOrgSyncAndSessionRestoreAsync);
+        RunCheck("PKG-002: Wave 3 LocalServerBootstrapper 127.0.0.1 Cleanup + Inno Setup PG16/Upgrade/Uninstall + JALANKAN-NERP.bat Hygiene + Tag Versioning", CheckWave3InstallerSecurityAndVersioningContract);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -3668,6 +3672,25 @@ public static class Program
                 events = new[] { new { clientEventId = Guid.NewGuid(), localSequence = 1L, commandType = AllowedOfflineCommands.SalesVisitCheckIn, payloadJson = "{}", monetaryAmount = 0m, clientCreatedAtUtc = DateTimeOffset.UtcNow.AddMinutes(-1), hasVersionConflict = false } }
             }));
             AssertTrue(pgSfa.StatusCode == HttpStatusCode.OK, $"Live PG16 SFA sync batch failed: {(int)pgSfa.StatusCode}");
+
+            // Wave 3 Live PG16 Coverage: Enriched products (standardPrice from PG PriceList), IAM list users/devices, WMS bins, Distribution vehicles
+            using var pgProds = await host1.Client.SendAsync(host1.AuthGet("/api/v1/masterdata/products", refreshedAccessToken));
+            AssertTrue(pgProds.StatusCode == HttpStatusCode.OK, $"Live PG16 GET /products failed: {(int)pgProds.StatusCode}");
+            var pgProdArr = await pgProds.Content.ReadFromJsonAsync<JsonElement>();
+            AssertTrue(pgProdArr.ValueKind == JsonValueKind.Array && pgProdArr.GetArrayLength() >= 1
+                       && pgProdArr[0].GetProperty("standardPrice").GetDecimal() == 200_000m,
+                "Live PG16 Wave 3 regression: enriched GET /products must resolve standardPrice from default price list.");
+
+            using var pgUsers = await host1.Client.SendAsync(host1.AuthGet("/api/v1/iam/users", refreshedAccessToken));
+            using var pgDevices = await host1.Client.SendAsync(host1.AuthGet("/api/v1/iam/devices", refreshedAccessToken));
+            using var pgBins = await host1.Client.SendAsync(host1.AuthGet("/api/v1/wms/bins", refreshedAccessToken));
+            using var pgVehs = await host1.Client.SendAsync(host1.AuthGet("/api/v1/distribution/vehicles", refreshedAccessToken));
+            AssertTrue(pgUsers.StatusCode == HttpStatusCode.OK && pgDevices.StatusCode == HttpStatusCode.OK
+                       && pgBins.StatusCode == HttpStatusCode.OK && pgVehs.StatusCode == HttpStatusCode.OK,
+                "Live PG16 Wave 3 regression: GET list endpoints for IAM/WMS/Distribution failed.");
+            var pgUsersJson = await pgUsers.Content.ReadAsStringAsync();
+            AssertTrue(!pgUsersJson.Contains("passwordHash", StringComparison.OrdinalIgnoreCase),
+                "Live PG16 Wave 3 security regression: GET /iam/users must never expose passwordHash!");
         }
 
         // Instance #2 (Simulated Server Restart!): FirstRunSetupGate MUST remain permanently locked via DB (BUG-P0-06)
@@ -4266,6 +4289,427 @@ public static class Program
         var pgIntBi = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Persistence.Postgres", "PostgresIntegrationsBiRepository.cs"));
         AssertTrue(!pgIntBi.Contains("GetAwaiter().GetResult()", StringComparison.Ordinal),
             "BUG-P1-33 regression: PostgresIntegrationsBiRepository must not use sync-over-async GetAwaiter().GetResult()!");
+    }
+
+    private static async Task CheckWave3DesktopDtoParityAndZeroGuidAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        var tokenStore = new InMemoryTokenStore();
+        var api = new NerpDesktopApiClient(new HttpClient { BaseAddress = host.Client.BaseAddress }, tokenStore);
+        var shell = new ShellViewModel(api, tokenStore);
+        shell.Login.ServerUrl = host.Client.BaseAddress!.ToString();
+
+        // First-Run Setup creates real PT + Cabang Pusat + Gudang Utama
+        AssertTrue(await shell.FirstRunSetup.CheckIfSetupRequiredAsync(), "Expected fresh First-Run setup.");
+        shell.FirstRunSetup.CompanyCode = "PTW3";
+        shell.FirstRunSetup.CompanyName = "PT Wave Tiga Nusantara";
+        shell.FirstRunSetup.AdminUsername = "w3admin";
+        shell.FirstRunSetup.AdminEmail = "w3@nusantara.test";
+        shell.FirstRunSetup.AdminPassword = "WaveThreePass#2026";
+        shell.FirstRunSetup.ConfirmPassword = "WaveThreePass#2026";
+        AssertTrue(await shell.FirstRunSetup.CompleteSetupAsync(), $"FirstRunSetup failed: {shell.FirstRunSetup.StatusMessage}");
+
+        shell.Login.Password = "WaveThreePass#2026";
+        AssertTrue(await shell.Login.LoginAsync(), "Wave 3 login failed.");
+        await shell.LoadOrganizationContextAsync();
+        AssertTrue(shell.SelectedLegalEntityId.HasValue && shell.SelectedBranchId.HasValue && shell.SelectedWarehouseId.HasValue,
+            "BUG-P1-35 regression: Shell must resolve real LegalEntityId, BranchId, and WarehouseId.");
+
+        // 1) BUG-P0-31: Product barcode, StandardPrice from default PriceList, Version=0, Customer CreditLimitAmount, PriceListItem UOM
+        var md = (MasterDataTabViewModel)shell.OpenOrFocusTab("masterdata")!;
+        AssertTrue(await md.SeedDefaultMastersAsync(), "SeedDefaultMastersAsync failed.");
+        md.NewProductSku = "SKU-W3-01";
+        md.NewProductName = "Minyak Goreng 2L";
+        md.NewProductBarcode = "8998887776661";
+        AssertTrue(await md.CreateProductAsync(), $"CreateProductAsync failed: {md.StatusMessage}");
+
+        md.NewPriceListCode = "PL-W3";
+        md.NewPriceListName = "Harga Retail";
+        AssertTrue(await md.CreatePriceListAsync(), $"CreatePriceListAsync failed: {md.StatusMessage}");
+        md.NewItemUnitPrice = 88_000m;
+        AssertTrue(await md.AddPriceListItemAsync(), $"AddPriceListItemAsync failed: {md.StatusMessage}");
+
+        AssertTrue(md.Products.Count == 1
+                   && md.Products[0].Barcode == "8998887776661"
+                   && md.Products[0].StandardPrice == 88_000m
+                   && md.Products[0].Version == 0L,
+            $"BUG-P0-31 regression: Product barcode/price/version mismatch: Barcode='{md.Products[0].Barcode}', Price={md.Products[0].StandardPrice}, Version={md.Products[0].Version}.");
+
+        md.NewCustomerCode = "CUST-W3";
+        md.NewCustomerName = "Toko Berkah W3";
+        md.NewCustomerCreditLimit = 35_000_000m;
+        md.NewCustomerTermsDays = 30;
+        AssertTrue(await md.CreateCustomerAsync(), $"CreateCustomerAsync failed: {md.StatusMessage}");
+        AssertTrue(md.Customers.Count == 1 && md.Customers[0].CreditLimitAmount == 35_000_000m,
+            $"BUG-P0-31 regression: Customer CreditLimitAmount lost (got {md.Customers.FirstOrDefault()?.CreditLimitAmount}).");
+
+        md.NewSupplierCode = "SUP-W3";
+        md.NewSupplierName = "PT Distributor W3";
+        md.NewSupplierTermsDays = 14;
+        AssertTrue(await md.CreateSupplierAsync(), $"CreateSupplierAsync failed: {md.StatusMessage}");
+
+        // 2) BUG-P0-31/32/33: Inventory auto-lookup + avgUnitCost + WarehouseDisplay (Zero-GUID)
+        var inv = (InventoryTabViewModel)shell.OpenOrFocusTab("inventory")!;
+        await inv.RefreshTabAsync();
+        AssertTrue(inv.WarehouseLookups.Count >= 1 && inv.SelectedWarehouse is not null && inv.SelectedProduct is not null,
+            "BUG-P0-32/33 regression: Inventory WarehouseLookups & ProductLookups did not auto-hydrate.");
+        inv.Quantity = 25m;
+        inv.UnitCost = 42_500m;
+        AssertTrue(await inv.PostReceiptAsync(), $"Inventory PostReceiptAsync failed: {inv.LastActionStatus}");
+        AssertTrue(inv.Balances.Count == 1 && inv.Balances[0].AverageUnitCost == 42_500m
+                   && inv.Balances[0].WarehouseDisplay.Contains("Gudang", StringComparison.OrdinalIgnoreCase),
+            $"BUG-P0-31/33 regression: Inventory avgUnitCost ({inv.Balances.FirstOrDefault()?.AverageUnitCost}) or WarehouseDisplay mismatch.");
+
+        // 3) BUG-P0-31/32/33: Procurement readable enum Status ("PendingApproval", NOT "0") + SupplierDisplay
+        var proc = (ProcurementTabViewModel)shell.OpenOrFocusTab("procurement")!;
+        await proc.RefreshTabAsync();
+        AssertTrue(proc.LegalEntityLookups.Count >= 1 && proc.BranchLookups.Count >= 1 && proc.WarehouseLookups.Count >= 1,
+            "BUG-P0-33 regression: Procurement org/warehouse lookups missing.");
+        proc.Quantity = 10m;
+        proc.UnitPrice = 1_500_000m; // > 10M default threshold -> PendingApproval
+        AssertTrue(await proc.CreatePoAsync(), $"Procurement CreatePoAsync failed: {proc.StatusMessage}");
+        AssertTrue(proc.PurchaseOrders.Count == 1
+                   && proc.PurchaseOrders[0].Status == "PendingApproval"
+                   && proc.PurchaseOrders[0].SupplierDisplay.Contains("SUP-W3", StringComparison.Ordinal),
+            $"BUG-P0-31/33 regression: PO Status='{proc.PurchaseOrders.FirstOrDefault()?.Status}', Supplier='{proc.PurchaseOrders.FirstOrDefault()?.SupplierDisplay}'.");
+
+        // 4) BUG-P0-31/32/33: Sales O2C readable enum Status ("Confirmed", NOT "2") + CustomerDisplay
+        var sales = (SalesO2cTabViewModel)shell.OpenOrFocusTab("sales")!;
+        await sales.RefreshTabAsync();
+        sales.Quantity = 2m;
+        AssertTrue(await sales.CreateOrderAsync(), $"Sales CreateOrderAsync failed: {sales.StatusMessage}");
+        AssertTrue(sales.SalesOrders.Count == 1
+                   && sales.SalesOrders[0].Status == "Confirmed"
+                   && sales.SalesOrders[0].CustomerDisplay.Contains("CUST-W3", StringComparison.Ordinal),
+            $"BUG-P0-31/33 regression: SO Status='{sales.SalesOrders.FirstOrDefault()?.Status}', Customer='{sales.SalesOrders.FirstOrDefault()?.CustomerDisplay}'.");
+
+        // 5) BUG-P0-31: SFA conflict reads commandType & isResolved ("Open")
+        var tok = tokenStore.Load()!.AccessToken;
+        using (var conflictResp = await host.Client.SendAsync(host.AuthPost("/api/v1/sfa/sync/batch", tok, new
+        {
+            events = new[]
+            {
+                new
+                {
+                    clientEventId = Guid.NewGuid(),
+                    localSequence = 1L,
+                    commandType = "DRAFT_SALES_ORDER",
+                    payloadJson = "{\"customer\":\"CUST-W3\"}",
+                    monetaryAmount = 500_000m,
+                    clientCreatedAtUtc = DateTimeOffset.UtcNow,
+                    hasVersionConflict = true
+                }
+            }
+        })))
+        {
+            AssertTrue(conflictResp.StatusCode == HttpStatusCode.OK, "Seed SFA conflict failed.");
+        }
+
+        var sfa = (SfaConflictsTabViewModel)shell.OpenOrFocusTab("sfa")!;
+        await sfa.RefreshTabAsync();
+        AssertTrue(sfa.OpenConflicts.Count == 1
+                   && sfa.OpenConflicts[0].EntityType == "DRAFT_SALES_ORDER"
+                   && sfa.OpenConflicts[0].Status == "Open",
+            $"BUG-P0-31 regression: SFA conflict DTO mismatch: EntityType='{sfa.OpenConflicts.FirstOrDefault()?.EntityType}', Status='{sfa.OpenConflicts.FirstOrDefault()?.Status}'.");
+
+        // 6) Static Zero-GUID XAML guard across all 4 operational views
+        var repoRoot = FindRepoRoot();
+        foreach (var viewFile in new[] { "InventoryView.xaml", "ProcurementView.xaml", "SalesO2cView.xaml", "FinanceGlView.xaml" })
+        {
+            var xaml = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Desktop.Wpf", "Views", viewFile));
+            AssertTrue(!xaml.Contains("Binding WarehouseId", StringComparison.Ordinal)
+                       && !xaml.Contains("Binding LegalEntityId", StringComparison.Ordinal)
+                       && !xaml.Contains("Binding BranchId", StringComparison.Ordinal),
+                $"BUG-P0-33 regression: Raw GUID TextBox binding found in {viewFile}!");
+        }
+    }
+
+    private static async Task CheckWave3DesktopCrashImmunityAndLiveTabsAsync()
+    {
+        // 1) BUG-P0-34: AsyncRelayCommand crash immunity + NerpDesktopApiClient network exception immunity
+        Exception? capturedCmdError = null;
+        var failingCmd = new NERP.Desktop.Core.Mvvm.AsyncRelayCommand(
+            () => throw new InvalidOperationException("Simulated UI fault"),
+            onError: ex => capturedCmdError = ex);
+        await failingCmd.ExecuteAsync();
+        AssertTrue(capturedCmdError is InvalidOperationException, "BUG-P0-34 regression: AsyncRelayCommand failed to trap command exception.");
+
+        var unreachableApi = new NerpDesktopApiClient(new HttpClient { BaseAddress = new Uri("http://127.0.0.1:1"), Timeout = TimeSpan.FromSeconds(2) }, new InMemoryTokenStore());
+        var loginFail = await unreachableApi.LoginAsync("T", "u", "p", "d", "dev");
+        var setupFail = await unreachableApi.CompleteFirstRunSetupAsync("T", "N", "u", "e@t.id", "StrongPass#123");
+        var listFail = await unreachableApi.ListProductsAsync();
+        var csvFail = await unreachableApi.ExportCoretaxCsvAsync();
+        AssertTrue(!loginFail.IsSuccess && !setupFail.IsSuccess && !listFail.IsSuccess && !csvFail.IsSuccess,
+            "BUG-P0-34 regression: NerpDesktopApiClient must return failed ApiCallResult instead of throwing on network faults.");
+
+        var repoRoot = FindRepoRoot();
+        var appCs = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Desktop.Wpf", "App.xaml.cs"));
+        AssertTrue(appCs.Contains("DispatcherUnhandledException", StringComparison.Ordinal)
+                   && appCs.Contains("UnobservedTaskException", StringComparison.Ordinal)
+                   && appCs.Contains("ShutdownLocalServer", StringComparison.Ordinal),
+            "BUG-P0-34/P1-37 regression: App.xaml.cs missing global crash handlers or ShutdownLocalServer.");
+
+        // 2) BUG-P0-35: Live WMS, Distribution, SFA Resolve, Indonesia Tax & BI Lineage tabs
+        await using var host = await TestApiHost.StartAsync();
+        var store = new InMemoryTokenStore();
+        var api = new NerpDesktopApiClient(new HttpClient { BaseAddress = host.Client.BaseAddress }, store);
+        var shell = new ShellViewModel(api, store);
+        shell.Login.ServerUrl = host.Client.BaseAddress!.ToString();
+
+        AssertTrue(await shell.FirstRunSetup.CheckIfSetupRequiredAsync(), "Expected setup required.");
+        shell.FirstRunSetup.CompanyCode = "PTLIVE";
+        shell.FirstRunSetup.CompanyName = "PT Live Ops Indonesia";
+        shell.FirstRunSetup.AdminUsername = "liveadmin";
+        shell.FirstRunSetup.AdminEmail = "live@ops.test";
+        shell.FirstRunSetup.AdminPassword = "LiveOpsPass#2026";
+        shell.FirstRunSetup.ConfirmPassword = "LiveOpsPass#2026";
+        AssertTrue(await shell.FirstRunSetup.CompleteSetupAsync(), "Setup failed.");
+
+        shell.Login.Password = "LiveOpsPass#2026";
+        AssertTrue(await shell.Login.LoginAsync(), "Login failed.");
+        await shell.LoadOrganizationContextAsync();
+
+        var md = (MasterDataTabViewModel)shell.OpenOrFocusTab("masterdata")!;
+        AssertTrue(await md.SeedDefaultMastersAsync(), "Seed defaults failed.");
+        md.NewProductSku = "SKU-WMS-1";
+        md.NewProductName = "Kopi Arabika 1Kg";
+        AssertTrue(await md.CreateProductAsync(), "Create product failed.");
+
+        // 2a) Live WMS workflow (Create Bin -> Create Putaway -> Confirm Putaway -> Create FEFO Pick -> Confirm Pick -> Cycle Count)
+        var wms = (WmsTabViewModel)shell.OpenOrFocusTab("wms")!;
+        await wms.RefreshTabAsync();
+        wms.NewZoneCode = "Z-COLD";
+        wms.NewBinCode = "A-01-01";
+        AssertTrue(await wms.CreateBinAsync(), $"WMS CreateBinAsync failed: {wms.StatusMessage}");
+        wms.PutawayLotNo = "LOT-W3";
+        wms.PutawayQty = 20m;
+        AssertTrue(await wms.CreatePutawayAsync(), $"WMS CreatePutawayAsync failed: {wms.StatusMessage}");
+        AssertTrue(await wms.ConfirmSelectedPutawayAsync(), $"WMS ConfirmSelectedPutawayAsync failed: {wms.StatusMessage}");
+        AssertTrue(wms.BinStocks.Any(s => s.BinCode == "A-01-01" && s.QtyOnHand == 20m), "WMS BinStocks did not reflect confirmed putaway.");
+
+        wms.PickSourceDocId = "DO-W3-001";
+        wms.PickRequestedQty = 8m;
+        AssertTrue(await wms.CreatePickAsync(), $"WMS CreatePickAsync failed: {wms.StatusMessage}");
+        AssertTrue(await wms.ConfirmSelectedPickAsync(), $"WMS ConfirmSelectedPickAsync failed: {wms.StatusMessage}");
+        wms.CycleCountedQty = 12m;
+        AssertTrue(await wms.RecordCycleCountAsync(), $"WMS RecordCycleCountAsync failed: {wms.StatusMessage}");
+
+        // 2b) Live Distribution workflow (Create Vehicle -> Create Route -> Dispatch Manifest -> Record POD)
+        var dist = (DistributionTabViewModel)shell.OpenOrFocusTab("distribution")!;
+        await dist.RefreshTabAsync();
+        dist.NewPlateNumber = "B-8888-W3";
+        dist.NewVehicleType = "Box Truck";
+        dist.NewMaxWeightKg = 3_000m;
+        dist.NewMaxVolumeM3 = 15m;
+        AssertTrue(await dist.CreateVehicleAsync(), $"Dist CreateVehicleAsync failed: {dist.StatusMessage}");
+        dist.NewRouteCode = "RT-W3";
+        dist.NewRouteName = "Rute Jabodetabek";
+        AssertTrue(await dist.CreateRouteAsync(), $"Dist CreateRouteAsync failed: {dist.StatusMessage}");
+        dist.DriverName = "Andi";
+        dist.StopCustomerName = "Toko Sentosa";
+        dist.StopWeightKg = 400m;
+        dist.StopVolumeM3 = 2m;
+        AssertTrue(await dist.CreateManifestAsync(), $"Dist CreateManifestAsync failed: {dist.StatusMessage}");
+        AssertTrue(dist.Manifests.Count == 1 && dist.Manifests[0].Status == "Dispatched", "Dispatch Manifest did not load.");
+        dist.SelectedPodStatus = "Delivered";
+        dist.PodRecipientName = "Pak Budi";
+        AssertTrue(await dist.RecordPodAsync(), $"Dist RecordPodAsync failed: {dist.StatusMessage}");
+        AssertTrue(dist.Manifests[0].Status == "Completed", $"Expected Completed manifest after POD, got '{dist.Manifests[0].Status}'.");
+
+        // 2c) Live SFA Conflict Resolution
+        var tok = store.Load()!.AccessToken;
+        using (var cResp = await host.Client.SendAsync(host.AuthPost("/api/v1/sfa/sync/batch", tok, new
+        {
+            events = new[]
+            {
+                new { clientEventId = Guid.NewGuid(), localSequence = 1L, commandType = "DRAFT_SALES_ORDER", payloadJson = "{}", monetaryAmount = 100_000m, clientCreatedAtUtc = DateTimeOffset.UtcNow, hasVersionConflict = true }
+            }
+        })))
+        {
+            AssertTrue(cResp.StatusCode == HttpStatusCode.OK, "Seed SFA conflict failed.");
+        }
+        var sfa = (SfaConflictsTabViewModel)shell.OpenOrFocusTab("sfa")!;
+        await sfa.RefreshTabAsync();
+        AssertTrue(sfa.OpenConflicts.Count == 1, "Expected 1 open conflict.");
+        sfa.SelectedResolutionAction = "AcceptServerRejectClient";
+        sfa.ResolutionReason = "Verified server stock supersedes offline draft";
+        AssertTrue(await sfa.ResolveSelectedConflictAsync(), $"SFA ResolveSelectedConflictAsync failed: {sfa.StatusMessage}");
+        AssertTrue(sfa.OpenConflicts.Count == 0, "Conflict should be cleared after resolution.");
+
+        // 2d) Live Indonesia Tax interactive workflow
+        var tax = (IndonesiaTaxTabViewModel)shell.OpenOrFocusTab("tax")!;
+        AssertTrue(await tax.SeedDefaultTaxRulesAsync(), $"Tax SeedDefaultTaxRulesAsync failed: {tax.StatusMessage}");
+        tax.NsfpNumber = "010.005-26.00000101";
+        tax.SourceInvoiceNumber = "INV-W3-101";
+        tax.BuyerName = "PT Buyer Wave 3";
+        tax.TaxBaseAmount = 12_000_000m;
+        AssertTrue(await tax.IssueFakturFromFormAsync(), $"Tax IssueFakturFromFormAsync failed: {tax.StatusMessage}");
+        AssertTrue(tax.IssuedInvoices.Count == 1 && await tax.ExportCoretaxAsync(), "Tax interactive issue & Coretax export failed.");
+
+        // 2e) Live Executive BI editable aging buckets & ReportLineages list
+        var bi = (ExecutiveBiTabViewModel)shell.OpenOrFocusTab("bi")!;
+        bi.SalesRevenue = 300_000_000m;
+        bi.CostOfGoodsSold = 210_000_000m;
+        bi.Stock0To30 = 40_000_000m;
+        bi.Ar0To30 = 30_000_000m;
+        AssertTrue(await bi.GenerateSnapshotAsync(), $"BI GenerateSnapshotAsync failed: {bi.StatusMessage}");
+        AssertTrue(bi.ReportLineages.Count >= 1 && bi.ReportLineages[0].ContentSha256.Length == 64,
+            "BUG-P0-35 regression: ExecutiveBiTabViewModel must populate live ReportLineages list.");
+    }
+
+    private static async Task CheckWave3AdminApprovalOrgSyncAndSessionRestoreAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        var store = new InMemoryTokenStore();
+        var api = new NerpDesktopApiClient(new HttpClient { BaseAddress = host.Client.BaseAddress }, store);
+        var shell = new ShellViewModel(api, store);
+        shell.Login.ServerUrl = host.Client.BaseAddress!.ToString();
+
+        AssertTrue(await shell.FirstRunSetup.CheckIfSetupRequiredAsync(), "Expected setup required.");
+        shell.FirstRunSetup.CompanyCode = "PTADM";
+        shell.FirstRunSetup.CompanyName = "PT Admin Nusantara";
+        shell.FirstRunSetup.AdminUsername = "rootadmin";
+        shell.FirstRunSetup.AdminEmail = "root@admin.test";
+        shell.FirstRunSetup.AdminPassword = "RootAdminPass#2026";
+        shell.FirstRunSetup.ConfirmPassword = "RootAdminPass#2026";
+        AssertTrue(await shell.FirstRunSetup.CompleteSetupAsync(), "Setup failed.");
+
+        shell.Login.Password = "RootAdminPass#2026";
+        AssertTrue(await shell.Login.LoginAsync(), "Admin login failed.");
+        await shell.LoadOrganizationContextAsync();
+
+        // 1) BUG-P1-34: Admin & Approval Console (Org Hierarchy CRUD + IAM User/Device + Approval Inbox)
+        var adminTab = (AdminApprovalTabViewModel)shell.OpenOrFocusTab("admin")!;
+        await adminTab.RefreshAllAsync();
+        AssertTrue(adminTab.LegalEntities.Count == 1 && adminTab.Users.Count == 1 && adminTab.Devices.Count == 1,
+            "Admin tab initial Org/Users/Devices load failed.");
+
+        adminTab.NewLeCode = "PT2";
+        adminTab.NewLeName = "PT Anak Usaha";
+        AssertTrue(await adminTab.CreateLegalEntityAsync(), $"CreateLegalEntityAsync failed: {adminTab.StatusMessage}");
+        adminTab.SelectedLegalEntity = adminTab.LegalEntities.First(x => x.Code == "PT2");
+        adminTab.NewBranchCode = "CBG-SBY";
+        adminTab.NewBranchName = "Cabang Surabaya";
+        AssertTrue(await adminTab.CreateBranchAsync(), $"CreateBranchAsync failed: {adminTab.StatusMessage}");
+        adminTab.SelectedBranch = adminTab.Branches.First(x => x.Code == "CBG-SBY");
+        adminTab.NewWarehouseCode = "GDG-SBY";
+        adminTab.NewWarehouseName = "Gudang Surabaya";
+        AssertTrue(await adminTab.CreateWarehouseAsync(), $"CreateWarehouseAsync failed: {adminTab.StatusMessage}");
+
+        // Create second user (approver) + scoped non-admin operator without platform:org:read
+        adminTab.NewUsername = "approver2";
+        adminTab.NewUserEmail = "approver2@admin.test";
+        adminTab.NewUserPassword = "ApproverPass#2026";
+        adminTab.NewRoleCode = "APPROVER";
+        adminTab.NewPermissionsCsv = "platform:org:read,procurement:read,procurement:po:approve,sales:read,sales:discount:approve,iam:user:read";
+        AssertTrue(await adminTab.CreateUserAsync(), $"Create approver2 failed: {adminTab.StatusMessage}");
+
+        adminTab.NewUsername = "cashier1";
+        adminTab.NewUserEmail = "cashier1@admin.test";
+        adminTab.NewUserPassword = "CashierPass#2026";
+        adminTab.NewRoleCode = "CASHIER";
+        adminTab.NewPermissionsCsv = "masterdata:read,sales:read";
+        AssertTrue(await adminTab.CreateUserAsync(), $"Create cashier1 failed: {adminTab.StatusMessage}");
+        AssertTrue(adminTab.Users.Count == 3, $"Expected 3 users, got {adminTab.Users.Count}.");
+
+        // Create a pending PO as rootadmin -> approve it via Admin Approval Inbox as approver2 (SoD!)
+        var md = (MasterDataTabViewModel)shell.OpenOrFocusTab("masterdata")!;
+        AssertTrue(await md.SeedDefaultMastersAsync(), "Seed defaults failed.");
+        md.NewProductSku = "SKU-APV-1";
+        md.NewProductName = "Barang Approval";
+        AssertTrue(await md.CreateProductAsync(), "Create product failed.");
+        md.NewSupplierCode = "SUP-APV";
+        md.NewSupplierName = "PT Pemasok Approval";
+        AssertTrue(await md.CreateSupplierAsync(), "Create supplier failed.");
+        var proc = (ProcurementTabViewModel)shell.OpenOrFocusTab("procurement")!;
+        await proc.RefreshTabAsync();
+        proc.Quantity = 5m;
+        proc.UnitPrice = 3_000_000m; // 15M > 10M default threshold -> PendingApproval
+        AssertTrue(await proc.CreatePoAsync(), "Create PO failed.");
+
+        // 2) BUG-P1-36: DPAPI/TokenStore session restore on fresh ShellViewModel
+        var restoredApi = new NerpDesktopApiClient(new HttpClient { BaseAddress = host.Client.BaseAddress }, store);
+        var restoredShell = new ShellViewModel(restoredApi, store);
+        restoredShell.Login.ServerUrl = host.Client.BaseAddress!.ToString();
+        AssertTrue(await restoredShell.TryRestoreSessionAsync(), "BUG-P1-36 regression: TryRestoreSessionAsync failed with valid stored tokens.");
+        AssertTrue(restoredShell.IsAuthenticated && restoredShell.CurrentUsername == "rootadmin",
+            "BUG-P1-36 regression: Restored shell username/auth state mismatch.");
+
+        // Approve PO as approver2 via AdminApprovalTabViewModel (verifies SoD + Approval Inbox)
+        var apvStore = new InMemoryTokenStore();
+        var apvApi = new NerpDesktopApiClient(new HttpClient { BaseAddress = host.Client.BaseAddress }, apvStore);
+        var apvShell = new ShellViewModel(apvApi, apvStore);
+        apvShell.Login.ServerUrl = host.Client.BaseAddress!.ToString();
+        apvShell.Login.TenantCode = "PTADM";
+        apvShell.Login.Username = "approver2";
+        apvShell.Login.Password = "ApproverPass#2026";
+        AssertTrue(await apvShell.Login.LoginAsync(), "Approver2 login failed.");
+        var apvAdmin = (AdminApprovalTabViewModel)apvShell.OpenOrFocusTab("admin")!;
+        await apvAdmin.RefreshAllAsync();
+        AssertTrue(apvAdmin.PendingPurchaseOrders.Count == 1, "Approval Inbox did not list pending PO.");
+        AssertTrue(await apvAdmin.ApproveSelectedPoAsync(), $"Approval Inbox ApproveSelectedPoAsync failed: {apvAdmin.StatusMessage}");
+        AssertTrue(apvAdmin.PendingPurchaseOrders.Count == 0, "Approved PO should leave PendingPurchaseOrders inbox.");
+
+        // 3) BUG-P1-35: Non-admin user without platform:org:read must NOT get red ProblemBanner spam on LoadOrganizationContextAsync
+        var cashStore = new InMemoryTokenStore();
+        var cashApi = new NerpDesktopApiClient(new HttpClient { BaseAddress = host.Client.BaseAddress }, cashStore);
+        var cashShell = new ShellViewModel(cashApi, cashStore);
+        cashShell.Login.ServerUrl = host.Client.BaseAddress!.ToString();
+        cashShell.Login.TenantCode = "PTADM";
+        cashShell.Login.Username = "cashier1";
+        cashShell.Login.Password = "CashierPass#2026";
+        AssertTrue(await cashShell.Login.LoginAsync(), "Cashier1 login failed.");
+        await cashShell.LoadOrganizationContextAsync();
+        AssertTrue(!cashShell.ProblemBanner.IsVisible,
+            $"BUG-P1-35 regression: Non-admin 403 on org lookup triggered error banner: {cashShell.ProblemBanner.Title} - {cashShell.ProblemBanner.Detail}");
+
+        // 4) Keyboard shortcuts & IsDefault check in MainWindow.xaml
+        var repoRoot = FindRepoRoot();
+        var mainXaml = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Desktop.Wpf", "MainWindow.xaml"));
+        AssertTrue(mainXaml.Contains("Key=\"F5\"", StringComparison.Ordinal)
+                   && mainXaml.Contains("Key=\"S\" Modifiers=\"Control\"", StringComparison.Ordinal)
+                   && mainXaml.Contains("IsDefault=\"True\"", StringComparison.Ordinal)
+                   && mainXaml.Contains("AdminApprovalView", StringComparison.Ordinal),
+            "BUG-P1-34/36 regression: MainWindow.xaml missing F5/Ctrl+S KeyBindings, IsDefault Login button, or AdminApprovalView template.");
+    }
+
+    private static void CheckWave3InstallerSecurityAndVersioningContract()
+    {
+        var repoRoot = FindRepoRoot();
+
+        // 1) BUG-P1-37: LocalServerBootstrapper 127.0.0.1 binding & ShutdownLocalServer cleanup
+        var bootCs = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Desktop.Wpf", "Services", "LocalServerBootstrapper.cs"));
+        AssertTrue(bootCs.Contains("http://127.0.0.1:", StringComparison.Ordinal)
+                   && !bootCs.Contains("http://0.0.0.0:", StringComparison.Ordinal)
+                   && bootCs.Contains("ShutdownLocalServer", StringComparison.Ordinal),
+            "BUG-P1-37 regression: LocalServerBootstrapper must bind 127.0.0.1 and implement ShutdownLocalServer().");
+
+        // 2) BUG-P1-38: Inno Setup PG16 page + PrepareToInstall + [UninstallRun] + ACL-protected install-local-api-service.ps1
+        var iss = File.ReadAllText(Path.Combine(repoRoot, "installer", "windows", "NERP.Desktop.Wpf.iss"));
+        var svcPs1 = File.ReadAllText(Path.Combine(repoRoot, "installer", "windows", "install-local-api-service.ps1"));
+        AssertTrue(iss.Contains("PostgresPage", StringComparison.Ordinal)
+                   && iss.Contains("PrepareToInstall", StringComparison.Ordinal)
+                   && iss.Contains("[UninstallRun]", StringComparison.Ordinal)
+                   && iss.Contains("NERP.Api.exe", StringComparison.Ordinal),
+            "BUG-P1-38 regression: Inno Setup missing PostgresPage, PrepareToInstall, or [UninstallRun] cleanup.");
+        AssertTrue(svcPs1.Contains("127.0.0.1", StringComparison.Ordinal)
+                   && svcPs1.Contains("pending-db-config.json", StringComparison.Ordinal)
+                   && svcPs1.Contains("icacls.exe", StringComparison.Ordinal),
+            "BUG-P1-38 regression: install-local-api-service.ps1 missing 127.0.0.1 default, DB config merge, or icacls ACL.");
+
+        // 3) BUG-P1-39: JALANKAN-NERP.bat uses -AsSecureString & zero CLI secret leaks
+        var bat = File.ReadAllText(Path.Combine(repoRoot, "JALANKAN-NERP.bat"));
+        AssertTrue(bat.Contains("-AsSecureString", StringComparison.Ordinal)
+                   && bat.Contains("server-secrets.json", StringComparison.Ordinal)
+                   && !bat.Contains("JwtSecret='$jwtSecret'", StringComparison.Ordinal)
+                   && !bat.Contains("NERP_DB_CONNECTION_STRING='$dbConn'", StringComparison.Ordinal),
+            "BUG-P1-39 regression: JALANKAN-NERP.bat must mask DB password and avoid passing secrets on CLI arguments.");
+
+        // 4) BUG-P1-40: windows-installer.yml dynamic tag versioning
+        var wf = File.ReadAllText(Path.Combine(repoRoot, ".github", "workflows", "windows-installer.yml"));
+        AssertTrue(wf.Contains("github.ref_type", StringComparison.Ordinal)
+                   && wf.Contains("github.ref_name", StringComparison.Ordinal),
+            "BUG-P1-40 regression: windows-installer.yml must extract version from git tag ref_name.");
     }
 
     private static void RunCheck(string name, Action action)

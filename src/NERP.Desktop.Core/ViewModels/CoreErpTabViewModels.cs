@@ -44,6 +44,7 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
     private string _newPriceListName = string.Empty;
     private LookupItemDto? _selectedPriceList;
     private LookupItemDto? _selectedPriceProduct;
+    private LookupItemDto? _selectedPriceUom;
     private decimal _newItemUnitPrice = 25_000m;
 
     public MasterDataTabViewModel(NerpDesktopApiClient api) : base("masterdata", "Master Data")
@@ -66,8 +67,8 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
     public ObservableCollection<LookupItemDto> Uoms { get; } = [];
     public ObservableCollection<LookupItemDto> Categories { get; } = [];
     public ObservableCollection<LookupItemDto> Brands { get; } = [];
-    public ObservableCollection<LookupItemDto> Customers { get; } = [];
-    public ObservableCollection<LookupItemDto> Suppliers { get; } = [];
+    public ObservableCollection<CustomerSummaryDto> Customers { get; } = [];
+    public ObservableCollection<SupplierSummaryDto> Suppliers { get; } = [];
     public ObservableCollection<LookupItemDto> PriceLists { get; } = [];
 
     public string SearchQuery { get => _searchQuery; set => SetProperty(ref _searchQuery, value); }
@@ -101,6 +102,7 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
     public string NewPriceListName { get => _newPriceListName; set => SetProperty(ref _newPriceListName, value); }
     public LookupItemDto? SelectedPriceList { get => _selectedPriceList; set => SetProperty(ref _selectedPriceList, value); }
     public LookupItemDto? SelectedPriceProduct { get => _selectedPriceProduct; set => SetProperty(ref _selectedPriceProduct, value); }
+    public LookupItemDto? SelectedPriceUom { get => _selectedPriceUom; set => SetProperty(ref _selectedPriceUom, value); }
     public decimal NewItemUnitPrice { get => _newItemUnitPrice; set => SetProperty(ref _newItemUnitPrice, value); }
 
     public AsyncRelayCommand RefreshCommand { get; }
@@ -113,6 +115,9 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
     public AsyncRelayCommand CreateSupplierCommand { get; }
     public AsyncRelayCommand CreatePriceListCommand { get; }
     public AsyncRelayCommand AddPriceListItemCommand { get; }
+
+    public override Task RefreshTabAsync() => RefreshAsync();
+    public override Task PrimarySaveAsync() => CreateProductAsync();
 
     public override void OnBarcodeScanned(string barcode)
     {
@@ -131,8 +136,8 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
             var uomTask = _api.ListUomsAsync();
             var catTask = _api.ListCategoriesAsync();
             var brdTask = _api.ListBrandsAsync();
-            var custTask = _api.ListCustomerLookupsAsync();
-            var supTask = _api.ListSupplierLookupsAsync();
+            var custTask = _api.ListCustomersDetailedAsync();
+            var supTask = _api.ListSuppliersDetailedAsync();
             var plTask = _api.ListPriceListLookupsAsync();
             await Task.WhenAll(prodTask, uomTask, catTask, brdTask, custTask, supTask, plTask);
 
@@ -151,23 +156,34 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
                     }
                     ProductLookups.Add(new LookupItemDto(p.Id, p.Sku, p.Name));
                 }
-                SelectedPriceProduct ??= ProductLookups.FirstOrDefault();
+                SelectedPriceProduct = ProductLookups.FirstOrDefault(x => x.Id == SelectedPriceProduct?.Id)
+                                       ?? ProductLookups.FirstOrDefault();
             }
 
             ReplaceCollection(Uoms, uomTask.Result.Value);
-            SelectedUom ??= Uoms.FirstOrDefault();
+            SelectedUom = Uoms.FirstOrDefault(x => x.Id == SelectedUom?.Id) ?? Uoms.FirstOrDefault();
+            SelectedPriceUom = Uoms.FirstOrDefault(x => x.Id == SelectedPriceUom?.Id) ?? Uoms.FirstOrDefault();
 
             ReplaceCollection(Categories, catTask.Result.Value);
-            SelectedCategory ??= Categories.FirstOrDefault();
+            SelectedCategory = Categories.FirstOrDefault(x => x.Id == SelectedCategory?.Id) ?? Categories.FirstOrDefault();
 
             ReplaceCollection(Brands, brdTask.Result.Value);
-            SelectedBrand ??= Brands.FirstOrDefault();
+            SelectedBrand = Brands.FirstOrDefault(x => x.Id == SelectedBrand?.Id) ?? Brands.FirstOrDefault();
 
-            ReplaceCollection(Customers, custTask.Result.Value);
-            ReplaceCollection(Suppliers, supTask.Result.Value);
+            if (custTask.Result.IsSuccess && custTask.Result.Value is not null)
+            {
+                Customers.Clear();
+                foreach (var c in custTask.Result.Value) Customers.Add(c);
+            }
+
+            if (supTask.Result.IsSuccess && supTask.Result.Value is not null)
+            {
+                Suppliers.Clear();
+                foreach (var s in supTask.Result.Value) Suppliers.Add(s);
+            }
 
             ReplaceCollection(PriceLists, plTask.Result.Value);
-            SelectedPriceList ??= PriceLists.FirstOrDefault();
+            SelectedPriceList = PriceLists.FirstOrDefault(x => x.Id == SelectedPriceList?.Id) ?? PriceLists.FirstOrDefault();
 
             StatusMessage = $"Dimuat: {Products.Count} produk, {Uoms.Count} satuan, {Customers.Count} customer, {Suppliers.Count} supplier, {PriceLists.Count} daftar harga.";
         }
@@ -189,6 +205,7 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
 
         await RefreshAsync();
         SelectedUom = Uoms.FirstOrDefault();
+        SelectedPriceUom = Uoms.FirstOrDefault();
         SelectedCategory = Categories.FirstOrDefault();
         SelectedBrand = Brands.FirstOrDefault();
         StatusMessage = "Master default (PCS / UMUM / STANDARD) siap dipakai untuk membuat produk!";
@@ -360,13 +377,22 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
             StatusMessage = "Pilih Daftar Harga, Produk, dan masukkan Harga Jual > 0.";
             return false;
         }
-        var res = await _api.AddPriceListItemAsync(SelectedPriceList.Id, SelectedPriceProduct.Id, NewItemUnitPrice);
+
+        var prodMatch = Products.FirstOrDefault(p => p.Id == SelectedPriceProduct.Id);
+        var uomId = SelectedPriceUom?.Id
+                    ?? (prodMatch is not null && prodMatch.BaseUomId != Guid.Empty ? prodMatch.BaseUomId : SelectedUom?.Id);
+
+        var res = await _api.AddPriceListItemAsync(SelectedPriceList.Id, SelectedPriceProduct.Id, NewItemUnitPrice, uomId: uomId);
         if (!res.IsSuccess)
         {
             StatusMessage = res.Problem?.Detail ?? "Gagal menyimpan harga produk.";
             return false;
         }
-        StatusMessage = $"Harga {SelectedPriceProduct.Name} ditetapkan Rp {NewItemUnitPrice:N2} pada {SelectedPriceList.Name}.";
+
+        var prodName = SelectedPriceProduct.Name;
+        var plName = SelectedPriceList.Name;
+        await RefreshAsync();
+        StatusMessage = $"Harga {prodName} ditetapkan Rp {NewItemUnitPrice:N2} pada {plName}.";
         return true;
     }
 
@@ -390,7 +416,7 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
         return true;
     }
 
-    private static void ReplaceCollection(ObservableCollection<LookupItemDto> target, IReadOnlyList<LookupItemDto>? source)
+    internal static void ReplaceCollection(ObservableCollection<LookupItemDto> target, IReadOnlyList<LookupItemDto>? source)
     {
         if (source is null) return;
         target.Clear();
@@ -403,8 +429,10 @@ public sealed class InventoryTabViewModel : WorkspaceTabViewModel
 {
     private readonly NerpDesktopApiClient _api;
     private readonly SensitiveActionModalState _reasonModal;
+    private readonly SemaphoreSlim _syncLock = new(1, 1);
     private Guid _warehouseId;
     private Guid _productId;
+    private LookupItemDto? _selectedWarehouse;
     private LookupItemDto? _selectedProduct;
     private decimal _quantity = 10m;
     private decimal _unitCost = 50_000m;
@@ -418,16 +446,28 @@ public sealed class InventoryTabViewModel : WorkspaceTabViewModel
         _reasonModal = reasonModal;
         CanOverrideNegativeStock = canOverrideNegativeStock;
         PostReceiptCommand = new AsyncRelayCommand(() => PostReceiptAsync());
-        RefreshBalancesCommand = new AsyncRelayCommand(RefreshBalancesAsync);
+        RefreshBalancesCommand = new AsyncRelayCommand(RefreshTabAsync);
         LoadLookupsCommand = new AsyncRelayCommand(LoadLookupsAsync);
     }
 
     public bool CanOverrideNegativeStock { get; }
     public ObservableCollection<InventoryBalanceDto> Balances { get; } = [];
+    public ObservableCollection<LookupItemDto> WarehouseLookups { get; } = [];
     public ObservableCollection<LookupItemDto> ProductLookups { get; } = [];
 
     public Guid WarehouseId { get => _warehouseId; set => SetProperty(ref _warehouseId, value); }
     public Guid ProductId { get => _productId; set => SetProperty(ref _productId, value); }
+
+    public LookupItemDto? SelectedWarehouse
+    {
+        get => _selectedWarehouse;
+        set
+        {
+            if (SetProperty(ref _selectedWarehouse, value) && value is not null)
+                WarehouseId = value.Id;
+        }
+    }
+
     public LookupItemDto? SelectedProduct
     {
         get => _selectedProduct;
@@ -437,6 +477,7 @@ public sealed class InventoryTabViewModel : WorkspaceTabViewModel
                 ProductId = value.Id;
         }
     }
+
     public decimal Quantity { get => _quantity; set => SetProperty(ref _quantity, value); }
     public decimal UnitCost { get => _unitCost; set => SetProperty(ref _unitCost, value); }
     public bool IsLoading { get => _isLoading; private set => SetProperty(ref _isLoading, value); }
@@ -446,20 +487,63 @@ public sealed class InventoryTabViewModel : WorkspaceTabViewModel
     public AsyncRelayCommand RefreshBalancesCommand { get; }
     public AsyncRelayCommand LoadLookupsCommand { get; }
 
+    public override void ApplyOrganizationContext(Guid? legalEntityId, Guid? branchId, Guid? warehouseId)
+    {
+        if (warehouseId.HasValue && warehouseId.Value != Guid.Empty && WarehouseId == Guid.Empty)
+        {
+            WarehouseId = warehouseId.Value;
+            SelectedWarehouse = WarehouseLookups.FirstOrDefault(w => w.Id == warehouseId.Value);
+        }
+    }
+
+    public override async Task RefreshTabAsync()
+    {
+        await LoadLookupsAsync();
+        await RefreshBalancesAsync();
+    }
+
+    public override Task PrimarySaveAsync() => PostReceiptAsync();
+
     public async Task LoadLookupsAsync()
     {
-        var res = await _api.ListProductLookupsAsync();
-        if (!res.IsSuccess || res.Value is null) return;
-        ProductLookups.Clear();
-        foreach (var item in res.Value) ProductLookups.Add(item);
-        if (SelectedProduct is null && ProductLookups.Count > 0) SelectedProduct = ProductLookups[0];
+        await _syncLock.WaitAsync();
+        try
+        {
+            var whTask = _api.ListWarehousesAsync(suppressProblemBanner: true);
+            var prodTask = _api.ListProductLookupsAsync();
+            await Task.WhenAll(whTask, prodTask);
+
+            if (whTask.Result.IsSuccess && whTask.Result.Value is not null)
+            {
+                MasterDataTabViewModel.ReplaceCollection(WarehouseLookups, whTask.Result.Value);
+                if (WarehouseId != Guid.Empty)
+                    _selectedWarehouse = WarehouseLookups.FirstOrDefault(w => w.Id == WarehouseId);
+                else if (WarehouseLookups.Count > 0)
+                    SelectedWarehouse = WarehouseLookups[0];
+                OnPropertyChanged(nameof(SelectedWarehouse));
+            }
+
+            if (prodTask.Result.IsSuccess && prodTask.Result.Value is not null)
+            {
+                MasterDataTabViewModel.ReplaceCollection(ProductLookups, prodTask.Result.Value);
+                if (ProductId != Guid.Empty)
+                    _selectedProduct = ProductLookups.FirstOrDefault(p => p.Id == ProductId);
+                else if (ProductLookups.Count > 0)
+                    SelectedProduct = ProductLookups[0];
+                OnPropertyChanged(nameof(SelectedProduct));
+            }
+        }
+        finally
+        {
+            _syncLock.Release();
+        }
     }
 
     public async Task<bool> PostReceiptAsync()
     {
         if (WarehouseId == Guid.Empty || ProductId == Guid.Empty || Quantity <= 0m || UnitCost < 0m)
         {
-            LastActionStatus = "Validasi gagal: WarehouseId, ProductId, Quantity (>0), dan UnitCost (>=0) wajib valid.";
+            LastActionStatus = "Validasi gagal: Pilih Gudang, Produk, Quantity (>0), dan UnitCost (>=0).";
             return false;
         }
 
@@ -485,6 +569,7 @@ public sealed class InventoryTabViewModel : WorkspaceTabViewModel
 
     public async Task RefreshBalancesAsync()
     {
+        await _syncLock.WaitAsync();
         IsLoading = true;
         try
         {
@@ -494,14 +579,22 @@ public sealed class InventoryTabViewModel : WorkspaceTabViewModel
 
             if (!res.IsSuccess || res.Value is null) return;
 
+            var whMap = WarehouseLookups.ToDictionary(w => w.Id, w => w.DisplayLabel);
+            var prodMap = ProductLookups.ToDictionary(p => p.Id, p => p.DisplayLabel);
+
             Balances.Clear();
             foreach (var b in res.Value)
-                Balances.Add(b);
+            {
+                whMap.TryGetValue(b.WarehouseId, out var whLabel);
+                prodMap.TryGetValue(b.ProductId, out var prodLabel);
+                Balances.Add(b with { WarehouseLabel = whLabel ?? "", ProductLabel = prodLabel ?? "" });
+            }
             LastActionStatus = Balances.Count == 0 ? "Belum ada saldo stok." : $"Dimuat {Balances.Count} baris saldo stok.";
         }
         finally
         {
             IsLoading = false;
+            _syncLock.Release();
         }
     }
 
@@ -524,6 +617,7 @@ public sealed class InventoryTabViewModel : WorkspaceTabViewModel
 public sealed class ProcurementTabViewModel : WorkspaceTabViewModel
 {
     private readonly NerpDesktopApiClient _api;
+    private readonly SemaphoreSlim _syncLock = new(1, 1);
     private Guid _legalEntityId;
     private Guid _branchId;
     private Guid _warehouseId;
@@ -532,6 +626,11 @@ public sealed class ProcurementTabViewModel : WorkspaceTabViewModel
     private decimal _quantity = 5m;
     private decimal _unitPrice = 100_000m;
     private PurchaseOrderSummaryDto? _selectedOrder;
+    private LookupItemDto? _selectedLegalEntity;
+    private LookupItemDto? _selectedBranch;
+    private LookupItemDto? _selectedWarehouse;
+    private LookupItemDto? _selectedSupplier;
+    private LookupItemDto? _selectedProduct;
     private bool _isLoading;
     private string _statusMessage = "Siap membuat Purchase Order.";
 
@@ -541,22 +640,38 @@ public sealed class ProcurementTabViewModel : WorkspaceTabViewModel
         CanApprovePo = canApprovePo;
         CreatePoCommand = new AsyncRelayCommand(() => CreatePoAsync());
         ApproveSelectedPoCommand = new AsyncRelayCommand(() => ApproveSelectedPoAsync(), () => CanApprovePo && SelectedOrder is not null);
-        RefreshCommand = new AsyncRelayCommand(RefreshAsync);
+        RefreshCommand = new AsyncRelayCommand(RefreshTabAsync);
     }
 
     public bool CanApprovePo { get; }
     public ObservableCollection<PurchaseOrderSummaryDto> PurchaseOrders { get; } = [];
+    public ObservableCollection<LookupItemDto> LegalEntityLookups { get; } = [];
+    public ObservableCollection<LookupItemDto> BranchLookups { get; } = [];
+    public ObservableCollection<LookupItemDto> WarehouseLookups { get; } = [];
     public ObservableCollection<LookupItemDto> SupplierLookups { get; } = [];
     public ObservableCollection<LookupItemDto> ProductLookups { get; } = [];
-
-    private LookupItemDto? _selectedSupplier;
-    private LookupItemDto? _selectedProduct;
 
     public Guid LegalEntityId { get => _legalEntityId; set => SetProperty(ref _legalEntityId, value); }
     public Guid BranchId { get => _branchId; set => SetProperty(ref _branchId, value); }
     public Guid WarehouseId { get => _warehouseId; set => SetProperty(ref _warehouseId, value); }
     public Guid SupplierId { get => _supplierId; set => SetProperty(ref _supplierId, value); }
     public Guid ProductId { get => _productId; set => SetProperty(ref _productId, value); }
+
+    public LookupItemDto? SelectedLegalEntity
+    {
+        get => _selectedLegalEntity;
+        set { if (SetProperty(ref _selectedLegalEntity, value) && value is not null) LegalEntityId = value.Id; }
+    }
+    public LookupItemDto? SelectedBranch
+    {
+        get => _selectedBranch;
+        set { if (SetProperty(ref _selectedBranch, value) && value is not null) BranchId = value.Id; }
+    }
+    public LookupItemDto? SelectedWarehouse
+    {
+        get => _selectedWarehouse;
+        set { if (SetProperty(ref _selectedWarehouse, value) && value is not null) WarehouseId = value.Id; }
+    }
     public LookupItemDto? SelectedSupplier
     {
         get => _selectedSupplier;
@@ -568,23 +683,6 @@ public sealed class ProcurementTabViewModel : WorkspaceTabViewModel
         set { if (SetProperty(ref _selectedProduct, value) && value is not null) ProductId = value.Id; }
     }
 
-    public async Task LoadLookupsAsync()
-    {
-        var sup = await _api.ListSupplierLookupsAsync();
-        if (sup.IsSuccess && sup.Value is not null)
-        {
-            SupplierLookups.Clear();
-            foreach (var s in sup.Value) SupplierLookups.Add(s);
-            if (SelectedSupplier is null && SupplierLookups.Count > 0) SelectedSupplier = SupplierLookups[0];
-        }
-        var prod = await _api.ListProductLookupsAsync();
-        if (prod.IsSuccess && prod.Value is not null)
-        {
-            ProductLookups.Clear();
-            foreach (var p in prod.Value) ProductLookups.Add(p);
-            if (SelectedProduct is null && ProductLookups.Count > 0) SelectedProduct = ProductLookups[0];
-        }
-    }
     public decimal Quantity { get => _quantity; set => SetProperty(ref _quantity, value); }
     public decimal UnitPrice { get => _unitPrice; set => SetProperty(ref _unitPrice, value); }
     public bool IsLoading { get => _isLoading; private set => SetProperty(ref _isLoading, value); }
@@ -604,11 +702,92 @@ public sealed class ProcurementTabViewModel : WorkspaceTabViewModel
     public AsyncRelayCommand ApproveSelectedPoCommand { get; }
     public AsyncRelayCommand RefreshCommand { get; }
 
+    public override void ApplyOrganizationContext(Guid? legalEntityId, Guid? branchId, Guid? warehouseId)
+    {
+        if (legalEntityId.HasValue && legalEntityId.Value != Guid.Empty && LegalEntityId == Guid.Empty)
+        {
+            LegalEntityId = legalEntityId.Value;
+            SelectedLegalEntity = LegalEntityLookups.FirstOrDefault(x => x.Id == legalEntityId.Value);
+        }
+        if (branchId.HasValue && branchId.Value != Guid.Empty && BranchId == Guid.Empty)
+        {
+            BranchId = branchId.Value;
+            SelectedBranch = BranchLookups.FirstOrDefault(x => x.Id == branchId.Value);
+        }
+        if (warehouseId.HasValue && warehouseId.Value != Guid.Empty && WarehouseId == Guid.Empty)
+        {
+            WarehouseId = warehouseId.Value;
+            SelectedWarehouse = WarehouseLookups.FirstOrDefault(x => x.Id == warehouseId.Value);
+        }
+    }
+
+    public override async Task RefreshTabAsync()
+    {
+        await LoadLookupsAsync();
+        await RefreshAsync();
+    }
+
+    public override Task PrimarySaveAsync() => CreatePoAsync();
+
+    public async Task LoadLookupsAsync()
+    {
+        await _syncLock.WaitAsync();
+        try
+        {
+            var leTask = _api.ListLegalEntitiesAsync(suppressProblemBanner: true);
+            var brTask = _api.ListBranchesAsync(suppressProblemBanner: true);
+            var whTask = _api.ListWarehousesAsync(suppressProblemBanner: true);
+            var supTask = _api.ListSupplierLookupsAsync();
+            var prodTask = _api.ListProductLookupsAsync();
+            await Task.WhenAll(leTask, brTask, whTask, supTask, prodTask);
+
+            if (leTask.Result.IsSuccess && leTask.Result.Value is not null)
+            {
+                MasterDataTabViewModel.ReplaceCollection(LegalEntityLookups, leTask.Result.Value);
+                if (LegalEntityId != Guid.Empty) _selectedLegalEntity = LegalEntityLookups.FirstOrDefault(x => x.Id == LegalEntityId);
+                else if (LegalEntityLookups.Count > 0) SelectedLegalEntity = LegalEntityLookups[0];
+                OnPropertyChanged(nameof(SelectedLegalEntity));
+            }
+            if (brTask.Result.IsSuccess && brTask.Result.Value is not null)
+            {
+                MasterDataTabViewModel.ReplaceCollection(BranchLookups, brTask.Result.Value);
+                if (BranchId != Guid.Empty) _selectedBranch = BranchLookups.FirstOrDefault(x => x.Id == BranchId);
+                else if (BranchLookups.Count > 0) SelectedBranch = BranchLookups[0];
+                OnPropertyChanged(nameof(SelectedBranch));
+            }
+            if (whTask.Result.IsSuccess && whTask.Result.Value is not null)
+            {
+                MasterDataTabViewModel.ReplaceCollection(WarehouseLookups, whTask.Result.Value);
+                if (WarehouseId != Guid.Empty) _selectedWarehouse = WarehouseLookups.FirstOrDefault(x => x.Id == WarehouseId);
+                else if (WarehouseLookups.Count > 0) SelectedWarehouse = WarehouseLookups[0];
+                OnPropertyChanged(nameof(SelectedWarehouse));
+            }
+            if (supTask.Result.IsSuccess && supTask.Result.Value is not null)
+            {
+                MasterDataTabViewModel.ReplaceCollection(SupplierLookups, supTask.Result.Value);
+                if (SupplierId != Guid.Empty) _selectedSupplier = SupplierLookups.FirstOrDefault(x => x.Id == SupplierId);
+                else if (SupplierLookups.Count > 0) SelectedSupplier = SupplierLookups[0];
+                OnPropertyChanged(nameof(SelectedSupplier));
+            }
+            if (prodTask.Result.IsSuccess && prodTask.Result.Value is not null)
+            {
+                MasterDataTabViewModel.ReplaceCollection(ProductLookups, prodTask.Result.Value);
+                if (ProductId != Guid.Empty) _selectedProduct = ProductLookups.FirstOrDefault(x => x.Id == ProductId);
+                else if (ProductLookups.Count > 0) SelectedProduct = ProductLookups[0];
+                OnPropertyChanged(nameof(SelectedProduct));
+            }
+        }
+        finally
+        {
+            _syncLock.Release();
+        }
+    }
+
     public async Task<bool> CreatePoAsync()
     {
         if (LegalEntityId == Guid.Empty || BranchId == Guid.Empty || WarehouseId == Guid.Empty || SupplierId == Guid.Empty || ProductId == Guid.Empty || Quantity <= 0m)
         {
-            StatusMessage = "Validasi gagal: LegalEntity, Branch, Warehouse, Supplier, Product, dan Qty (>0) wajib diisi.";
+            StatusMessage = "Validasi gagal: Pilih Perusahaan, Cabang, Gudang, Supplier, Produk, dan Qty (>0).";
             return false;
         }
 
@@ -646,8 +825,9 @@ public sealed class ProcurementTabViewModel : WorkspaceTabViewModel
                 return false;
             }
 
+            var docNo = SelectedOrder.DocNumber;
             await RefreshAsync();
-            StatusMessage = $"PO {SelectedOrder.DocNumber} berhasil di-approve.";
+            StatusMessage = $"PO {docNo} berhasil di-approve.";
             return true;
         }
         finally
@@ -658,15 +838,20 @@ public sealed class ProcurementTabViewModel : WorkspaceTabViewModel
 
     public async Task RefreshAsync()
     {
+        await _syncLock.WaitAsync();
         IsLoading = true;
         try
         {
             var res = await _api.ListPurchaseOrdersAsync();
             if (!res.IsSuccess || res.Value is null) return;
 
+            var supMap = SupplierLookups.ToDictionary(s => s.Id, s => s.DisplayLabel);
             PurchaseOrders.Clear();
             foreach (var po in res.Value)
-                PurchaseOrders.Add(po);
+            {
+                supMap.TryGetValue(po.SupplierId, out var supLabel);
+                PurchaseOrders.Add(po with { SupplierLabel = supLabel ?? "" });
+            }
 
             SelectedOrder = PurchaseOrders.FirstOrDefault();
             StatusMessage = PurchaseOrders.Count == 0 ? "Belum ada Purchase Order." : $"Dimuat {PurchaseOrders.Count} PO.";
@@ -674,6 +859,7 @@ public sealed class ProcurementTabViewModel : WorkspaceTabViewModel
         finally
         {
             IsLoading = false;
+            _syncLock.Release();
         }
     }
 }
@@ -682,6 +868,7 @@ public sealed class SalesO2cTabViewModel : WorkspaceTabViewModel
 {
     private readonly NerpDesktopApiClient _api;
     private readonly SensitiveActionModalState _reasonModal;
+    private readonly SemaphoreSlim _syncLock = new(1, 1);
     private Guid _legalEntityId;
     private Guid _branchId;
     private Guid _warehouseId;
@@ -691,6 +878,12 @@ public sealed class SalesO2cTabViewModel : WorkspaceTabViewModel
     private decimal _quantity = 2m;
     private SalesOrderSummaryDto? _selectedOrder;
     private PaperFormat _selectedPaperFormat = PaperFormat.A4;
+    private LookupItemDto? _selectedLegalEntity;
+    private LookupItemDto? _selectedBranch;
+    private LookupItemDto? _selectedWarehouse;
+    private LookupItemDto? _selectedCustomer;
+    private LookupItemDto? _selectedPriceList;
+    private LookupItemDto? _selectedProduct;
     private bool _isLoading;
     private string _statusMessage = "Siap membuat Sales Order.";
     private string _lastPrintPreview = string.Empty;
@@ -702,21 +895,20 @@ public sealed class SalesO2cTabViewModel : WorkspaceTabViewModel
         _reasonModal = reasonModal;
         CanOverrideCredit = canOverrideCredit;
         CreateOrderCommand = new AsyncRelayCommand(() => CreateOrderAsync());
-        RefreshCommand = new AsyncRelayCommand(RefreshAsync);
+        RefreshCommand = new AsyncRelayCommand(RefreshTabAsync);
         PreviewSelectedInvoiceCommand = new RelayCommand(PreviewSelectedOrderInvoice, () => SelectedOrder is not null);
         ReleaseCreditHoldCommand = new RelayCommand(() => { if (SelectedOrder is not null) RequestCreditOverride(SelectedOrder.Id); }, () => CanOverrideCredit && SelectedOrder is not null);
     }
 
     public bool CanOverrideCredit { get; }
     public ObservableCollection<SalesOrderSummaryDto> SalesOrders { get; } = [];
+    public ObservableCollection<LookupItemDto> LegalEntityLookups { get; } = [];
+    public ObservableCollection<LookupItemDto> BranchLookups { get; } = [];
+    public ObservableCollection<LookupItemDto> WarehouseLookups { get; } = [];
     public ObservableCollection<LookupItemDto> CustomerLookups { get; } = [];
     public ObservableCollection<LookupItemDto> PriceListLookups { get; } = [];
     public ObservableCollection<LookupItemDto> ProductLookups { get; } = [];
     public IReadOnlyList<PaperFormat> PaperFormats { get; } = [PaperFormat.A4, PaperFormat.HalfA4];
-
-    private LookupItemDto? _selectedCustomer;
-    private LookupItemDto? _selectedPriceList;
-    private LookupItemDto? _selectedProduct;
 
     public Guid LegalEntityId { get => _legalEntityId; set => SetProperty(ref _legalEntityId, value); }
     public Guid BranchId { get => _branchId; set => SetProperty(ref _branchId, value); }
@@ -724,6 +916,22 @@ public sealed class SalesO2cTabViewModel : WorkspaceTabViewModel
     public Guid CustomerId { get => _customerId; set => SetProperty(ref _customerId, value); }
     public Guid PriceListId { get => _priceListId; set => SetProperty(ref _priceListId, value); }
     public Guid ProductId { get => _productId; set => SetProperty(ref _productId, value); }
+
+    public LookupItemDto? SelectedLegalEntity
+    {
+        get => _selectedLegalEntity;
+        set { if (SetProperty(ref _selectedLegalEntity, value) && value is not null) LegalEntityId = value.Id; }
+    }
+    public LookupItemDto? SelectedBranch
+    {
+        get => _selectedBranch;
+        set { if (SetProperty(ref _selectedBranch, value) && value is not null) BranchId = value.Id; }
+    }
+    public LookupItemDto? SelectedWarehouse
+    {
+        get => _selectedWarehouse;
+        set { if (SetProperty(ref _selectedWarehouse, value) && value is not null) WarehouseId = value.Id; }
+    }
     public LookupItemDto? SelectedCustomer
     {
         get => _selectedCustomer;
@@ -740,30 +948,6 @@ public sealed class SalesO2cTabViewModel : WorkspaceTabViewModel
         set { if (SetProperty(ref _selectedProduct, value) && value is not null) ProductId = value.Id; }
     }
 
-    public async Task LoadLookupsAsync()
-    {
-        var custs = await _api.ListCustomerLookupsAsync();
-        if (custs.IsSuccess && custs.Value is not null)
-        {
-            CustomerLookups.Clear();
-            foreach (var c in custs.Value) CustomerLookups.Add(c);
-            if (SelectedCustomer is null && CustomerLookups.Count > 0) SelectedCustomer = CustomerLookups[0];
-        }
-        var pls = await _api.ListPriceListLookupsAsync();
-        if (pls.IsSuccess && pls.Value is not null)
-        {
-            PriceListLookups.Clear();
-            foreach (var pl in pls.Value) PriceListLookups.Add(pl);
-            if (SelectedPriceList is null && PriceListLookups.Count > 0) SelectedPriceList = PriceListLookups[0];
-        }
-        var prods = await _api.ListProductLookupsAsync();
-        if (prods.IsSuccess && prods.Value is not null)
-        {
-            ProductLookups.Clear();
-            foreach (var p in prods.Value) ProductLookups.Add(p);
-            if (SelectedProduct is null && ProductLookups.Count > 0) SelectedProduct = ProductLookups[0];
-        }
-    }
     public decimal Quantity { get => _quantity; set => SetProperty(ref _quantity, value); }
     public PaperFormat SelectedPaperFormat { get => _selectedPaperFormat; set => SetProperty(ref _selectedPaperFormat, value); }
     public bool IsLoading { get => _isLoading; private set => SetProperty(ref _isLoading, value); }
@@ -788,11 +972,100 @@ public sealed class SalesO2cTabViewModel : WorkspaceTabViewModel
     public RelayCommand PreviewSelectedInvoiceCommand { get; }
     public RelayCommand ReleaseCreditHoldCommand { get; }
 
+    public override void ApplyOrganizationContext(Guid? legalEntityId, Guid? branchId, Guid? warehouseId)
+    {
+        if (legalEntityId.HasValue && legalEntityId.Value != Guid.Empty && LegalEntityId == Guid.Empty)
+        {
+            LegalEntityId = legalEntityId.Value;
+            SelectedLegalEntity = LegalEntityLookups.FirstOrDefault(x => x.Id == legalEntityId.Value);
+        }
+        if (branchId.HasValue && branchId.Value != Guid.Empty && BranchId == Guid.Empty)
+        {
+            BranchId = branchId.Value;
+            SelectedBranch = BranchLookups.FirstOrDefault(x => x.Id == branchId.Value);
+        }
+        if (warehouseId.HasValue && warehouseId.Value != Guid.Empty && WarehouseId == Guid.Empty)
+        {
+            WarehouseId = warehouseId.Value;
+            SelectedWarehouse = WarehouseLookups.FirstOrDefault(x => x.Id == warehouseId.Value);
+        }
+    }
+
+    public override async Task RefreshTabAsync()
+    {
+        await LoadLookupsAsync();
+        await RefreshAsync();
+    }
+
+    public override Task PrimarySaveAsync() => CreateOrderAsync();
+
+    public async Task LoadLookupsAsync()
+    {
+        await _syncLock.WaitAsync();
+        try
+        {
+            var leTask = _api.ListLegalEntitiesAsync(suppressProblemBanner: true);
+            var brTask = _api.ListBranchesAsync(suppressProblemBanner: true);
+            var whTask = _api.ListWarehousesAsync(suppressProblemBanner: true);
+            var custTask = _api.ListCustomerLookupsAsync();
+            var plTask = _api.ListPriceListLookupsAsync();
+            var prodTask = _api.ListProductLookupsAsync();
+            await Task.WhenAll(leTask, brTask, whTask, custTask, plTask, prodTask);
+
+            if (leTask.Result.IsSuccess && leTask.Result.Value is not null)
+            {
+                MasterDataTabViewModel.ReplaceCollection(LegalEntityLookups, leTask.Result.Value);
+                if (LegalEntityId != Guid.Empty) _selectedLegalEntity = LegalEntityLookups.FirstOrDefault(x => x.Id == LegalEntityId);
+                else if (LegalEntityLookups.Count > 0) SelectedLegalEntity = LegalEntityLookups[0];
+                OnPropertyChanged(nameof(SelectedLegalEntity));
+            }
+            if (brTask.Result.IsSuccess && brTask.Result.Value is not null)
+            {
+                MasterDataTabViewModel.ReplaceCollection(BranchLookups, brTask.Result.Value);
+                if (BranchId != Guid.Empty) _selectedBranch = BranchLookups.FirstOrDefault(x => x.Id == BranchId);
+                else if (BranchLookups.Count > 0) SelectedBranch = BranchLookups[0];
+                OnPropertyChanged(nameof(SelectedBranch));
+            }
+            if (whTask.Result.IsSuccess && whTask.Result.Value is not null)
+            {
+                MasterDataTabViewModel.ReplaceCollection(WarehouseLookups, whTask.Result.Value);
+                if (WarehouseId != Guid.Empty) _selectedWarehouse = WarehouseLookups.FirstOrDefault(x => x.Id == WarehouseId);
+                else if (WarehouseLookups.Count > 0) SelectedWarehouse = WarehouseLookups[0];
+                OnPropertyChanged(nameof(SelectedWarehouse));
+            }
+            if (custTask.Result.IsSuccess && custTask.Result.Value is not null)
+            {
+                MasterDataTabViewModel.ReplaceCollection(CustomerLookups, custTask.Result.Value);
+                if (CustomerId != Guid.Empty) _selectedCustomer = CustomerLookups.FirstOrDefault(x => x.Id == CustomerId);
+                else if (CustomerLookups.Count > 0) SelectedCustomer = CustomerLookups[0];
+                OnPropertyChanged(nameof(SelectedCustomer));
+            }
+            if (plTask.Result.IsSuccess && plTask.Result.Value is not null)
+            {
+                MasterDataTabViewModel.ReplaceCollection(PriceListLookups, plTask.Result.Value);
+                if (PriceListId != Guid.Empty) _selectedPriceList = PriceListLookups.FirstOrDefault(x => x.Id == PriceListId);
+                else if (PriceListLookups.Count > 0) SelectedPriceList = PriceListLookups[0];
+                OnPropertyChanged(nameof(SelectedPriceList));
+            }
+            if (prodTask.Result.IsSuccess && prodTask.Result.Value is not null)
+            {
+                MasterDataTabViewModel.ReplaceCollection(ProductLookups, prodTask.Result.Value);
+                if (ProductId != Guid.Empty) _selectedProduct = ProductLookups.FirstOrDefault(x => x.Id == ProductId);
+                else if (ProductLookups.Count > 0) SelectedProduct = ProductLookups[0];
+                OnPropertyChanged(nameof(SelectedProduct));
+            }
+        }
+        finally
+        {
+            _syncLock.Release();
+        }
+    }
+
     public async Task<bool> CreateOrderAsync()
     {
         if (LegalEntityId == Guid.Empty || BranchId == Guid.Empty || WarehouseId == Guid.Empty || CustomerId == Guid.Empty || PriceListId == Guid.Empty || ProductId == Guid.Empty || Quantity <= 0m)
         {
-            StatusMessage = "Validasi gagal: LegalEntity, Branch, Warehouse, Customer, PriceList, Product, dan Qty (>0) wajib diisi.";
+            StatusMessage = "Validasi gagal: Pilih Perusahaan, Cabang, Gudang, Customer, Price List, Produk, dan Qty (>0).";
             return false;
         }
 
@@ -819,15 +1092,20 @@ public sealed class SalesO2cTabViewModel : WorkspaceTabViewModel
 
     public async Task RefreshAsync()
     {
+        await _syncLock.WaitAsync();
         IsLoading = true;
         try
         {
             var res = await _api.ListSalesOrdersAsync();
             if (!res.IsSuccess || res.Value is null) return;
 
+            var custMap = CustomerLookups.ToDictionary(c => c.Id, c => c.DisplayLabel);
             SalesOrders.Clear();
             foreach (var so in res.Value)
-                SalesOrders.Add(so);
+            {
+                custMap.TryGetValue(so.CustomerId, out var custLabel);
+                SalesOrders.Add(so with { CustomerLabel = custLabel ?? "" });
+            }
 
             SelectedOrder = SalesOrders.FirstOrDefault();
             StatusMessage = SalesOrders.Count == 0 ? "Belum ada Sales Order." : $"Dimuat {SalesOrders.Count} Sales Order.";
@@ -835,6 +1113,7 @@ public sealed class SalesO2cTabViewModel : WorkspaceTabViewModel
         finally
         {
             IsLoading = false;
+            _syncLock.Release();
         }
     }
 
@@ -843,10 +1122,12 @@ public sealed class SalesO2cTabViewModel : WorkspaceTabViewModel
         if (SelectedOrder is null) return;
         var net = SelectedOrder.TotalAmount;
         var ppn = Math.Round(net * 0.11m, 2, MidpointRounding.AwayFromZero);
+        var companyLabel = SelectedLegalEntity?.Name ?? "NERP Enterprise V3 Distributor";
+        var customerLabel = SelectedOrder.CustomerDisplay;
         BuildA4InvoicePreview(
-            "NERP Enterprise V3 Distributor",
+            companyLabel,
             SelectedOrder.DocNumber,
-            $"Customer {SelectedOrder.CustomerId:N}"[..18],
+            customerLabel,
             SelectedPaperFormat,
             [new PrintableDocumentLine(1, "SO-LINE", $"Order {SelectedOrder.DocNumber}", 1m, "LOT", net, net)],
             ppn);
@@ -874,6 +1155,7 @@ public sealed class FinanceGlTabViewModel : WorkspaceTabViewModel
 {
     private readonly NerpDesktopApiClient _api;
     private readonly SensitiveActionModalState _reasonModal;
+    private readonly SemaphoreSlim _syncLock = new(1, 1);
     private Guid _legalEntityId;
     private Guid _debitAccountId;
     private Guid _creditAccountId;
@@ -885,6 +1167,10 @@ public sealed class FinanceGlTabViewModel : WorkspaceTabViewModel
     private decimal _trialBalanceTotalDebit;
     private decimal _trialBalanceTotalCredit;
     private bool _trialBalanceIsBalanced;
+    private LookupItemDto? _selectedLegalEntity;
+    private LookupItemDto? _selectedDebitAccount;
+    private LookupItemDto? _selectedCreditAccount;
+    private FiscalPeriodDto? _selectedFiscalPeriod;
 
     public FinanceGlTabViewModel(NerpDesktopApiClient api, bool canReopenPeriod, SensitiveActionModalState reasonModal)
         : base("finance", "Finance & GL")
@@ -893,40 +1179,57 @@ public sealed class FinanceGlTabViewModel : WorkspaceTabViewModel
         _reasonModal = reasonModal;
         CanReopenPeriod = canReopenPeriod;
         PostJournalCommand = new AsyncRelayCommand(() => PostJournalAsync());
-        LoadTrialBalanceCommand = new AsyncRelayCommand(LoadTrialBalanceAsync);
+        LoadTrialBalanceCommand = new AsyncRelayCommand(RefreshTabAsync);
+        ReopenSelectedPeriodCommand = new RelayCommand(
+            () => { if (SelectedFiscalPeriod is not null) RequestPeriodReopen(SelectedFiscalPeriod.Id); },
+            () => CanReopenPeriod && SelectedFiscalPeriod is not null);
     }
 
     public bool CanReopenPeriod { get; }
     public ObservableCollection<TrialBalanceRowDto> TrialBalanceRows { get; } = [];
+    public ObservableCollection<LookupItemDto> LegalEntityLookups { get; } = [];
     public ObservableCollection<LookupItemDto> AccountLookups { get; } = [];
-
-    private LookupItemDto? _selectedDebitAccount;
-    private LookupItemDto? _selectedCreditAccount;
+    public ObservableCollection<FiscalPeriodDto> FiscalPeriods { get; } = [];
 
     public Guid LegalEntityId { get => _legalEntityId; set => SetProperty(ref _legalEntityId, value); }
     public Guid DebitAccountId { get => _debitAccountId; set => SetProperty(ref _debitAccountId, value); }
     public Guid CreditAccountId { get => _creditAccountId; set => SetProperty(ref _creditAccountId, value); }
+
+    public LookupItemDto? SelectedLegalEntity
+    {
+        get => _selectedLegalEntity;
+        set
+        {
+            if (SetProperty(ref _selectedLegalEntity, value) && value is not null)
+            {
+                LegalEntityId = value.Id;
+                _ = LoadAccountsAndPeriodsAsync();
+            }
+        }
+    }
+
     public LookupItemDto? SelectedDebitAccount
     {
         get => _selectedDebitAccount;
         set { if (SetProperty(ref _selectedDebitAccount, value) && value is not null) DebitAccountId = value.Id; }
     }
+
     public LookupItemDto? SelectedCreditAccount
     {
         get => _selectedCreditAccount;
         set { if (SetProperty(ref _selectedCreditAccount, value) && value is not null) CreditAccountId = value.Id; }
     }
 
-    public async Task LoadLookupsAsync()
+    public FiscalPeriodDto? SelectedFiscalPeriod
     {
-        if (LegalEntityId == Guid.Empty) return;
-        var res = await _api.ListAccountLookupsAsync(LegalEntityId);
-        if (!res.IsSuccess || res.Value is null) return;
-        AccountLookups.Clear();
-        foreach (var a in res.Value) AccountLookups.Add(a);
-        if (SelectedDebitAccount is null && AccountLookups.Count > 0) SelectedDebitAccount = AccountLookups[0];
-        if (SelectedCreditAccount is null && AccountLookups.Count > 1) SelectedCreditAccount = AccountLookups[1];
+        get => _selectedFiscalPeriod;
+        set
+        {
+            if (SetProperty(ref _selectedFiscalPeriod, value))
+                ReopenSelectedPeriodCommand.RaiseCanExecuteChanged();
+        }
     }
+
     public decimal DebitAmount { get => _debitAmount; set => SetProperty(ref _debitAmount, value); }
     public decimal CreditAmount { get => _creditAmount; set => SetProperty(ref _creditAmount, value); }
     public string Description { get => _description; set => SetProperty(ref _description, value); }
@@ -938,12 +1241,94 @@ public sealed class FinanceGlTabViewModel : WorkspaceTabViewModel
 
     public AsyncRelayCommand PostJournalCommand { get; }
     public AsyncRelayCommand LoadTrialBalanceCommand { get; }
+    public RelayCommand ReopenSelectedPeriodCommand { get; }
+
+    public override void ApplyOrganizationContext(Guid? legalEntityId, Guid? branchId, Guid? warehouseId)
+    {
+        if (legalEntityId.HasValue && legalEntityId.Value != Guid.Empty && LegalEntityId == Guid.Empty)
+        {
+            LegalEntityId = legalEntityId.Value;
+            _selectedLegalEntity = LegalEntityLookups.FirstOrDefault(x => x.Id == legalEntityId.Value);
+            OnPropertyChanged(nameof(SelectedLegalEntity));
+        }
+    }
+
+    public override async Task RefreshTabAsync()
+    {
+        await LoadLookupsAsync();
+        await LoadTrialBalanceAsync();
+    }
+
+    public override Task PrimarySaveAsync() => PostJournalAsync();
+
+    public async Task LoadLookupsAsync()
+    {
+        await _syncLock.WaitAsync();
+        try
+        {
+            var leRes = await _api.ListLegalEntitiesAsync(suppressProblemBanner: true);
+            if (leRes.IsSuccess && leRes.Value is not null)
+            {
+                MasterDataTabViewModel.ReplaceCollection(LegalEntityLookups, leRes.Value);
+                if (LegalEntityId != Guid.Empty)
+                    _selectedLegalEntity = LegalEntityLookups.FirstOrDefault(x => x.Id == LegalEntityId);
+                else if (LegalEntityLookups.Count > 0)
+                {
+                    _selectedLegalEntity = LegalEntityLookups[0];
+                    LegalEntityId = _selectedLegalEntity.Id;
+                }
+                OnPropertyChanged(nameof(SelectedLegalEntity));
+            }
+        }
+        finally
+        {
+            _syncLock.Release();
+        }
+
+        await LoadAccountsAndPeriodsAsync();
+    }
+
+    private async Task LoadAccountsAndPeriodsAsync()
+    {
+        if (LegalEntityId == Guid.Empty) return;
+
+        await _syncLock.WaitAsync();
+        try
+        {
+            var accTask = _api.ListAccountLookupsAsync(LegalEntityId);
+            var perTask = _api.ListFiscalPeriodsAsync(LegalEntityId);
+            await Task.WhenAll(accTask, perTask);
+
+            if (accTask.Result.IsSuccess && accTask.Result.Value is not null)
+            {
+                MasterDataTabViewModel.ReplaceCollection(AccountLookups, accTask.Result.Value);
+                if (DebitAccountId != Guid.Empty) _selectedDebitAccount = AccountLookups.FirstOrDefault(a => a.Id == DebitAccountId);
+                else if (AccountLookups.Count > 0) SelectedDebitAccount = AccountLookups[0];
+                OnPropertyChanged(nameof(SelectedDebitAccount));
+
+                if (CreditAccountId != Guid.Empty) _selectedCreditAccount = AccountLookups.FirstOrDefault(a => a.Id == CreditAccountId);
+                else if (AccountLookups.Count > 1) SelectedCreditAccount = AccountLookups[1];
+                OnPropertyChanged(nameof(SelectedCreditAccount));
+            }
+
+            if (perTask.Result.IsSuccess && perTask.Result.Value is not null)
+            {
+                FiscalPeriods.Clear();
+                foreach (var p in perTask.Result.Value) FiscalPeriods.Add(p);
+                SelectedFiscalPeriod = FiscalPeriods.FirstOrDefault();
+            }
+        }
+        finally
+        {
+            _syncLock.Release();
+        }
+    }
 
     public async Task<bool> PostJournalAsync(DateTimeOffset? postingDateUtc = null)
     {
         if (LegalEntityId == Guid.Empty || DebitAccountId == Guid.Empty || CreditAccountId == Guid.Empty)
         {
-            StatusMessage = "Validasi gagal: LegalEntity, Akun Debit, dan Akun Kredit wajib diisi.";
+            StatusMessage = "Validasi gagal: Pilih Perusahaan, Akun Debit, dan Akun Kredit.";
             return false;
         }
 
@@ -984,6 +1369,7 @@ public sealed class FinanceGlTabViewModel : WorkspaceTabViewModel
     {
         if (LegalEntityId == Guid.Empty) return;
 
+        await _syncLock.WaitAsync();
         IsLoading = true;
         try
         {
@@ -1002,6 +1388,7 @@ public sealed class FinanceGlTabViewModel : WorkspaceTabViewModel
         finally
         {
             IsLoading = false;
+            _syncLock.Release();
         }
     }
 
@@ -1011,6 +1398,7 @@ public sealed class FinanceGlTabViewModel : WorkspaceTabViewModel
         _reasonModal.Open("Konfirmasi Reopen Fiscal Period (finance:period:reopen)", async reason =>
         {
             await _api.ReopenFiscalPeriodAsync(periodId, reason);
+            await LoadAccountsAndPeriodsAsync();
         });
     }
 }
@@ -1018,21 +1406,179 @@ public sealed class FinanceGlTabViewModel : WorkspaceTabViewModel
 public sealed class IndonesiaTaxTabViewModel : WorkspaceTabViewModel
 {
     private readonly NerpDesktopApiClient _api;
-    private readonly string _companyName;
+    private readonly SemaphoreSlim _syncLock = new(1, 1);
+    private string _companyName;
     private string _lastCoretaxCsv = string.Empty;
     private string _lastCoretaxXml = string.Empty;
     private string _lastA4Preview = string.Empty;
+    private string _statusMessage = "Siap mengelola Aturan Pajak PPN/PPh, menerbitkan Faktur Pajak & ekspor Coretax.";
+
+    // Tax rule form
+    private string _ruleCode = "PPN-12-DPP";
+    private string _ruleName = "PPN 12% DPP Nilai Lain (11/12)";
+    private string _selectedTaxRuleType = "PpnDppNilaiLain";
+    private decimal _ruleRatePercent = 12m;
+    private decimal _ruleDppNumerator = 11m;
+    private decimal _ruleDppDenominator = 12m;
+
+    // Faktur Pajak form
+    private string _nsfpNumber = "010.001-26.00000001";
+    private string _sourceInvoiceNumber = "INV-2026-0001";
+    private string _sellerNpwp = "01.111.222.3-444.000";
+    private string _buyerNpwp = "02.555.666.7-888.000";
+    private string _buyerName = string.Empty;
+    private decimal _taxBaseAmount = 12_000_000m;
+    private string _pphRuleCode = string.Empty;
 
     public IndonesiaTaxTabViewModel(NerpDesktopApiClient api, string companyName) : base("tax", "Pajak & Coretax")
     {
         _api = api;
-        _companyName = companyName;
+        _companyName = string.IsNullOrWhiteSpace(companyName) ? "NERP Enterprise V3" : companyName;
+        RefreshCommand = new AsyncRelayCommand(RefreshAsync);
+        CreateTaxRuleCommand = new AsyncRelayCommand(() => CreateTaxRuleFromFormAsync());
+        SeedDefaultTaxRulesCommand = new AsyncRelayCommand(() => SeedDefaultTaxRulesAsync());
+        IssueFakturCommand = new AsyncRelayCommand(() => IssueFakturFromFormAsync());
+        ExportCoretaxCommand = new AsyncRelayCommand(() => ExportCoretaxAsync());
     }
 
+    public ObservableCollection<TaxRuleDto> TaxRules { get; } = [];
     public ObservableCollection<TaxInvoiceDto> IssuedInvoices { get; } = [];
+    public IReadOnlyList<string> TaxRuleTypes { get; } = ["PpnStandard", "PpnDppNilaiLain", "Pph22", "Pph23"];
+
     public string LastCoretaxCsv { get => _lastCoretaxCsv; private set => SetProperty(ref _lastCoretaxCsv, value); }
     public string LastCoretaxXml { get => _lastCoretaxXml; private set => SetProperty(ref _lastCoretaxXml, value); }
     public string LastA4Preview { get => _lastA4Preview; private set => SetProperty(ref _lastA4Preview, value); }
+    public string StatusMessage { get => _statusMessage; private set => SetProperty(ref _statusMessage, value); }
+
+    public string RuleCode { get => _ruleCode; set => SetProperty(ref _ruleCode, value); }
+    public string RuleName { get => _ruleName; set => SetProperty(ref _ruleName, value); }
+    public string SelectedTaxRuleType { get => _selectedTaxRuleType; set => SetProperty(ref _selectedTaxRuleType, value); }
+    public decimal RuleRatePercent { get => _ruleRatePercent; set => SetProperty(ref _ruleRatePercent, value); }
+    public decimal RuleDppNumerator { get => _ruleDppNumerator; set => SetProperty(ref _ruleDppNumerator, value); }
+    public decimal RuleDppDenominator { get => _ruleDppDenominator; set => SetProperty(ref _ruleDppDenominator, value); }
+
+    public string NsfpNumber { get => _nsfpNumber; set => SetProperty(ref _nsfpNumber, value); }
+    public string SourceInvoiceNumber { get => _sourceInvoiceNumber; set => SetProperty(ref _sourceInvoiceNumber, value); }
+    public string SellerNpwp { get => _sellerNpwp; set => SetProperty(ref _sellerNpwp, value); }
+    public string BuyerNpwp { get => _buyerNpwp; set => SetProperty(ref _buyerNpwp, value); }
+    public string BuyerName { get => _buyerName; set => SetProperty(ref _buyerName, value); }
+    public decimal TaxBaseAmount { get => _taxBaseAmount; set => SetProperty(ref _taxBaseAmount, value); }
+    public string PphRuleCode { get => _pphRuleCode; set => SetProperty(ref _pphRuleCode, value); }
+
+    public AsyncRelayCommand RefreshCommand { get; }
+    public AsyncRelayCommand CreateTaxRuleCommand { get; }
+    public AsyncRelayCommand SeedDefaultTaxRulesCommand { get; }
+    public AsyncRelayCommand IssueFakturCommand { get; }
+    public AsyncRelayCommand ExportCoretaxCommand { get; }
+
+    public override Task RefreshTabAsync() => RefreshAsync();
+    public override Task PrimarySaveAsync() => IssueFakturFromFormAsync();
+
+    public async Task RefreshAsync()
+    {
+        await _syncLock.WaitAsync();
+        try
+        {
+            var ruleTask = _api.ListTaxRulesAsync();
+            var invTask = _api.ListTaxInvoicesAsync();
+            await Task.WhenAll(ruleTask, invTask);
+
+            if (ruleTask.Result.IsSuccess && ruleTask.Result.Value is not null)
+            {
+                TaxRules.Clear();
+                foreach (var r in ruleTask.Result.Value) TaxRules.Add(r);
+            }
+
+            if (invTask.Result.IsSuccess && invTask.Result.Value is not null)
+            {
+                IssuedInvoices.Clear();
+                foreach (var inv in invTask.Result.Value) IssuedInvoices.Add(inv);
+            }
+
+            StatusMessage = $"Dimuat {TaxRules.Count} aturan pajak dan {IssuedInvoices.Count} Faktur Pajak.";
+        }
+        finally
+        {
+            _syncLock.Release();
+        }
+    }
+
+    public async Task<bool> SeedDefaultTaxRulesAsync()
+    {
+        var r1 = await _api.CreateTaxRuleAsync("PPN-12-DPP", "PPN 12% DPP Nilai Lain (11/12)", 1, 12m, 11m, 12m, new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero), null);
+        var r2 = await _api.CreateTaxRuleAsync("PPH-23", "PPh 23 Jasa 2%", 3, 2m, 1m, 1m, new DateTimeOffset(2024, 1, 1, 0, 0, 0, TimeSpan.Zero), null);
+        await RefreshAsync();
+        StatusMessage = r1.IsSuccess || r2.IsSuccess
+            ? "Aturan pajak default Indonesia (PPN 12% DPP 11/12 & PPh 23 2%) siap digunakan."
+            : $"Gagal membuat aturan pajak default: {r1.Problem?.Detail ?? r2.Problem?.Detail}";
+        return r1.IsSuccess || r2.IsSuccess;
+    }
+
+    public async Task<bool> CreateTaxRuleFromFormAsync()
+    {
+        if (string.IsNullOrWhiteSpace(RuleCode) || string.IsNullOrWhiteSpace(RuleName))
+        {
+            StatusMessage = "Kode dan Nama aturan pajak wajib diisi.";
+            return false;
+        }
+
+        var taxTypeInt = SelectedTaxRuleType switch
+        {
+            "PpnStandard" => 0,
+            "PpnDppNilaiLain" => 1,
+            "Pph22" => 2,
+            "Pph23" => 3,
+            _ => 1
+        };
+
+        var res = await _api.CreateTaxRuleAsync(
+            RuleCode.Trim(),
+            RuleName.Trim(),
+            taxTypeInt,
+            RuleRatePercent,
+            RuleDppNumerator,
+            RuleDppDenominator,
+            new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            null);
+
+        if (!res.IsSuccess)
+        {
+            StatusMessage = $"Gagal simpan aturan pajak: {res.Problem?.Detail}";
+            return false;
+        }
+
+        await RefreshAsync();
+        StatusMessage = $"Aturan pajak '{RuleCode.Trim()}' berhasil disimpan.";
+        return true;
+    }
+
+    public async Task<bool> IssueFakturFromFormAsync()
+    {
+        if (string.IsNullOrWhiteSpace(NsfpNumber) || string.IsNullOrWhiteSpace(SourceInvoiceNumber) || string.IsNullOrWhiteSpace(BuyerName) || TaxBaseAmount <= 0m)
+        {
+            StatusMessage = "Validasi gagal: NSFP, No. Invoice, Nama Pembeli, dan DPP (>0) wajib diisi.";
+            return false;
+        }
+
+        var issued = await IssueAndPreviewFakturPajakAsync(
+            NsfpNumber.Trim(),
+            SourceInvoiceNumber.Trim(),
+            SellerNpwp.Trim(),
+            BuyerNpwp.Trim(),
+            BuyerName.Trim(),
+            TaxBaseAmount,
+            DateTimeOffset.UtcNow,
+            string.IsNullOrWhiteSpace(PphRuleCode) ? null : PphRuleCode.Trim());
+
+        if (issued is null)
+        {
+            StatusMessage = "Gagal menerbitkan Faktur Pajak. Pastikan aturan PPN aktif telah dibuat (klik 1-Klik Aturan Default).";
+            return false;
+        }
+
+        StatusMessage = $"Faktur Pajak {issued.NsfpNumber} terbit: DPP Nilai Lain {issued.DppNilaiLainAmount:N0}, PPN {issued.PpnAmount:N0}, Total {issued.TotalPayableAmount:N0}.";
+        return true;
+    }
 
     public async Task<TaxInvoiceDto?> IssueAndPreviewFakturPajakAsync(
         string nsfpNumber,
@@ -1069,10 +1615,15 @@ public sealed class IndonesiaTaxTabViewModel : WorkspaceTabViewModel
         var csv = await _api.ExportCoretaxCsvAsync();
         var xml = await _api.ExportCoretaxXmlAsync();
         if (!csv.IsSuccess || !xml.IsSuccess)
+        {
+            StatusMessage = $"Gagal ekspor Coretax: {csv.Problem?.Detail ?? xml.Problem?.Detail}";
             return false;
+        }
 
         LastCoretaxCsv = csv.Value ?? string.Empty;
         LastCoretaxXml = xml.Value ?? string.Empty;
+        LastA4Preview = $"=== CORETAX CSV ===\n{LastCoretaxCsv}\n=== CORETAX XML ===\n{LastCoretaxXml}";
+        StatusMessage = "Ekspor Coretax CSV & XML berhasil dibuat.";
         return true;
     }
 }
