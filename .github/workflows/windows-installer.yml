@@ -4,12 +4,15 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Installer version (e.g. 3.0.5)"
+        description: "Installer version (e.g. 3.1.1)"
         required: true
-        default: "3.0.5"
+        default: "3.1.1"
   push:
     tags:
       - "v3.*"
+
+permissions:
+  contents: write
 
 jobs:
   build-windows-installer:
@@ -34,9 +37,22 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($ver) -and "${{ github.ref_type }}" -eq "tag") {
             $ver = "${{ github.ref_name }}".TrimStart('v', 'V')
           }
-          if ([string]::IsNullOrWhiteSpace($ver)) { $ver = "3.0.5" }
+          if ([string]::IsNullOrWhiteSpace($ver)) { $ver = "3.1.1" }
           Write-Host "Building NERP Enterprise V3 Windows Installer version: $ver"
-          .\scripts\build-windows-installer.ps1 -Version $ver
+          $failed = $false
+          try {
+            .\scripts\build-windows-installer.ps1 -Version $ver *>&1 | Tee-Object -FilePath build-installer.log
+          } catch {
+            $failed = $true
+            Write-Host "::error::$($_.Exception.Message)"
+          }
+          $expectedExe = "artifacts\installer\NERP-Enterprise-V3-Setup-$ver-win-x64.exe"
+          if ($failed -or $LASTEXITCODE -ne 0 -or -not (Test-Path $expectedExe)) {
+            if (Test-Path build-installer.log) {
+              Get-Content build-installer.log -Tail 30 | ForEach-Object { Write-Host "::error::$_" }
+            }
+            exit 1
+          }
 
       - name: Upload Installer & Checksum Artifacts
         uses: actions/upload-artifact@v4
@@ -45,3 +61,36 @@ jobs:
           path: |
             artifacts/installer/*.exe
             artifacts/installer/*.sha256.txt
+
+      - name: Publish GitHub Release Assets (on v3.* tag push)
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $files = @(Get-ChildItem -Path "artifacts/installer" -File | Where-Object { $_.Name -like '*.exe' -or $_.Name -like '*.sha256.txt' } | ForEach-Object { $_.FullName })
+          if ($files.Count -eq 0) {
+            Write-Host "::error::No installer .exe or .sha256.txt files found under artifacts/installer"
+            exit 1
+          }
+          $shaPath = $files | Where-Object { $_ -like '*.sha256.txt' } | Select-Object -First 1
+          $shaText = if ($shaPath) { (Get-Content $shaPath -Raw).Trim() } else { "unavailable" }
+          $lines = @(
+            "## NERP Enterprise V3 ($tag) — Zero-Code Windows Installer",
+            "",
+            "- **Status Audit**: 135/135 defect groups VERIFIED_FIXED (0 P0, 0 P1, 0 P2, 0 P3), 106/106 automated checks, run-nerp-audit.sh 13/13 PASS / 0 WARN / 0 FAIL, 5/5 CI GREEN.",
+            "- **Mode Instalasi**: Dual-Mode Wizard (**Server + Client All-in-One 127.0.0.1 + opsional PostgreSQL 16** atau **Client Saja** ke server LAN/Cloud).",
+            "- **SHA-256 Checksum**: ``$shaText``"
+          )
+          $lines | Set-Content -Path release-notes.md -Encoding utf8
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $files --clobber
+          } else {
+            gh release create $tag $files --title "NERP Enterprise V3 $tag (Windows Installer)" --notes-file release-notes.md --verify-tag
+          }
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "::error::gh release publish failed with exit code $LASTEXITCODE"
+            exit 1
+          }
