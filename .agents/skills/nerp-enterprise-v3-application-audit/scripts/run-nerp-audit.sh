@@ -32,12 +32,14 @@ REQUIRED_SKILLS=(
   ".agents/skills/nerp-desktop-wpf-ui-standards/SKILL.md"
   ".agents/skills/nerp-sfa-android-kotlin/SKILL.md"
   ".agents/skills/nerp-enterprise-v3-application-audit/SKILL.md"
+  ".agents/skills/nerp-hrms-enterprise-standards/SKILL.md"
 )
 REQUIRED_RULES=(
   ".agents/rules/nerp-architecture.md"
   ".agents/rules/nerp-desktop-wpf.md"
   ".agents/rules/nerp-sfa-android.md"
   ".agents/rules/nerp-audit.md"
+  ".agents/rules/nerp-hrms.md"
 )
 
 MISSING_GOV=0
@@ -48,7 +50,7 @@ for f in "${REQUIRED_SKILLS[@]}" "${REQUIRED_RULES[@]}"; do
   fi
 done
 if [[ "$MISSING_GOV" -eq 0 ]]; then
-  log_pass "All 5 required Skills and 4 Workspace Rules are present."
+  log_pass "All 6 required Skills and 5 Workspace Rules are present."
 fi
 
 if grep -qi "Zero .sln, .csproj, or .cs files exist" docs/audit/PROJECT_AUDIT.md 2>/dev/null; then

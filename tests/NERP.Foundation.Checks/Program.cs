@@ -148,6 +148,7 @@ public static class Program
         await RunAsyncCheck("POL-001: Wave 5 Core Polish (IdempotencyKeyHelper SHA-256, CorrelationId Regex, Platform/IAM/MasterData RFC 4180 CSV & UOM Convert, Inventory Serial/Expiry/Per-Lot Reconcile, Quotation Price Lock & Zero SO Sequence Burn)", CheckWave5CorePolishAsync);
         await RunAsyncCheck("POL-002: Wave 5 Finance/Ops/Webhook Polish (AP Overdraft Guard 409, Period Lock & No-Op Version Stability, CostCenter GET, PartialRejected Recipient, 0-IDR Faktur Guard, Outbound Dedupe & Inbound Live HMAC)", CheckWave5FinanceOpsWebhookPolishAsync);
         await RunAsyncCheck("POL-003: Wave 5 Desktop, XAML Theme Tokens, CWD-Safe Scripts & V3 Deploy Docs (Port 8080, ClientConfigStore LastError, IsDirty Close Guard, 0 Hardcoded Hex Brushes, ISCC Check, HSTS Warning & CI CVE Gate)", CheckWave5DesktopScriptsAndHygieneAsync);
+        RunCheck("HR-000: Wave HR-0 15-Pillar HRMS Skill MD, Workspace Rule, ADR-027 & Audit Gate Contract", CheckWaveHr0HrmsGovernanceContract);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -5449,6 +5450,62 @@ public static class Program
         AssertTrue(!issContent.Contains("{ Remove-Item", StringComparison.Ordinal)
                    && issContent.Contains("Remove-Item -LiteralPath", StringComparison.Ordinal),
             "NERP.Desktop.Wpf.iss [UninstallRun] must not contain unescaped PowerShell curly braces (Inno Setup constant syntax error).");
+    }
+
+    private static void CheckWaveHr0HrmsGovernanceContract()
+    {
+        var repoRoot = FindRepoRoot();
+
+        var skillPath = Path.Combine(repoRoot, ".agents", "skills", "nerp-hrms-enterprise-standards", "SKILL.md");
+        var catalogPath = Path.Combine(repoRoot, ".agents", "skills", "nerp-hrms-enterprise-standards", "references", "hrms-15-pillar-domain-catalog.md");
+        var compliancePath = Path.Combine(repoRoot, ".agents", "skills", "nerp-hrms-enterprise-standards", "references", "indonesia-and-multi-territory-compliance.md");
+        var privacyPath = Path.Combine(repoRoot, ".agents", "skills", "nerp-hrms-enterprise-standards", "references", "hr-privacy-medical-and-sod.md");
+        var rulePath = Path.Combine(repoRoot, ".agents", "rules", "nerp-hrms.md");
+        var adrPath = Path.Combine(repoRoot, "docs", "adr", "ADR-027-hrms-enterprise-15-pillar-and-gl-integration.md");
+        var auditScriptPath = Path.Combine(repoRoot, ".agents", "skills", "nerp-enterprise-v3-application-audit", "scripts", "run-nerp-audit.sh");
+
+        foreach (var path in new[] { skillPath, catalogPath, compliancePath, privacyPath, rulePath, adrPath, auditScriptPath })
+        {
+            AssertTrue(File.Exists(path), $"Missing Wave HR-0 governance artifact: {path}");
+        }
+
+        var skill = File.ReadAllText(skillPath);
+        var catalog = File.ReadAllText(catalogPath);
+        var compliance = File.ReadAllText(compliancePath);
+        var privacy = File.ReadAllText(privacyPath);
+        var rule = File.ReadAllText(rulePath);
+        var adr = File.ReadAllText(adrPath);
+        var auditScript = File.ReadAllText(auditScriptPath);
+
+        AssertTrue(skill.Contains("15-Pillar", StringComparison.Ordinal)
+                   && skill.Contains("ARCH-013", StringComparison.Ordinal)
+                   && skill.Contains("FORCE ROW LEVEL SECURITY", StringComparison.Ordinal)
+                   && skill.Contains("HR_SOD_VIOLATION", StringComparison.Ordinal),
+            "nerp-hrms-enterprise-standards SKILL.md missing core 15-Pillar / ARCH-013 / FORCE RLS / SoD invariants.");
+        AssertTrue(catalog.Contains("15-Pillar", StringComparison.Ordinal)
+                   && catalog.Contains("wellness_pulse_responses", StringComparison.Ordinal)
+                   && catalog.Contains("hr_analytics_snapshots", StringComparison.Ordinal),
+            "hrms-15-pillar-domain-catalog.md missing full 15-pillar table catalog.");
+        AssertTrue(compliance.Contains("PPh 21", StringComparison.Ordinal)
+                   && compliance.Contains("BPJS", StringComparison.Ordinal)
+                   && compliance.Contains("UMP/UMK", StringComparison.Ordinal),
+            "indonesia-and-multi-territory-compliance.md missing PPh 21 TER / BPJS / UMP/UMK rules.");
+        AssertTrue(privacy.Contains("HR_SOD_VIOLATION", StringComparison.Ordinal)
+                   && privacy.Contains("wellness_pulse_responses", StringComparison.Ordinal),
+            "hr-privacy-medical-and-sod.md missing SoD or wellness anonymity contract.");
+        AssertTrue(rule.Contains("ARCH-013", StringComparison.Ordinal)
+                   && rule.Contains("HR_SOD_VIOLATION", StringComparison.Ordinal)
+                   && rule.Contains("wellness_pulse_responses", StringComparison.Ordinal)
+                   && rule.Contains("ADR-027", StringComparison.Ordinal),
+            ".agents/rules/nerp-hrms.md missing mandatory HRMS architectural rules.");
+        AssertTrue(adr.Contains("ADR-027", StringComparison.Ordinal)
+                   && adr.Contains("15-Pillar", StringComparison.Ordinal)
+                   && adr.Contains("ARCH-013", StringComparison.Ordinal)
+                   && adr.Contains("FORCE ROW LEVEL SECURITY", StringComparison.Ordinal),
+            "ADR-027 missing HRMS architectural decision record invariants.");
+        AssertTrue(auditScript.Contains("nerp-hrms-enterprise-standards/SKILL.md", StringComparison.Ordinal)
+                   && auditScript.Contains(".agents/rules/nerp-hrms.md", StringComparison.Ordinal),
+            "run-nerp-audit.sh must enforce presence of HRMS Skill MD and nerp-hrms workspace rule.");
     }
 
     private static void RunCheck(string name, Action action)
