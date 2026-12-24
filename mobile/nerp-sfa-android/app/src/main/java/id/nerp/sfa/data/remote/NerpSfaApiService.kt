@@ -18,6 +18,9 @@ interface NerpSfaApiService {
     @POST("api/v1/auth/login")
     suspend fun login(@Body request: LoginRequest): Response<AuthTokenResponse>
 
+    @POST("api/v1/auth/refresh")
+    suspend fun refreshToken(@Body request: RefreshTokenRequest): Response<AuthTokenResponse>
+
     @GET("api/v1/sfa/policy")
     suspend fun getSyncPolicy(): Response<OfflineSyncPolicyDto>
 

@@ -1,14 +1,32 @@
 # NERP Enterprise V3 — Hardened Cloud Multi-Tenant Stack
 # Only Caddy exposes ports 80 & 443 to the public internet.
-# PostgreSQL (5432) and NERP.Api (8080) are isolated on an internal Docker network (zero public exposure).
+# PostgreSQL (5432), NERP.Api (8080), and NERP.Worker are isolated on nerp_internal (zero public exposure).
+# - wal-init guarantees postgres:postgres ownership + atomic temp+mv WAL archiving (BUG-P0-40).
+# - Discrete NERP_DB_* env vars avoid connection-string password interpolation (BUG-P0-41).
+# - Mounts ONLY portable bootstrap SQL instead of ./src (BUG-P1-44).
 
 services:
+  wal-init:
+    image: postgres:16-alpine
+    container_name: nerp-cloud-wal-init
+    user: "0:0"
+    restart: "no"
+    command:
+      - "sh"
+      - "-c"
+      - "mkdir -p /var/lib/postgresql/wal_archive && chown -R postgres:postgres /var/lib/postgresql/wal_archive && chmod 700 /var/lib/postgresql/wal_archive"
+    volumes:
+      - nerp_pg_wal:/var/lib/postgresql/wal_archive
+
   postgres:
     image: postgres:16-alpine
     container_name: nerp-cloud-postgres
     restart: unless-stopped
     networks:
       - nerp_internal
+    depends_on:
+      wal-init:
+        condition: service_completed_successfully
     environment:
       POSTGRES_DB: ${NERP_DB_NAME:-nerp_v3}
       POSTGRES_USER: ${NERP_DB_ADMIN_USER:-nerp_admin}
@@ -24,14 +42,14 @@ services:
       - "-c"
       - "archive_timeout=300"
       - "-c"
-      - "archive_command=test ! -f /var/lib/postgresql/wal_archive/%f && cp %p /var/lib/postgresql/wal_archive/%f"
+      - "archive_command=test ! -f /var/lib/postgresql/wal_archive/%f && cp %p /var/lib/postgresql/wal_archive/%f.tmp && mv /var/lib/postgresql/wal_archive/%f.tmp /var/lib/postgresql/wal_archive/%f"
       - "-c"
       - "max_connections=200"
     volumes:
       - nerp_pg_data:/var/lib/postgresql/data
       - nerp_pg_wal:/var/lib/postgresql/wal_archive
       - ./scripts/postgres-init:/docker-entrypoint-initdb.d:ro
-      - ./src:/nerp-migrations:ro
+      - ./deploy/nerp-v3-portable-bootstrap.sql:/nerp-migrations/nerp-v3-portable-bootstrap.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${NERP_DB_ADMIN_USER:-nerp_admin} -d ${NERP_DB_NAME:-nerp_v3}"]
       interval: 10s
@@ -52,7 +70,12 @@ services:
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       NERP_JWT_SECRET: ${NERP_JWT_SECRET:?NERP_JWT_SECRET is required}
-      NERP_DB_CONNECTION_STRING: Host=postgres;Port=5432;Database=${NERP_DB_NAME:-nerp_v3};Username=${NERP_DB_APP_USER:-nerp_app};Password=${NERP_DB_APP_PASSWORD:?NERP_DB_APP_PASSWORD is required};SSL Mode=Prefer
+      NERP_DB_HOST: postgres
+      NERP_DB_PORT: "5432"
+      NERP_DB_NAME: ${NERP_DB_NAME:-nerp_v3}
+      NERP_DB_USER: ${NERP_DB_APP_USER:-nerp_app}
+      NERP_DB_PASSWORD: ${NERP_DB_APP_PASSWORD:?NERP_DB_APP_PASSWORD is required}
+      NERP_DB_SSL_MODE: Prefer
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://localhost:8080/ready || exit 1"]
       interval: 15s
@@ -72,7 +95,12 @@ services:
         condition: service_healthy
     environment:
       DOTNET_ENVIRONMENT: Production
-      NERP_DB_CONNECTION_STRING: Host=postgres;Port=5432;Database=${NERP_DB_NAME:-nerp_v3};Username=${NERP_DB_APP_USER:-nerp_app};Password=${NERP_DB_APP_PASSWORD:?NERP_DB_APP_PASSWORD is required};SSL Mode=Prefer
+      NERP_DB_HOST: postgres
+      NERP_DB_PORT: "5432"
+      NERP_DB_NAME: ${NERP_DB_NAME:-nerp_v3}
+      NERP_DB_USER: ${NERP_DB_APP_USER:-nerp_app}
+      NERP_DB_PASSWORD: ${NERP_DB_APP_PASSWORD:?NERP_DB_APP_PASSWORD is required}
+      NERP_DB_SSL_MODE: Prefer
 
   caddy:
     image: caddy:2-alpine

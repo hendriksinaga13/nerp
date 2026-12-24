@@ -15,6 +15,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -24,10 +26,12 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -35,7 +39,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import id.nerp.sfa.domain.DraftOrderLinePayload
 import id.nerp.sfa.domain.SfaDomainPolicy
+import java.math.BigDecimal
 
 data class GpsReading(
     val latitude: Double?,
@@ -253,29 +259,193 @@ private fun VisitAndNewOutletTab(state: SfaUiState, onReadGps: () -> GpsReading,
 @Composable
 private fun TakingOrderTab(state: SfaUiState, viewModel: SfaViewModel) {
     var customerName by remember { mutableStateOf(state.customers.firstOrNull()?.name ?: "") }
+    var customerMenuExpanded by remember { mutableStateOf(false) }
+
+    var productSearch by remember { mutableStateOf("") }
+    var productMenuExpanded by remember { mutableStateOf(false) }
+    var selectedProductId by remember { mutableStateOf(state.products.firstOrNull()?.id ?: "") }
+    val selectedProduct = state.products.firstOrNull { it.id == selectedProductId } ?: state.products.firstOrNull()
+
     var qtyRaw by remember { mutableStateOf("1") }
-    var unitPriceRaw by remember { mutableStateOf("50000") }
+    var unitPriceRaw by remember {
+        mutableStateOf(
+            selectedProduct?.standardPriceStr?.takeIf { it != "0.00" } ?: "50000"
+        )
+    }
     var notes by remember { mutableStateOf("") }
-    val selectedProduct = state.products.firstOrNull()
+    val cartLines = remember { mutableStateListOf<DraftOrderLinePayload>() }
+    val filteredProducts = remember(state.products, productSearch) {
+        if (productSearch.isBlank()) {
+            state.products
+        } else {
+            val q = productSearch.trim()
+            state.products.filter {
+                it.sku.contains(q, ignoreCase = true) || it.name.contains(q, ignoreCase = true)
+            }
+        }
+    }
+
+    val cartGrandTotal = remember(cartLines.toList()) {
+        runCatching {
+            SfaDomainPolicy.calculateOrderSubtotal(
+                cartLines.map { SfaDomainPolicy.parseMoney(it.quantity) to SfaDomainPolicy.parseMoney(it.unitPrice) }
+            )
+        }.getOrDefault(BigDecimal.ZERO)
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.verticalScroll(rememberScrollState())) {
-        Text("Taking Order — Draft Sales Order (BigDecimal)", fontWeight = FontWeight.Bold)
-        OutlinedTextField(customerName, { customerName = it }, label = { Text("Nama Pelanggan") }, modifier = Modifier.fillMaxWidth())
-        Text("Produk Terpilih: ${selectedProduct?.let { "${it.sku} — ${it.name}" } ?: "Refresh katalog terlebih dahulu"}")
-        OutlinedTextField(qtyRaw, { qtyRaw = it }, label = { Text("Kuantitas") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(unitPriceRaw, { unitPriceRaw = it }, label = { Text("Harga Satuan (Rp)") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(notes, { notes = it }, label = { Text("Catatan Order") }, modifier = Modifier.fillMaxWidth())
-        Button(
+        Text("Taking Order — Multi-Line Cart (BigDecimal)", fontWeight = FontWeight.Bold)
+
+        // Customer selector
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedTextField(
+                value = customerName,
+                onValueChange = { customerName = it },
+                label = { Text("Pelanggan") },
+                modifier = Modifier.weight(1f)
+            )
+            if (state.customers.isNotEmpty()) {
+                OutlinedButton(onClick = { customerMenuExpanded = true }) {
+                    Text("Pilih")
+                }
+                DropdownMenu(
+                    expanded = customerMenuExpanded,
+                    onDismissRequest = { customerMenuExpanded = false }
+                ) {
+                    state.customers.forEach { c ->
+                        DropdownMenuItem(
+                            text = { Text("${c.code} — ${c.name}") },
+                            onClick = {
+                                customerName = c.name
+                                customerMenuExpanded = false
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Product Picker (searchable dropdown from Room catalog)
+        OutlinedTextField(
+            value = productSearch,
+            onValueChange = { productSearch = it },
+            label = { Text("Cari SKU / Nama Produk (${state.products.size} katalog)") },
+            modifier = Modifier.fillMaxWidth()
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = selectedProduct?.let { "${it.sku} — ${it.name}" } ?: "Refresh katalog terlebih dahulu",
+                modifier = Modifier.weight(1f),
+                fontWeight = FontWeight.Medium
+            )
+            OutlinedButton(
+                onClick = { productMenuExpanded = true },
+                enabled = filteredProducts.isNotEmpty()
+            ) {
+                Text("Pilih Produk")
+            }
+            DropdownMenu(
+                expanded = productMenuExpanded,
+                onDismissRequest = { productMenuExpanded = false }
+            ) {
+                filteredProducts.take(30).forEach { prod ->
+                    val priceLabel = runCatching {
+                        val p = SfaDomainPolicy.parseMoney(prod.standardPriceStr)
+                        if (p > BigDecimal.ZERO) " • ${SfaDomainPolicy.formatIdr(p)}" else ""
+                    }.getOrDefault("")
+                    DropdownMenuItem(
+                        text = { Text("${prod.sku} — ${prod.name}$priceLabel") },
+                        onClick = {
+                            selectedProductId = prod.id
+                            if (prod.standardPriceStr != "0.00" && prod.standardPriceStr.isNotBlank()) {
+                                unitPriceRaw = prod.standardPriceStr
+                            }
+                            productMenuExpanded = false
+                        }
+                    )
+                }
+            }
+        }
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedTextField(qtyRaw, { qtyRaw = it }, label = { Text("Qty") }, modifier = Modifier.weight(1f))
+            OutlinedTextField(unitPriceRaw, { unitPriceRaw = it }, label = { Text("Harga Satuan (Rp)") }, modifier = Modifier.weight(1.5f))
+        }
+
+        OutlinedButton(
             onClick = {
-                if (selectedProduct != null) {
-                    val cid = state.customers.firstOrNull { it.name.equals(customerName, true) }?.id ?: "manual-outlet"
-                    viewModel.submitDraftOrder(cid, customerName.ifBlank { "Outlet" }, selectedProduct, qtyRaw, unitPriceRaw, notes)
-                    notes = ""
+                val prod = selectedProduct ?: return@OutlinedButton
+                val qty = runCatching { SfaDomainPolicy.parseMoney(qtyRaw) }.getOrDefault(BigDecimal.ZERO)
+                val price = runCatching { SfaDomainPolicy.parseMoney(unitPriceRaw) }.getOrDefault(BigDecimal.ZERO)
+                if (qty > BigDecimal.ZERO && price >= BigDecimal.ZERO) {
+                    val lineTotal = SfaDomainPolicy.calculateOrderSubtotal(listOf(qty to price))
+                    cartLines.add(
+                        DraftOrderLinePayload(
+                            productId = prod.id,
+                            sku = prod.sku,
+                            productName = prod.name,
+                            quantity = qty.toPlainString(),
+                            unitPrice = price.toPlainString(),
+                            lineTotal = lineTotal.toPlainString()
+                        )
+                    )
+                    qtyRaw = "1"
                 }
             },
             enabled = selectedProduct != null,
+            modifier = Modifier.fillMaxWidth().height(48.dp)
+        ) { Text("+ Tambah Produk ke Keranjang") }
+
+        if (cartLines.isNotEmpty()) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        "Keranjang Order (${cartLines.size} item) • Total: ${SfaDomainPolicy.formatIdr(cartGrandTotal)}",
+                        fontWeight = FontWeight.Bold
+                    )
+                    cartLines.forEachIndexed { idx, line ->
+                        Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("${line.sku} — ${line.productName}", fontWeight = FontWeight.Medium)
+                                Text(
+                                    "${line.quantity} x Rp ${line.unitPrice} = Rp ${line.lineTotal}",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                            TextButton(onClick = { cartLines.removeAt(idx) }) {
+                                Text("Hapus")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        OutlinedTextField(notes, { notes = it }, label = { Text("Catatan Order") }, modifier = Modifier.fillMaxWidth())
+
+        Button(
+            onClick = {
+                val cid = state.customers.firstOrNull { it.name.equals(customerName, true) }?.id ?: "manual-outlet"
+                val cname = customerName.ifBlank { "Outlet" }
+                if (cartLines.isNotEmpty()) {
+                    viewModel.submitDraftOrderCart(cid, cname, cartLines.toList(), notes)
+                    cartLines.clear()
+                    notes = ""
+                } else if (selectedProduct != null) {
+                    viewModel.submitDraftOrder(cid, cname, selectedProduct, qtyRaw, unitPriceRaw, notes)
+                    notes = ""
+                }
+            },
+            enabled = cartLines.isNotEmpty() || selectedProduct != null,
             modifier = Modifier.fillMaxWidth().height(52.dp)
-        ) { Text("Simpan Draft Order ke Antrean Offline") }
+        ) {
+            val label = if (cartLines.isNotEmpty()) {
+                "Simpan Draft Order (${cartLines.size} item • ${SfaDomainPolicy.formatIdr(cartGrandTotal)})"
+            } else {
+                "Simpan Draft Order ke Antrean Offline"
+            }
+            Text(label)
+        }
     }
 }
 

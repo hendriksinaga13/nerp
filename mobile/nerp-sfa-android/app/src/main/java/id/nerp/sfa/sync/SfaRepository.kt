@@ -11,6 +11,9 @@ import id.nerp.sfa.data.local.SfaSessionSnapshot
 import id.nerp.sfa.data.remote.IncomingSyncEventInputDto
 import id.nerp.sfa.data.remote.LoginRequest
 import id.nerp.sfa.data.remote.NerpApiClientFactory
+import id.nerp.sfa.data.remote.NerpSfaApiService
+import id.nerp.sfa.data.remote.RefreshTokenRequest
+import id.nerp.sfa.data.remote.SfaJsonParsers
 import id.nerp.sfa.data.remote.SubmitSyncBatchRequest
 import id.nerp.sfa.domain.AllowedOfflineCommands
 import id.nerp.sfa.domain.DraftOrderLinePayload
@@ -26,7 +29,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.JsonUnquotedLiteral
-import kotlinx.serialization.json.jsonPrimitive
+import retrofit2.Response
 import java.math.BigDecimal
 import java.time.Instant
 import java.util.UUID
@@ -59,6 +62,42 @@ class SfaRepository(
 
     fun logout() {
         sessionStore.clearAuthTokens()
+    }
+
+    private suspend fun tryRefreshSession(session: SfaSessionSnapshot): SfaSessionSnapshot? {
+        val refreshToken = session.refreshToken
+        if (refreshToken.isNullOrBlank()) return null
+        return runCatching {
+            val api = NerpApiClientFactory.create(session.serverUrl) { null }
+            val resp = api.refreshToken(RefreshTokenRequest(refreshToken))
+            if (resp.isSuccessful && resp.body() != null) {
+                val auth = resp.body()!!
+                sessionStore.updateTokens(auth.accessToken, auth.refreshToken)
+                sessionStore.load()
+            } else {
+                null
+            }
+        }.getOrNull()
+    }
+
+    private suspend fun <T> executeWithRefresh(
+        session: SfaSessionSnapshot,
+        call: suspend (NerpSfaApiService) -> Response<T>
+    ): Pair<Response<T>, Boolean> {
+        var currentSession = session
+        var resp = call(NerpApiClientFactory.create(currentSession.serverUrl) { currentSession.accessToken })
+        if (resp.code() == 401) {
+            val refreshed = tryRefreshSession(currentSession)
+            if (refreshed != null && refreshed.isAuthenticated) {
+                currentSession = refreshed
+                resp = call(NerpApiClientFactory.create(currentSession.serverUrl) { currentSession.accessToken })
+            }
+        }
+        val revoked = resp.code() == 401
+        if (revoked) {
+            sessionStore.clearAuthTokens()
+        }
+        return resp to revoked
     }
 
     suspend fun loginAndHydrateCatalog(
@@ -108,18 +147,16 @@ class SfaRepository(
     }
 
     suspend fun refreshCatalogAndPolicy(): Result<String> = withContext(Dispatchers.IO) {
-        val session = sessionStore.load()
-        if (!session.isAuthenticated) {
+        val initialSession = sessionStore.load()
+        if (!initialSession.isAuthenticated) {
             return@withContext Result.failure(IllegalStateException("Sesi belum login."))
         }
 
         try {
-            val api = NerpApiClientFactory.create(session.serverUrl) { session.accessToken }
             val nowIso = Instant.now().toString()
 
-            val policyResp = api.getSyncPolicy()
-            if (policyResp.code() == 401) {
-                sessionStore.clearAuthTokens()
+            val (policyResp, policyRevoked) = executeWithRefresh(initialSession) { it.getSyncPolicy() }
+            if (policyRevoked) {
                 return@withContext Result.failure(IllegalStateException("Sesi perangkat dicabut oleh admin (401). Silakan login ulang."))
             }
             if (policyResp.isSuccessful && policyResp.body() != null) {
@@ -128,11 +165,14 @@ class SfaRepository(
                     CachedSyncPolicyEntity(
                         id = 1,
                         maxOfflineGraceHours = p.maxOfflineGraceHours,
-                        maxOfflineOrderExposureStr = p.maxOfflineOrderExposure.jsonPrimitive.content,
+                        maxOfflineOrderExposureStr = SfaJsonParsers.extractMoneyAmount(p.maxOfflineOrderExposure),
                         updatedAtUtc = p.updatedAtUtc
                     )
                 )
             }
+
+            val activeSession = sessionStore.load()
+            val api = NerpApiClientFactory.create(activeSession.serverUrl) { activeSession.accessToken }
 
             val custResp = api.listCustomers()
             if (custResp.isSuccessful && custResp.body() != null) {
@@ -142,7 +182,8 @@ class SfaRepository(
                             id = it.id,
                             code = it.code,
                             name = it.name,
-                            creditLimitStr = it.creditLimit?.jsonPrimitive?.content ?: "0.00",
+                            // Closes BUG-P0-36: safely parses Money JsonObject { amount, currency } OR primitive decimal
+                            creditLimitStr = SfaJsonParsers.extractMoneyAmount(it.creditLimit),
                             paymentTermsDays = it.paymentTermsDays,
                             syncedAtUtc = nowIso
                         )
@@ -159,6 +200,7 @@ class SfaRepository(
                             sku = it.sku,
                             name = it.name,
                             baseUomId = it.baseUomId,
+                            standardPriceStr = SfaJsonParsers.extractMoneyAmount(it.standardPrice),
                             isActive = it.isActive,
                             syncedAtUtc = nowIso
                         )
@@ -223,7 +265,7 @@ class SfaRepository(
         )
         return enqueueCommand(
             commandType = AllowedOfflineCommands.DRAFT_SALES_ORDER,
-            summaryLabel = "Draft Order: $customerName (${SfaDomainPolicy.formatIdr(totalAmount)})",
+            summaryLabel = "Draft Order (${lines.size} item): $customerName (${SfaDomainPolicy.formatIdr(totalAmount)})",
             payloadJson = json.encodeToString(payload),
             monetaryAmount = totalAmount
         )
@@ -282,7 +324,6 @@ class SfaRepository(
         }
 
         try {
-            val api = NerpApiClientFactory.create(session.serverUrl) { session.accessToken }
             val request = SubmitSyncBatchRequest(
                 events = pending.map { item ->
                     IncomingSyncEventInputDto(
@@ -297,9 +338,8 @@ class SfaRepository(
                 }
             )
 
-            val resp = api.submitSyncBatch(request)
-            if (resp.code() == 401) {
-                sessionStore.clearAuthTokens()
+            val (resp, revoked) = executeWithRefresh(session) { it.submitSyncBatch(request) }
+            if (revoked) {
                 return@withContext SyncBatchOutcome.SessionRevoked(
                     "Akses perangkat dicabut atau sesi kedaluwarsa (401). Token lokal telah dibersihkan."
                 )
@@ -311,13 +351,10 @@ class SfaRepository(
 
             val body = resp.body()!!
             for (outcome in body.outcomes) {
-                val mappedStatus = when (outcome.status.uppercase()) {
-                    "APPLIED" -> OutboxSyncStatus.APPLIED.name
-                    "DUPLICATEIGNORED", "DUPLICATE_IGNORED" -> OutboxSyncStatus.DUPLICATE_IGNORED.name
-                    "CONFLICTREVIEW", "CONFLICT_REVIEW" -> OutboxSyncStatus.CONFLICT_REVIEW.name
-                    "REJECTEDPOLICY", "REJECTED_POLICY" -> OutboxSyncStatus.REJECTED_POLICY.name
-                    else -> OutboxSyncStatus.APPLIED.name
-                }
+                // Closes BUG-P0-37: handles both integer (0..4) & string SyncEventStatus and FAILS CLOSED to CONFLICT_REVIEW
+                val mappedStatus = SfaDomainPolicy.parseSyncEventStatus(
+                    SfaJsonParsers.extractStatusToken(outcome.status)
+                ).name
                 dao.updateOutboxOutcome(
                     clientEventId = outcome.clientEventId,
                     status = mappedStatus,

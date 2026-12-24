@@ -4,10 +4,15 @@
     <TargetFramework>net8.0</TargetFramework>
     <RootNamespace>NERP.Worker</RootNamespace>
     <AssemblyName>NERP.Worker</AssemblyName>
+    <UsePostgresPersistence Condition="'$(UsePostgresPersistence)' == ''">true</UsePostgresPersistence>
+    <DefineConstants Condition="'$(UsePostgresPersistence)' == 'true'">$(DefineConstants);NERP_POSTGRES_ENABLED</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <ProjectReference Include="..\NERP.Domain.Shared\NERP.Domain.Shared.csproj" />
     <ProjectReference Include="..\NERP.BuildingBlocks.Application\NERP.BuildingBlocks.Application.csproj" />
+    <ProjectReference Include="..\NERP.Modules.Platform\NERP.Modules.Platform.csproj" />
+    <ProjectReference Include="..\NERP.Modules.IntegrationsAndBi\NERP.Modules.IntegrationsAndBi.csproj" />
+    <ProjectReference Include="..\NERP.Persistence.Postgres\NERP.Persistence.Postgres.csproj" Condition="'$(UsePostgresPersistence)' == 'true'" />
   </ItemGroup>
 </Project>

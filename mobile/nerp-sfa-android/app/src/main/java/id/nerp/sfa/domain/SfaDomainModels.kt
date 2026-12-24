@@ -56,6 +56,22 @@ object SfaDomainPolicy {
         return BigDecimal(cleaned).setScale(2, RoundingMode.HALF_UP)
     }
 
+    /**
+     * Parses backend SyncEventStatus regardless of whether .NET serialized it as an integer
+     * (0=Applied, 1=DuplicateIgnored, 2=ConflictReview, 3=RejectedPolicy, 4=Resolved) or a string name.
+     * Closes BUG-P0-37: unknown values FAIL CLOSED to CONFLICT_REVIEW (never silently APPLIED) per ADR-012 Non-LWW.
+     */
+    fun parseSyncEventStatus(rawStatus: String?): OutboxSyncStatus {
+        val token = rawStatus?.trim()?.uppercase(Locale.US) ?: return OutboxSyncStatus.CONFLICT_REVIEW
+        return when (token) {
+            "0", "APPLIED", "4", "RESOLVED" -> OutboxSyncStatus.APPLIED
+            "1", "DUPLICATEIGNORED", "DUPLICATE_IGNORED" -> OutboxSyncStatus.DUPLICATE_IGNORED
+            "2", "CONFLICTREVIEW", "CONFLICT_REVIEW" -> OutboxSyncStatus.CONFLICT_REVIEW
+            "3", "REJECTEDPOLICY", "REJECTED_POLICY" -> OutboxSyncStatus.REJECTED_POLICY
+            else -> OutboxSyncStatus.CONFLICT_REVIEW
+        }
+    }
+
     fun calculateOrderSubtotal(lines: List<Pair<BigDecimal, BigDecimal>>): BigDecimal {
         var total = ZERO
         for ((qty, unitPrice) in lines) {

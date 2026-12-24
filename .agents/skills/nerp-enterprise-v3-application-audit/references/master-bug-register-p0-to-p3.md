@@ -6,18 +6,18 @@
 
 ---
 
-## Summary Counts (Post-Wave 3)
+## Summary Counts (Post-Wave 4)
 
 | Severity | Open | Fixed | Target Remediation Waves |
 | :--- | :-: | :-: | :--- |
-| **P0 — Kritis (Blocker)** | 6 | 36 | Wave 1 (`13 FIXED`), Wave 2 (`18 FIXED`), Wave 3 (`5 FIXED`), Wave 4 (`6`) |
-| **P1 — Tinggi (High)** | 5 | 40 | Wave 0 (`6 FIXED`), Wave 1 (`12 FIXED`), Wave 2 (`15 FIXED`), Wave 3 (`7 FIXED`), Wave 4 (`5`) |
+| **P0 — Kritis (Blocker)** | 0 | 42 | Wave 1 (`13 FIXED`), Wave 2 (`18 FIXED`), Wave 3 (`5 FIXED`), Wave 4 (`6 FIXED`) — **100% CLOSED** |
+| **P1 — Tinggi (High)** | 0 | 45 | Wave 0 (`6 FIXED`), Wave 1 (`12 FIXED`), Wave 2 (`15 FIXED`), Wave 3 (`7 FIXED`), Wave 4 (`5 FIXED`) — **100% CLOSED** |
 | **P2 — Menengah (Medium)** | 28 | 0 | Wave 5 (`v3.1.1`) |
 | **P3 — Rendah (Low)** | 20 | 0 | Wave 5 (`v3.1.1`) |
 
 ---
 
-## P0 — KRITIS (42 Groups — 36 VERIFIED_FIXED across Waves 1–3)
+## P0 — KRITIS (42 Groups — 42/42 VERIFIED_FIXED across Waves 1–4)
 
 | ID | Domain | Evidence (`file:line`) | Defect Summary | Target Wave | Status |
 | :--- | :--- | :--- | :--- | :-: | :-: |
@@ -56,22 +56,22 @@
 | `BUG-P0-33` | Desktop WPF | `InventoryView`, `ProcurementView`, `SalesO2cView`, `FinanceGlView`, `CoreErpTabViewModels.cs` | Added `ListWarehousesAsync()`, Zero-GUID Org/Warehouse/Period ComboBoxes and human-readable DataGrid display columns across all 4 core operational tabs (`DESK-014`). | Wave 3 | `VERIFIED_FIXED` |
 | `BUG-P0-34` | Desktop WPF | `ViewModelBase.cs`, `App.xaml.cs`, `MainWindow.xaml.cs`, `NerpDesktopApiClient.cs` | Crash-safe `AsyncRelayCommand`, global WPF exception hooks (`DispatcherUnhandledException`/`UnobservedTaskException`/`AppDomain`), safe `async void` guards, and full HTTP/JSON `try/catch` in `NerpDesktopApiClient` (`DESK-015`). | Wave 3 | `VERIFIED_FIXED` |
 | `BUG-P0-35` | Desktop WPF | `WmsView`, `DistributionView`, `IndonesiaTaxView`, `SfaConflictsView`, `ExecutiveBiView`, `ExtendedErpTabViewModels.cs` | Replaced all 5 stub/partial tabs with full live API workflows (WMS Bin/Putaway/FEFO Pick/Cycle Count, Distribution Fleet/Routes/Manifest/POD, interactive Indonesia Tax & Coretax, SFA Conflict Resolution, BI editable aging & live Report Lineage) (`DESK-015`). | Wave 3 | `VERIFIED_FIXED` |
-| `BUG-P0-36` | Android SFA | `mobile/nerp-sfa-android/.../SfaRepository.kt:145` | Runtime `IllegalArgumentException` parsing `CustomerRecord.creditLimit` `JsonObject` as primitive. | Wave 4 | `OPEN` |
-| `BUG-P0-37` | Android SFA | `mobile/nerp-sfa-android/.../SfaApiDtos.kt:55`, `SfaRepository.kt:314-320` | Integer `SyncEventOutcome.Status` falls into `else -> APPLIED`, silently violating ADR-012 Non-LWW. | Wave 4 | `OPEN` |
-| `BUG-P0-38` | Worker | `src/NERP.Worker/Program.cs:8-32`, `NERP.Worker/Dockerfile:13` | No-op stub worker + Dockerfile uses `dotnet/runtime:8.0` lacking `Microsoft.AspNetCore.App` (startup crash). | Wave 4 | `OPEN` |
-| `BUG-P0-39` | CI/Tests | `.github/workflows/ci-cd.yml`, `.github/workflows/dotnet-v3-ci.yml`, `scripts/verify-postgres-and-dr-drill.sh` | Scoped `ci-cd.yml` to `legacy-kotlin/**`, added live `postgres:16-alpine` `verify-live-postgres16` CI job (`PG-001`), and updated DR drill to all 15 migrations. | Wave 1 | `VERIFIED_FIXED` |
-| `BUG-P0-40` | Deploy | `docker-compose.prod.yml:21,28`, `docker-compose.cloud.yml:27,32` | WAL archive directory owned by `root:root` -> `Permission denied` fills `pg_wal` disk; non-atomic `cp`. | Wave 4 | `OPEN` |
-| `BUG-P0-41` | Deploy/Sec | `docker-compose.prod.yml:24-25,49-51`, `scripts/postgres-init/00_create_nerp_app_role.sh:11-12` | Public `0.0.0.0:5432` PostgreSQL binding, connection-string password interpolation, and unquoted SQL heredoc injection. | Wave 4 | `OPEN` |
-| `BUG-P0-42` | Deploy/Sec | `deploy/scripts/nerp-up.*`, `deploy/overrides/*`, `scripts/build-windows-installer.ps1:47` | Broken legacy Kotlin deployment overrides with hardcoded default passwords & `docker.sock` mount; CLI `/p $pfxPass` signing leak. | Wave 4 | `OPEN` |
+| `BUG-P0-36` | Android SFA | `SfaApiDtos.kt`, `SfaRepository.kt`, `SfaDomainPolicyTest.kt` | Replaced `.jsonPrimitive` crash with `SfaJsonParsers.extractMoneyAmount` handling both `Money { amount, currency }` `JsonObject` and primitive decimals cleanly (`SFA-002`, JUnit 4). | Wave 4 | `VERIFIED_FIXED` |
+| `BUG-P0-37` | Android SFA | `SfaApiDtos.kt`, `SfaDomainModels.kt`, `SfaRepository.kt`, `SfaDomainPolicyTest.kt` | `SyncEventOutcomeDto.status` parsed as `JsonElement` via `SfaDomainPolicy.parseSyncEventStatus` supporting numeric (`0..4`) & string enums, failing closed to `CONFLICT_REVIEW` per ADR-012 Non-LWW (`SFA-002`, JUnit 4). | Wave 4 | `VERIFIED_FIXED` |
+| `BUG-P0-38` | Worker | `src/NERP.Worker/WorkerOutboxEngine.cs`, `Program.cs`, `Dockerfile` | Replaced stub worker with real multi-tenant RLS-safe `OutboxProcessor` (`FOR UPDATE SKIP LOCKED` + HMAC webhook dispatch + backoff/DLQ) and fixed Dockerfile base image to `mcr.microsoft.com/dotnet/aspnet:8.0` (`WRK-001`, Docker CI). | Wave 4 | `VERIFIED_FIXED` |
+| `BUG-P0-39` | CI/Tests | `.github/workflows/ci-cd.yml`, `.github/workflows/dotnet-v3-ci.yml`, `scripts/verify-postgres-and-dr-drill.sh` | Scoped `ci-cd.yml` to `legacy-kotlin/**`, added live `postgres:16-alpine` `verify-live-postgres16` CI job (`PG-001`), and updated DR drill to all 16 migrations. | Wave 1 | `VERIFIED_FIXED` |
+| `BUG-P0-40` | Deploy | `docker-compose.prod.yml`, `docker-compose.cloud.yml`, `verify-postgres-and-dr-drill.sh` | Added `wal-init` container setting `postgres:postgres` (`0700`) ownership + atomic temp+`mv` `archive_command` (`DEPLOY-001`, live DR drill). | Wave 4 | `VERIFIED_FIXED` |
+| `BUG-P0-41` | Deploy/Sec | `docker-compose.prod.yml`, `docker-compose.cloud.yml`, `PostgresPersistenceServiceCollectionExtensions.cs`, `00_create_nerp_app_role.sh` | Loopback `127.0.0.1:5432` binding, injection-safe discrete `NERP_DB_*` + `NpgsqlConnectionStringBuilder`, and single-quoted `<<'SQL'` + `psql -v` role bootstrap (`DEPLOY-001`, live DR drill). | Wave 4 | `VERIFIED_FIXED` |
+| `BUG-P0-42` | Deploy/Sec | `deploy/scripts/nerp-up.{sh,ps1}`, `deploy/overrides/*`, `scripts/build-windows-installer.ps1` | Replaced broken legacy Kotlin overrides/launchers with clean V3 zero-`docker.sock`/zero-hardcoded-password configs, and eliminated `signtool /p` CLI leak via CurrentUser cert store `/sha1` signing (`DEPLOY-001`). | Wave 4 | `VERIFIED_FIXED` |
 
 ---
 
-## P1 — TINGGI (Summary Tracker — 45 Groups — 40 VERIFIED_FIXED across Waves 0–3)
+## P1 — TINGGI (Summary Tracker — 45 Groups — 45/45 VERIFIED_FIXED across Waves 0–4)
 - **`BUG-P1-01..06` (Wave 0 — `VERIFIED_FIXED`)**: Refreshed `docs/audit/*`, filtered Audit Trail Viewer, `/api/v1/system/diagnostics` & DB mode badge in WPF (`PR #23`).
 - **`BUG-P1-07..18` (Wave 1 — `VERIFIED_FIXED`)**: `AuditRedactor` `TaxId`/NPWP + `"nik"` boundary + JSON fallback; `ChangePasswordAsync` session revocation & reuse guard; inactive tenant & `device.UserId` binding; duplicate username `409`; `/ready` real PG `CanConnectAsync`; `UseForwardedHeaders()` + CORS + security headers + expanded rate limits; `POST /finance/settlements` AP vs AR authorization (`SEC-007`, `SEC-008`, `PG-001`).
 - **`BUG-P1-19..33` (Wave 2 — `VERIFIED_FIXED`)**: All null/empty/`ArgumentException`/ISO-3 currency guards across 12 modules; mandatory SoD on `ApproveInvoiceVarianceAsync`, `ApproveDiscountAsync`, `ReleaseCreditHoldAsync` + base-currency FX bypass guard; MWA negative-stock recovery fix; multi-currency balance/settlement mismatch guard (`409`); `ResolveEffectivePriceAsync(uomId)`; Procurement/Sales state machine hardening & remaining uninvoiced `OpenSalesOrderExposure`; Transfer `ExpiryDate` & `CostingMethod` preservation; Finance active accounts / non-overlapping periods / safe `TryGetValue` reports; WMS `ExpiryDate` conflict guard / `BIN|LOT` scan / duplicate packing slip block; Distribution duplicate plate/route & active vehicle busy lock; SFA bounded grace hours & `LocalSequence` validation; Indonesia Tax newest PPh rule / Coretax CSV formula injection guard & `<PPhCode>` XML + `Issued`-only export / promo validation & tie-breakers; BI granular aging bucket `ContentSha256` & true async `PostgresIntegrationsBiRepository` + `PostgresCompliancePromotionsRepository` (`PROC-003`, `SALES-001`, `DOM-004..007`, `PG-001`).
 - **`BUG-P1-34..40` (Wave 3 — `VERIFIED_FIXED`)**: Added live `AdminApprovalTabViewModel`/`AdminApprovalView` (`Alt+M`: Org Hierarchy CRUD, IAM Users/Devices/Revoke/Change-Password, SoD Approval Inbox); top-bar `LookupItemDto` LegalEntity/Branch/Warehouse ID sync + graceful non-admin 403 suppression; global `F5`/`Ctrl+S`/`Enter`/`IsDefault` bindings + DPAPI `TryRestoreSessionAsync()`; `LocalServerBootstrapper` loopback `127.0.0.1` binding + `ShutdownLocalServer()` on exit; Inno Setup optional PostgreSQL 16 wizard page + `PrepareToInstall` & `[UninstallRun]` stop `NERP.Api.exe` + ACL-restricted `server-secrets.json`; `JALANKAN-NERP.bat` `-AsSecureString` & zero CLI secret leaks; `windows-installer.yml` dynamic tag versioning (`DESK-014..016`, `PKG-002`, `PG-001`).
-- **`BUG-P1-41..45` (Wave 4)**: Relational migration Wave DB-2 for remaining 8 JSONB modules + composite `(tenant_id, id)` FKs + missing indexes + append-only `GRANT SELECT, INSERT`; Android SFA Wave 1 completion (product picker, multi-line cart, JWT refresh, WorkManager cancel on 401, Gradle wrapper + CI); Caddy limits/headers/route restriction; Docker `./src` mount & DR drill script fixes.
+- **`BUG-P1-41..45` (Wave 4 — `VERIFIED_FIXED`)**: Migrated all 8 remaining JSONB PostgreSQL repositories (`IAM`, `Procurement`, `Sales`, `Finance`, `WMS`, `Distribution`, `SfaSync`, `IntegrationsBi`) to direct relational EF Core 8 tables (`12/12` schemas, `0` JSONB repos) + `005_wave_db2_relational_parity_fks_indexes_grants.sql` (composite `(tenant_id, id)` FKs, tenant-leading indexes, least-privilege `REVOKE UPDATE, DELETE` on append-only tables); Android SFA searchable Product Picker + Multi-Line Cart, JWT refresh rotation, WorkManager cancel on 401, non-destructive Room `MIGRATION_1_2`, Gradle 8.9 wrapper & `verify-android-sfa` CI job; Caddy `request_body max_size`, CSP/Permissions-Policy & `@allowed_routes`; removed `./src` mount in Compose (portable SQL mount only); hardened `verify-postgres-and-dr-drill.sh` (16 migrations, TCP readiness, live append-only REVOKE, Wave DB-2 composite FK & atomic WAL checks) (`WRK-001`, `DB-004`, `DEPLOY-001`, `SFA-002`, `PG-001`).
 
 ---
 

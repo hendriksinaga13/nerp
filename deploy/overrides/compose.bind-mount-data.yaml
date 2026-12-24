@@ -1,16 +1,20 @@
-# Override: Bind-Mount Data PostgreSQL & Backup langsung ke direktori host
-# Memudahkan admin menyalin/mengarsipkan folder fisik secara langsung.
-# Default lokasi host: ./data/pgdata dan ./data/backups (bisa diubah via NERP_DATA_DIR).
+# NERP Enterprise V3 Override — Bind-Mount PostgreSQL Data & WAL Archive to Host Directories
+# Default host root: ./data (override via NERP_DATA_DIR).
 
 services:
+  wal-init:
+    volumes: !override
+      - type: bind
+        source: ${NERP_DATA_DIR:-./data}/wal_archive
+        target: /var/lib/postgresql/wal_archive
+
   postgres:
     volumes: !override
       - type: bind
         source: ${NERP_DATA_DIR:-./data}/pgdata
         target: /var/lib/postgresql/data
-
-  nerp-server:
-    volumes: !override
       - type: bind
-        source: ${NERP_DATA_DIR:-./data}/backups
-        target: /var/lib/nerp/backups
+        source: ${NERP_DATA_DIR:-./data}/wal_archive
+        target: /var/lib/postgresql/wal_archive
+      - ./scripts/postgres-init:/docker-entrypoint-initdb.d:ro
+      - ./deploy/nerp-v3-portable-bootstrap.sql:/nerp-migrations/nerp-v3-portable-bootstrap.sql:ro

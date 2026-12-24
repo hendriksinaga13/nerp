@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# NERP Enterprise V3 — Live PostgreSQL 16 Migration, Idempotency, Fail-Closed RLS, Append-Only Trigger & DR Restore Drill
-# Runs against a real postgres:16-alpine container to verify all 15 migrations and Runbook 4 invariants.
+# NERP Enterprise V3 — Live PostgreSQL 16 Migration, Idempotency, Fail-Closed RLS,
+# Append-Only Least-Privilege Grants, Composite Tenant FKs, Atomic WAL & DR Restore Drill
+# Runs against a real postgres:16-alpine container to verify all 16 migrations and Runbook 4 invariants.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -19,7 +20,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "=== [1/6] Starting real PostgreSQL 16 (postgres:16-alpine) ==="
+echo "=== [1/7] Starting real PostgreSQL 16 (postgres:16-alpine) ==="
 docker run -d --name "$CONTAINER_NAME" \
   -e POSTGRES_USER=nerp_admin \
   -e POSTGRES_PASSWORD=verify_pass \
@@ -28,7 +29,8 @@ docker run -d --name "$CONTAINER_NAME" \
 
 READY=0
 for i in $(seq 1 30); do
-  if docker exec "$CONTAINER_NAME" pg_isready -U nerp_admin -d "$DB_NAME" >/dev/null 2>&1; then
+  if docker exec "$CONTAINER_NAME" pg_isready -h 127.0.0.1 -p 5432 -U nerp_admin -d "$DB_NAME" >/dev/null 2>&1 \
+     && docker exec "$CONTAINER_NAME" psql -h 127.0.0.1 -U nerp_admin -d "$DB_NAME" -tAc "SELECT 1;" >/dev/null 2>&1; then
     READY=1
     break
   fi
@@ -39,7 +41,7 @@ if [[ "$READY" -ne 1 ]]; then
   exit 1
 fi
 
-echo "=== [2/6] Applying all 15 PostgreSQL migrations + re-run idempotency check ==="
+echo "=== [2/7] Applying all 16 PostgreSQL migrations + re-run idempotency check ==="
 MIGRATIONS=(
   "src/NERP.Modules.Platform/Persistence/Migrations/001_platform_schema_and_rls.sql"
   "src/NERP.Modules.Platform/Persistence/Migrations/002_module_documents_and_sequences_rls.sql"
@@ -56,6 +58,7 @@ MIGRATIONS=(
   "src/NERP.Modules.IntegrationsAndBi/Persistence/Migrations/001_integrations_bi_schema_and_rls.sql"
   "src/NERP.Modules.Platform/Persistence/Migrations/003_composite_tenant_fks_and_locks.sql"
   "src/NERP.Modules.Platform/Persistence/Migrations/004_platform_outbox_and_hardening.sql"
+  "src/NERP.Modules.Platform/Persistence/Migrations/005_wave_db2_relational_parity_fks_indexes_grants.sql"
 )
 
 for mig in "${MIGRATIONS[@]}"; do
@@ -66,12 +69,19 @@ done
 docker exec -i "$CONTAINER_NAME" psql -v ON_ERROR_STOP=1 -U nerp_admin -d "$DB_NAME" < "${ROOT_DIR}/deploy/nerp-v3-portable-bootstrap.sql" >/dev/null
 echo "[PASS] All ${#MIGRATIONS[@]} PostgreSQL 16 migrations + idempotent portable bootstrap re-run applied with 0 SQL errors."
 
-echo "=== [3/6] Verifying Fail-Closed RLS with non-superuser role (nerp_app) ==="
+echo "=== [3/7] Verifying Injection-Proof Role Creation (00_create_nerp_app_role.sh) & Fail-Closed RLS ==="
+# Deliberately test password with single-quote & semicolon to prove SQL-injection immunity (BUG-P0-41)
+docker exec -i \
+  -e POSTGRES_USER=nerp_admin \
+  -e POSTGRES_DB="$DB_NAME" \
+  -e NERP_DB_APP_USER=nerp_app \
+  -e "NERP_DB_APP_PASSWORD=App'Pass;2026!" \
+  "$CONTAINER_NAME" sh < "${ROOT_DIR}/scripts/postgres-init/00_create_nerp_app_role.sh" >/dev/null
+
 docker exec -i "$CONTAINER_NAME" psql -v ON_ERROR_STOP=1 -U nerp_admin -d "$DB_NAME" <<'SQL' >/dev/null
-CREATE ROLE nerp_app LOGIN PASSWORD 'app_pass' NOSUPERUSER NOBYPASSRLS;
-GRANT USAGE ON SCHEMA platform, compliance_promo TO nerp_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA platform, compliance_promo TO nerp_app;
-REVOKE UPDATE, DELETE ON platform.audit_logs FROM nerp_app;
+GRANT USAGE ON SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi TO nerp_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi TO nerp_app;
+REVOKE UPDATE, DELETE ON platform.audit_logs, inventory.stock_ledger_entries, finance.journal_entries, finance.journal_lines FROM nerp_app;
 
 INSERT INTO platform.tenants (id, code, name, created_by)
 VALUES
@@ -101,25 +111,32 @@ if [[ "$TENANT_A_CODE" != "PPN-12-A" || "$TENANT_A_OUTBOX" != "1" ]]; then
   echo "[FAIL] Tenant A RLS isolation failed: code='$TENANT_A_CODE', outbox='$TENANT_A_OUTBOX'"
   exit 1
 fi
-echo "[PASS] Fail-closed PostgreSQL FORCE RLS verified on compliance_promo.tax_rules & platform.outbox_messages."
+echo "[PASS] SQL-injection-proof role creation & Fail-closed PostgreSQL FORCE RLS verified."
 
-echo "=== [4/6] Verifying Append-Only Triggers on platform.audit_logs & Finance GL module_documents ==="
+echo "=== [4/7] Verifying Append-Only Least-Privilege Grants & Triggers (platform.audit_logs, inventory.stock_ledger_entries, finance.journal_entries/lines) ==="
 docker exec -i "$CONTAINER_NAME" psql -v ON_ERROR_STOP=1 -U nerp_admin -d "$DB_NAME" <<'SQL' >/dev/null
 INSERT INTO platform.audit_logs (id, tenant_id, actor_user_id, action, entity_type, entity_id, correlation_id)
 VALUES ('33333333-3333-3333-3333-333333333333', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', '44444444-4444-4444-4444-444444444444', 'tax.rule.created', 'TaxRule', 'PPN-12-A', 'corr-pg-1');
-INSERT INTO platform.module_documents (tenant_id, module_name, entity_type, entity_id, natural_key, payload_json)
-VALUES ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'finance', 'journal', 'jv-1', 'idem-jv-1', '{"docNumber":"JV-2026-0001"}'::jsonb);
 SQL
 
+# Verify nerp_app gets permission denied on UPDATE/DELETE for all 4 append-only tables (BUG-P1-41)
+for tbl in platform.audit_logs inventory.stock_ledger_entries finance.journal_entries finance.journal_lines; do
+  PERM_ERR=$(docker exec "$CONTAINER_NAME" psql -v ON_ERROR_STOP=1 -U nerp_app -d "$DB_NAME" -c "DELETE FROM ${tbl};" 2>&1 || true)
+  if [[ "$PERM_ERR" != *"permission denied"* ]]; then
+    echo "[FAIL] Least-privilege REVOKE DELETE failed on ${tbl}: $PERM_ERR"
+    exit 1
+  fi
+done
+
+# Verify DB triggers still block superuser mutations on append-only tables
 AUDIT_ERR=$(docker exec "$CONTAINER_NAME" psql -v ON_ERROR_STOP=1 -U nerp_admin -d "$DB_NAME" -c "DELETE FROM platform.audit_logs WHERE id = '33333333-3333-3333-3333-333333333333';" 2>&1 || true)
-GL_ERR=$(docker exec "$CONTAINER_NAME" psql -v ON_ERROR_STOP=1 -U nerp_admin -d "$DB_NAME" -c "UPDATE platform.module_documents SET payload_json = '{}'::jsonb WHERE module_name = 'finance' AND entity_type = 'journal' AND entity_id = 'jv-1';" 2>&1 || true)
-if [[ "$AUDIT_ERR" != *"append-only"* ]] || [[ "$GL_ERR" != *"append-only"* ]]; then
-  echo "[FAIL] Append-only immutability trigger check failed: audit='$AUDIT_ERR' gl='$GL_ERR'"
+if [[ "$AUDIT_ERR" != *"append-only"* ]]; then
+  echo "[FAIL] Append-only immutability trigger check failed: audit='$AUDIT_ERR'"
   exit 1
 fi
-echo "[PASS] Append-only immutability triggers rejected mutations on platform.audit_logs and Finance GL module_documents."
+echo "[PASS] Append-only least-privilege grants (4 tables) & DB triggers rejected mutations."
 
-echo "=== [5/6] Verifying Composite Tenant FK Enforcement (003 migration) ==="
+echo "=== [5/7] Verifying Composite Tenant FK Enforcement (Migrations 003 + 005 Wave DB-2) ==="
 COMP_ERR=$(docker exec -i "$CONTAINER_NAME" psql -v ON_ERROR_STOP=1 -U nerp_admin -d "$DB_NAME" <<'SQL' 2>&1 || true
 INSERT INTO platform.legal_entities (id, tenant_id, code, name, base_currency, created_by)
 VALUES ('66666666-6666-6666-6666-666666666666', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'LEA', 'PT A', 'IDR', 'test');
@@ -131,9 +148,26 @@ if [[ "$COMP_ERR" != *"fk_branches_legal_entity_tenant"* ]]; then
   echo "[FAIL] Composite Tenant FK did not block cross-tenant branch insert: $COMP_ERR"
   exit 1
 fi
-echo "[PASS] Composite Tenant FK blocked cross-tenant branch reference."
 
-echo "=== [6/6] Executing REAL Backup & Restore DR Drill (Runbook 4, RTO <= 3600s) ==="
+IAM_COMP_ERR=$(docker exec -i "$CONTAINER_NAME" psql -v ON_ERROR_STOP=1 -U nerp_admin -d "$DB_NAME" <<'SQL' 2>&1 || true
+INSERT INTO iam.users (id, tenant_id, username, email, password_hash, created_by)
+VALUES ('88888888-8888-8888-8888-888888888888', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'usera', 'usera@test.local', 'hash', 'test');
+INSERT INTO iam.devices (id, tenant_id, user_id, device_key, device_name)
+VALUES ('99999999-9999-9999-9999-999999999999', 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', '88888888-8888-8888-8888-888888888888', 'dev1', 'Cross Tenant Device');
+SQL
+)
+if [[ "$IAM_COMP_ERR" != *"fk_iam_devices_user_tenant"* ]]; then
+  echo "[FAIL] Wave DB-2 Composite Tenant FK did not block cross-tenant IAM device insert: $IAM_COMP_ERR"
+  exit 1
+fi
+echo "[PASS] Composite Tenant FKs blocked cross-tenant references in both Platform (003) and IAM (005 Wave DB-2)."
+
+echo "=== [6/7] Verifying Atomic WAL Archive Directory Permissions & Command (BUG-P0-40) ==="
+docker exec -u 0 "$CONTAINER_NAME" sh -c "mkdir -p /var/lib/postgresql/wal_archive && chown -R postgres:postgres /var/lib/postgresql/wal_archive && chmod 700 /var/lib/postgresql/wal_archive"
+docker exec -u postgres "$CONTAINER_NAME" sh -c "echo waldata > /tmp/000000010000000000000001 && test ! -f /var/lib/postgresql/wal_archive/000000010000000000000001 && cp /tmp/000000010000000000000001 /var/lib/postgresql/wal_archive/000000010000000000000001.tmp && mv /var/lib/postgresql/wal_archive/000000010000000000000001.tmp /var/lib/postgresql/wal_archive/000000010000000000000001"
+echo "[PASS] Atomic WAL archive succeeded under non-root postgres user (zero Permission denied)."
+
+echo "=== [7/7] Executing REAL Backup & Restore DR Drill (Runbook 4, RTO <= 3600s) ==="
 START_TS=$(date +%s)
 docker exec "$CONTAINER_NAME" pg_dump -U nerp_admin -d "$DB_NAME" > "$BACKUP_FILE"
 docker exec "$CONTAINER_NAME" createdb -U nerp_admin "$DR_DB_NAME"

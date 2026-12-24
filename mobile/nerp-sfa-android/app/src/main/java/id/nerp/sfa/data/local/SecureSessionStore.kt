@@ -81,6 +81,13 @@ class SecureSessionStore(context: Context) {
             .apply()
     }
 
+    fun updateTokens(accessToken: String, refreshToken: String) {
+        prefs.edit()
+            .putString(KEY_ACCESS_TOKEN, accessToken)
+            .putString(KEY_REFRESH_TOKEN, refreshToken)
+            .apply()
+    }
+
     fun updateLastCatalogSync(utcIso: String) {
         prefs.edit().putString(KEY_LAST_CATALOG_SYNC, utcIso).apply()
     }

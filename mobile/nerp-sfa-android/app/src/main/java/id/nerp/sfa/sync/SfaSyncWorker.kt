@@ -15,7 +15,8 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Battery-aware background sync worker using AndroidX WorkManager.
- * Automatically drains the Room outbox queue when NetworkType.CONNECTED becomes available.
+ * Automatically drains the Room outbox queue when NetworkType.CONNECTED becomes available
+ * and cancels scheduled background sync immediately on 401 device revocation (BUG-P1-42).
  */
 class SfaSyncWorker(
     appContext: Context,
@@ -29,7 +30,10 @@ class SfaSyncWorker(
 
         return when (repo.syncPendingBatch()) {
             is SyncBatchOutcome.Success -> Result.success()
-            is SyncBatchOutcome.SessionRevoked -> Result.failure()
+            is SyncBatchOutcome.SessionRevoked -> {
+                cancelScheduledSync(applicationContext)
+                Result.failure()
+            }
             is SyncBatchOutcome.Failure -> Result.retry()
         }
     }
@@ -49,6 +53,11 @@ class SfaSyncWorker(
 
             WorkManager.getInstance(context.applicationContext)
                 .enqueueUniqueWork(UNIQUE_WORK_NAME, ExistingWorkPolicy.KEEP, request)
+        }
+
+        fun cancelScheduledSync(context: Context) {
+            WorkManager.getInstance(context.applicationContext)
+                .cancelUniqueWork(UNIQUE_WORK_NAME)
         }
     }
 }

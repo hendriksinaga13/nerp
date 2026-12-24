@@ -126,6 +126,7 @@ class SfaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun logout() {
         repository.logout()
+        SfaSyncWorker.cancelScheduledSync(getApplication())
         _uiState.update {
             it.copy(isAuthenticated = false, statusBanner = "Sesi logout berhasil.", isErrorBanner = false)
         }
@@ -136,6 +137,9 @@ class SfaViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(isBusy = true) }
             val result = repository.refreshCatalogAndPolicy()
             val snap = repository.loadSession()
+            if (!snap.isAuthenticated) {
+                SfaSyncWorker.cancelScheduledSync(getApplication())
+            }
             _uiState.update {
                 it.copy(
                     isBusy = false,
@@ -155,8 +159,11 @@ class SfaViewModel(application: Application) : AndroidViewModel(application) {
                 is SyncBatchOutcome.Success -> _uiState.update {
                     it.copy(isBusy = false, statusBanner = outcome.message, isErrorBanner = false)
                 }
-                is SyncBatchOutcome.SessionRevoked -> _uiState.update {
-                    it.copy(isBusy = false, isAuthenticated = false, statusBanner = outcome.message, isErrorBanner = true)
+                is SyncBatchOutcome.SessionRevoked -> {
+                    SfaSyncWorker.cancelScheduledSync(getApplication())
+                    _uiState.update {
+                        it.copy(isBusy = false, isAuthenticated = false, statusBanner = outcome.message, isErrorBanner = true)
+                    }
                 }
                 is SyncBatchOutcome.Failure -> _uiState.update {
                     it.copy(isBusy = false, statusBanner = outcome.message, isErrorBanner = true)
@@ -234,30 +241,58 @@ class SfaViewModel(application: Application) : AndroidViewModel(application) {
         unitPriceRaw: String,
         notes: String
     ) {
+        val qty = runCatching { SfaDomainPolicy.parseMoney(qtyRaw) }.getOrDefault(BigDecimal.ZERO)
+        val price = runCatching { SfaDomainPolicy.parseMoney(unitPriceRaw) }.getOrDefault(BigDecimal.ZERO)
+        if (qty <= BigDecimal.ZERO || price < BigDecimal.ZERO) {
+            _uiState.update { it.copy(statusBanner = "Kuantitas harus > 0 dan harga tidak boleh negatif.", isErrorBanner = true) }
+            return
+        }
+        val lineTotal = SfaDomainPolicy.calculateOrderSubtotal(listOf(qty to price))
+        val line = DraftOrderLinePayload(
+            productId = product.id,
+            sku = product.sku,
+            productName = product.name,
+            quantity = qty.toPlainString(),
+            unitPrice = price.toPlainString(),
+            lineTotal = lineTotal.toPlainString()
+        )
+        submitDraftOrderCart(customerId, customerName, listOf(line), notes)
+    }
+
+    fun submitDraftOrderCart(
+        customerId: String,
+        customerName: String,
+        lines: List<DraftOrderLinePayload>,
+        notes: String
+    ) {
         viewModelScope.launch {
-            val qty = runCatching { SfaDomainPolicy.parseMoney(qtyRaw) }.getOrDefault(BigDecimal.ZERO)
-            val price = runCatching { SfaDomainPolicy.parseMoney(unitPriceRaw) }.getOrDefault(BigDecimal.ZERO)
-            if (qty <= BigDecimal.ZERO || price < BigDecimal.ZERO) {
-                _uiState.update { it.copy(statusBanner = "Kuantitas harus > 0 dan harga tidak boleh negatif.", isErrorBanner = true) }
+            if (lines.isEmpty()) {
+                _uiState.update { it.copy(statusBanner = "Keranjang order masih kosong. Tambahkan minimal 1 produk.", isErrorBanner = true) }
                 return@launch
             }
-            val total = SfaDomainPolicy.calculateOrderSubtotal(listOf(qty to price))
-            val line = DraftOrderLinePayload(
-                productId = product.id,
-                sku = product.sku,
-                productName = product.name,
-                quantity = qty.toPlainString(),
-                unitPrice = price.toPlainString(),
-                lineTotal = total.toPlainString()
-            )
-            repository.enqueueDraftSalesOrder(customerId, customerName, listOf(line), total, notes.trim())
+            val parsedPairs = lines.map {
+                val q = runCatching { SfaDomainPolicy.parseMoney(it.quantity) }.getOrDefault(BigDecimal.ZERO)
+                val p = runCatching { SfaDomainPolicy.parseMoney(it.unitPrice) }.getOrDefault(BigDecimal.ZERO)
+                q to p
+            }
+            if (parsedPairs.any { (q, p) -> q <= BigDecimal.ZERO || p < BigDecimal.ZERO }) {
+                _uiState.update { it.copy(statusBanner = "Semua baris keranjang wajib memiliki kuantitas > 0 dan harga >= 0.", isErrorBanner = true) }
+                return@launch
+            }
+            val total = SfaDomainPolicy.calculateOrderSubtotal(parsedPairs)
+            repository.enqueueDraftSalesOrder(customerId, customerName, lines, total, notes.trim())
             SfaSyncWorker.scheduleWhenOnline(getApplication())
             val warn = if (_uiState.value.exposure.currentPendingExposure.add(total) > _uiState.value.maxOfflineOrderExposure) {
                 " (Peringatan: melebihi batas offline exposure — akan masuk review kantor pusat)"
             } else {
                 ""
             }
-            _uiState.update { it.copy(statusBanner = "Draft Order ${SfaDomainPolicy.formatIdr(total)} disimpan offline.$warn", isErrorBanner = false) }
+            _uiState.update {
+                it.copy(
+                    statusBanner = "Draft Order (${lines.size} item • ${SfaDomainPolicy.formatIdr(total)}) disimpan offline.$warn",
+                    isErrorBanner = false
+                )
+            }
         }
     }
 

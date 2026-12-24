@@ -1,20 +1,40 @@
-# NERP Enterprise V3 — Automatic HTTPS Reverse Proxy (Caddy 2)
+# NERP Enterprise V3 — Hardened Automatic HTTPS Reverse Proxy (Caddy 2)
 # Automatically provisions & renews Let's Encrypt TLS 1.3 certificates for {$NERP_API_DOMAIN}.
+# Closes BUG-P1-43: request body cap, strict security headers, and explicit API/probe route allowlist.
 
 {$NERP_API_DOMAIN} {
     encode zstd gzip
 
+    request_body {
+        max_size 25MB
+    }
+
     header {
-        Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+        # HSTS without forced preload by default (add "; preload" only after verifying all subdomains use HTTPS)
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
         X-Content-Type-Options "nosniff"
         X-Frame-Options "DENY"
         Referrer-Policy "strict-origin-when-cross-origin"
+        Permissions-Policy "geolocation=(), microphone=(), camera=()"
+        Content-Security-Policy "default-src 'none'; frame-ancestors 'none'"
         -Server
     }
 
-    reverse_proxy api:8080 {
-        health_uri /ready
-        health_interval 15s
-        health_timeout 5s
+    @allowed_routes {
+        path /api/* /health /ready
+    }
+
+    handle @allowed_routes {
+        reverse_proxy api:8080 {
+            health_uri /ready
+            health_interval 15s
+            health_timeout 5s
+            header_up X-Forwarded-Proto {scheme}
+            header_up X-Forwarded-For {remote_host}
+        }
+    }
+
+    handle {
+        respond "Not Found" 404
     }
 }

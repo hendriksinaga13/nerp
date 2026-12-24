@@ -93,7 +93,7 @@ else
   log_warn "[OPEN P0 Wave 1] platform.outbox_messages missing from deploy/nerp-v3-portable-bootstrap.sql."
 fi
 
-JSONB_REPOS="$(grep -rl "PostgresDocumentStore" src/NERP.Persistence.Postgres/Postgres*Repository.cs 2>/dev/null | wc -l | tr -d ' ')"
+JSONB_REPOS="$({ grep -rl "PostgresDocumentStore" src/NERP.Persistence.Postgres/Postgres*Repository.cs 2>/dev/null || true; } | wc -l | tr -d ' ')"
 if [[ "$JSONB_REPOS" -gt 0 ]]; then
   log_warn "[OPEN P1 Wave 4] ${JSONB_REPOS} PostgreSQL repositories still use JSONB PostgresDocumentStore instead of direct relational tables."
 else
@@ -109,7 +109,7 @@ else
   log_fail "Missing src/NERP.Desktop.Wpf/Views/AuditDiagnosticsView.xaml."
 fi
 
-HARDCODED_HEX="$(grep -rnE '(Foreground|Background|BorderBrush)="#' src/NERP.Desktop.Wpf/MainWindow.xaml src/NERP.Desktop.Wpf/Views/ 2>/dev/null | wc -l | tr -d ' ')"
+HARDCODED_HEX="$({ grep -rnE '(Foreground|Background|BorderBrush)="#' src/NERP.Desktop.Wpf/MainWindow.xaml src/NERP.Desktop.Wpf/Views/ 2>/dev/null || true; } | wc -l | tr -d ' ')"
 if [[ "$HARDCODED_HEX" -gt 0 ]]; then
   log_warn "[OPEN P3 Wave 5] Found ${HARDCODED_HEX} hardcoded hex color brush(es) in WPF views outside Themes/."
 else
