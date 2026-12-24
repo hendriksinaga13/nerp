@@ -59,6 +59,7 @@ MIGRATIONS=(
   "src/NERP.Modules.Platform/Persistence/Migrations/003_composite_tenant_fks_and_locks.sql"
   "src/NERP.Modules.Platform/Persistence/Migrations/004_platform_outbox_and_hardening.sql"
   "src/NERP.Modules.Platform/Persistence/Migrations/005_wave_db2_relational_parity_fks_indexes_grants.sql"
+  "src/NERP.Modules.Hr/Persistence/Migrations/001_hr_core_wfm_attendance_leave_rls.sql"
 )
 
 for mig in "${MIGRATIONS[@]}"; do
@@ -79,8 +80,8 @@ docker exec -i \
   "$CONTAINER_NAME" sh < "${ROOT_DIR}/scripts/postgres-init/00_create_nerp_app_role.sh" >/dev/null
 
 docker exec -i "$CONTAINER_NAME" psql -v ON_ERROR_STOP=1 -U nerp_admin -d "$DB_NAME" <<'SQL' >/dev/null
-GRANT USAGE ON SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi TO nerp_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi TO nerp_app;
+GRANT USAGE ON SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi, hr TO nerp_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi, hr TO nerp_app;
 REVOKE UPDATE, DELETE ON platform.audit_logs, inventory.stock_ledger_entries, finance.journal_entries, finance.journal_lines FROM nerp_app;
 
 INSERT INTO platform.tenants (id, code, name, created_by)

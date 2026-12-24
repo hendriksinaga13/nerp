@@ -99,7 +99,7 @@ JSONB_REPOS="$({ grep -rl "PostgresDocumentStore" src/NERP.Persistence.Postgres/
 if [[ "$JSONB_REPOS" -gt 0 ]]; then
   log_warn "[OPEN P1 Wave 4] ${JSONB_REPOS} PostgreSQL repositories still use JSONB PostgresDocumentStore instead of direct relational tables."
 else
-  log_pass "All 12 PostgreSQL repositories use direct relational EF Core tables."
+  log_pass "All 13 PostgreSQL repositories use direct relational EF Core tables."
 fi
 
 # 4. Desktop WPF Quality & Theme Safety

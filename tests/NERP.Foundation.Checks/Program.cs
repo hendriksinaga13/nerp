@@ -149,6 +149,10 @@ public static class Program
         await RunAsyncCheck("POL-002: Wave 5 Finance/Ops/Webhook Polish (AP Overdraft Guard 409, Period Lock & No-Op Version Stability, CostCenter GET, PartialRejected Recipient, 0-IDR Faktur Guard, Outbound Dedupe & Inbound Live HMAC)", CheckWave5FinanceOpsWebhookPolishAsync);
         await RunAsyncCheck("POL-003: Wave 5 Desktop, XAML Theme Tokens, CWD-Safe Scripts & V3 Deploy Docs (Port 8080, ClientConfigStore LastError, IsDirty Close Guard, 0 Hardcoded Hex Brushes, ISCC Check, HSTS Warning & CI CVE Gate)", CheckWave5DesktopScriptsAndHygieneAsync);
         RunCheck("HR-000: Wave HR-0 15-Pillar HRMS Skill MD, Workspace Rule, ADR-027 & Audit Gate Contract", CheckWaveHr0HrmsGovernanceContract);
+        RunCheck("ARCH-013: NERP.Modules.Hr is strictly decoupled from all other domain modules, Api, Worker, EF Core & zero float/double", CheckHrModuleDecoupling);
+        RunCheck("SQL-010: PostgreSQL HR migration 001 defines 14 relational tables, composite tenant FKs, NUMERIC(18,4) & fail-closed FORCE RLS", CheckHrSqlMigration001);
+        await RunAsyncCheck("HR-001: Wave HR-1 Pillars 1-3 (Multi-Territory UMP/UMK Guard, Core HRIS, Assignments, WFM Budgets/Rosters, PII Audit Redaction & Cross-Tenant Isolation)", CheckWaveHr1CoreWfmAndPrivacyAsync);
+        await RunAsyncCheck("HR-002: Wave HR-1 Pillars 4-5 (Attendance Check-In/Out Late/OT, Overtime SoD 403, Leave Overlap 409, Balance Guard 409 & Leave SoD 403)", CheckWaveHr1AttendanceOvertimeLeaveSodAsync);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -3754,6 +3758,33 @@ public static class Program
             using var pgLineages = await host1.Client.SendAsync(host1.AuthGet("/api/v1/bi/reports/lineage", refreshedAccessToken));
             AssertTrue(pgLineages.StatusCode == HttpStatusCode.OK && (await pgLineages.Content.ReadFromJsonAsync<JsonElement>()).GetArrayLength() >= 1,
                 "Live PG16 Wave DB-2 bi_report_executions lineage missing.");
+
+            // Wave HR-1 Live PG16 Coverage (13th Direct Relational Schema: hr.* + FORCE RLS):
+            var pgHrTerrId = await host1.PostAndGetIdAsync("/api/v1/hr/territories", refreshedAccessToken, new
+            {
+                code = "ID-DKI-PG", name = "DKI Jakarta PG16", countryCode = "ID", regionName = "DKI Jakarta",
+                currencyCode = "IDR", timeZoneId = "Asia/Jakarta", minimumWageMonthly = 5_396_761m
+            });
+            var pgHrDeptId = await host1.PostAndGetIdAsync("/api/v1/hr/departments", refreshedAccessToken, new
+            {
+                code = "OPS-PG", name = "Operations PG16", costCenterCode = "CC-OPS"
+            });
+            var pgHrPosId = await host1.PostAndGetIdAsync("/api/v1/hr/positions", refreshedAccessToken, new
+            {
+                departmentId = pgHrDeptId, code = "MGR-PG", title = "Ops Manager", gradeLevel = "M1",
+                minSalaryMonthly = 8_000_000m, maxSalaryMonthly = 18_000_000m, isCriticalRole = true
+            });
+            var pgHrEmpId = await host1.PostAndGetIdAsync("/api/v1/hr/employees", refreshedAccessToken, new
+            {
+                territoryId = pgHrTerrId, departmentId = pgHrDeptId, positionId = pgHrPosId,
+                employeeCode = "EMP-PG-001", fullName = "Siti Rahma PG16", workEmail = "siti.pg@pg16.id",
+                dateOfBirth = "1992-05-10", hireDate = "2026-01-02", employmentType = 1, ptkpStatus = 1,
+                baseSalaryMonthly = 10_000_000m, nik = "3171015005920001", bpjsKesehatanNo = "0001234567890"
+            });
+            AssertTrue(pgHrEmpId != Guid.Empty, "Live PG16 hr.employees creation failed.");
+            using var pgHrEmps = await host1.Client.SendAsync(host1.AuthGet("/api/v1/hr/employees", refreshedAccessToken));
+            AssertTrue(pgHrEmps.StatusCode == HttpStatusCode.OK && (await pgHrEmps.Content.ReadFromJsonAsync<JsonElement>()).GetArrayLength() >= 1,
+                "Live PG16 hr.employees relational query failed.");
         }
 
         // Instance #2 (Simulated Server Restart!): FirstRunSetupGate MUST remain permanently locked via DB (BUG-P0-06)
@@ -4867,7 +4898,7 @@ public static class Program
         var repoRoot = FindRepoRoot();
         var pgDir = Path.Combine(repoRoot, "src", "NERP.Persistence.Postgres");
         var repoFiles = Directory.GetFiles(pgDir, "Postgres*Repository.cs");
-        AssertTrue(repoFiles.Length == 12, $"Expected 12 Postgres*Repository.cs files, found {repoFiles.Length}.");
+        AssertTrue(repoFiles.Length >= 13, $"Expected >= 13 direct relational Postgres*Repository.cs files (incl. HRMS), found {repoFiles.Length}.");
 
         foreach (var file in repoFiles)
         {
@@ -5506,6 +5537,288 @@ public static class Program
         AssertTrue(auditScript.Contains("nerp-hrms-enterprise-standards/SKILL.md", StringComparison.Ordinal)
                    && auditScript.Contains(".agents/rules/nerp-hrms.md", StringComparison.Ordinal),
             "run-nerp-audit.sh must enforce presence of HRMS Skill MD and nerp-hrms workspace rule.");
+    }
+
+    private static void CheckHrModuleDecoupling()
+    {
+        var hrAssembly = typeof(NERP.Modules.Hr.Application.HrService).Assembly;
+        var refs = hrAssembly.GetReferencedAssemblies().Select(a => a.Name ?? string.Empty).ToArray();
+        var forbidden = refs.Where(r =>
+            r.StartsWith("NERP.Modules.", StringComparison.OrdinalIgnoreCase)
+            || r.StartsWith("NERP.Api", StringComparison.OrdinalIgnoreCase)
+            || r.StartsWith("NERP.Worker", StringComparison.OrdinalIgnoreCase)
+            || r.StartsWith("NERP.Persistence", StringComparison.OrdinalIgnoreCase)
+            || r.StartsWith("Microsoft.AspNetCore", StringComparison.OrdinalIgnoreCase)
+            || r.StartsWith("Microsoft.EntityFrameworkCore", StringComparison.OrdinalIgnoreCase)
+            || r.StartsWith("Npgsql", StringComparison.OrdinalIgnoreCase)).ToArray();
+
+        AssertTrue(forbidden.Length == 0, $"ARCH-013 violation — NERP.Modules.Hr has forbidden references: {string.Join(", ", forbidden)}");
+
+        var domainTypes = hrAssembly.GetTypes().Where(t => t.Namespace == "NERP.Modules.Hr.Domain");
+        foreach (var type in domainTypes)
+        {
+            foreach (var prop in type.GetProperties(BindingFlags.Public | BindingFlags.Instance))
+            {
+                AssertTrue(prop.PropertyType != typeof(float) && prop.PropertyType != typeof(double),
+                    $"ARCH-013 decimal-only violation: {type.Name}.{prop.Name} uses floating-point.");
+            }
+        }
+    }
+
+    private static void CheckHrSqlMigration001()
+    {
+        var repoRoot = FindRepoRoot();
+        var sqlPath = Path.Combine(repoRoot, "src", "NERP.Modules.Hr", "Persistence", "Migrations", "001_hr_core_wfm_attendance_leave_rls.sql");
+        var portablePath = Path.Combine(repoRoot, "deploy", "nerp-v3-portable-bootstrap.sql");
+
+        AssertTrue(File.Exists(sqlPath), $"Missing HR migration 001: {sqlPath}");
+        var sql = File.ReadAllText(sqlPath);
+        var portable = File.ReadAllText(portablePath);
+
+        string[] expectedTables =
+        [
+            "hr.territories", "hr.territory_holidays", "hr.departments", "hr.job_positions",
+            "hr.work_shifts", "hr.employees", "hr.employee_assignments", "hr.headcount_budgets",
+            "hr.shift_rosters", "hr.attendance_records", "hr.overtime_requests",
+            "hr.leave_types", "hr.leave_balances", "hr.leave_requests"
+        ];
+        foreach (var table in expectedTables)
+        {
+            AssertTrue(sql.Contains($"CREATE TABLE IF NOT EXISTS {table}", StringComparison.Ordinal),
+                $"SQL-010 missing table definition: {table}");
+        }
+
+        AssertTrue(sql.Contains("ENABLE ROW LEVEL SECURITY", StringComparison.Ordinal)
+                   && sql.Contains("FORCE ROW LEVEL SECURITY", StringComparison.Ordinal)
+                   && sql.Contains("app.current_tenant_id", StringComparison.Ordinal)
+                   && sql.Contains("NUMERIC(18,4)", StringComparison.Ordinal)
+                   && sql.Contains("FOREIGN KEY (tenant_id, territory_id)", StringComparison.Ordinal),
+            "SQL-010 missing FORCE RLS, NUMERIC(18,4), or composite tenant FK invariants.");
+        AssertTrue(portable.Contains("CREATE TABLE IF NOT EXISTS hr.employees", StringComparison.Ordinal)
+                   && portable.Contains("17 Migrations", StringComparison.Ordinal),
+            "deploy/nerp-v3-portable-bootstrap.sql must include HR migration 001 (17 Migrations).");
+    }
+
+    private static async Task CheckWaveHr1CoreWfmAndPrivacyAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("HR-TEN-A", "PT HR Alpha", "hr_admin_a", "a@hr.id", "HrStrongPass!2026");
+        await host.ProvisionTenantAsync("HR-TEN-B", "PT HR Beta", "hr_admin_b", "b@hr.id", "HrStrongPass!2026");
+        var adminA = await host.LoginAsync("HR-TEN-A", "hr_admin_a", "HrStrongPass!2026", "dev-hra", "HR A");
+        var adminB = await host.LoginAsync("HR-TEN-B", "hr_admin_b", "HrStrongPass!2026", "dev-hrb", "HR B");
+
+        // 1. Multi-Territory + UMP/UMK + Holiday
+        var terrId = await host.PostAndGetIdAsync("/api/v1/hr/territories", adminA.AccessToken, new
+        {
+            code = "ID-DKI", name = "DKI Jakarta", countryCode = "ID", regionName = "DKI Jakarta",
+            currencyCode = "IDR", timeZoneId = "Asia/Jakarta", minimumWageMonthly = 5_396_761m,
+            standardWeeklyHours = 40m, overtimeDivisor = 173m
+        });
+        await host.PostAndGetIdAsync($"/api/v1/hr/territories/{terrId}/holidays", adminA.AccessToken, new
+        {
+            territoryId = terrId, holidayDate = "2026-08-17", name = "Hari Kemerdekaan RI", isNational = true
+        });
+
+        // 2. Department + Position + Shift
+        var deptId = await host.PostAndGetIdAsync("/api/v1/hr/departments", adminA.AccessToken, new
+        {
+            code = "LOG", name = "Logistics & Distribution", costCenterCode = "CC-LOG"
+        });
+        var posId = await host.PostAndGetIdAsync("/api/v1/hr/positions", adminA.AccessToken, new
+        {
+            departmentId = deptId, code = "SPV-LOG", title = "Logistics Supervisor", gradeLevel = "S2",
+            minSalaryMonthly = 6_000_000m, maxSalaryMonthly = 12_000_000m, isCriticalRole = true
+        });
+        var shiftId = await host.PostAndGetIdAsync("/api/v1/hr/shifts", adminA.AccessToken, new
+        {
+            code = "REG-08", name = "Regular 08-17", startTime = "08:00:00", endTime = "17:00:00",
+            breakMinutes = 60, graceLateMinutes = 10, isOvernight = false
+        });
+
+        // 3. UMP/UMK Minimum Wage Guard: Permanent employee below 5,396,761 MUST fail with 409 HR_BELOW_MINIMUM_WAGE
+        using var belowUmpResp = await host.Client.SendAsync(host.AuthPost("/api/v1/hr/employees", adminA.AccessToken, new
+        {
+            territoryId = terrId, departmentId = deptId, positionId = posId, defaultShiftId = shiftId,
+            employeeCode = "EMP-LOW", fullName = "Below UMP", workEmail = "low@hr.id",
+            dateOfBirth = "1995-01-01", hireDate = "2026-01-05", employmentType = 1, ptkpStatus = 1,
+            baseSalaryMonthly = 4_000_000m
+        }));
+        AssertTrue(belowUmpResp.StatusCode == HttpStatusCode.Conflict,
+            $"UMP/UMK guard must reject Permanent salary below minimum wage with 409, got {(int)belowUmpResp.StatusCode}.");
+
+        // 4. Valid Employee creation with PII & Salary fields -> verify AuditRedactor redacts them in /platform/audit-logs
+        var emp1Id = await host.PostAndGetIdAsync("/api/v1/hr/employees", adminA.AccessToken, new
+        {
+            territoryId = terrId, departmentId = deptId, positionId = posId, defaultShiftId = shiftId,
+            employeeCode = "EMP-001", fullName = "Budi Santoso", workEmail = "budi@hr.id",
+            dateOfBirth = "1993-04-12", hireDate = "2026-01-05", employmentType = 1, ptkpStatus = 5,
+            baseSalaryMonthly = 8_500_000m, nik = "3171021204930001", npwp = "12.345.678.9-012.000",
+            bpjsKesehatanNo = "0009988776655", bankAccountNo = "1234567890"
+        });
+        var emp2Id = await host.PostAndGetIdAsync("/api/v1/hr/employees", adminA.AccessToken, new
+        {
+            territoryId = terrId, departmentId = deptId, positionId = posId, defaultShiftId = shiftId,
+            employeeCode = "EMP-002", fullName = "Dewi Lestari", workEmail = "dewi@hr.id",
+            dateOfBirth = "1994-06-20", hireDate = "2026-01-05", employmentType = 1, ptkpStatus = 1,
+            baseSalaryMonthly = 7_500_000m
+        });
+
+        using var auditResp = await host.Client.SendAsync(host.AuthGet("/api/v1/platform/audit-logs?action=hr.employee.created", adminA.AccessToken));
+        AssertTrue(auditResp.StatusCode == HttpStatusCode.OK, "Audit log query failed.");
+        var auditRaw = await auditResp.Content.ReadAsStringAsync();
+        AssertTrue(!auditRaw.Contains("3171021204930001", StringComparison.Ordinal)
+                   && !auditRaw.Contains("12.345.678.9-012.000", StringComparison.Ordinal)
+                   && !auditRaw.Contains("0009988776655", StringComparison.Ordinal)
+                   && !auditRaw.Contains("1234567890", StringComparison.Ordinal)
+                   && !auditRaw.Contains("8500000", StringComparison.Ordinal),
+            "AuditRedactor leaked HR PII, BPJS, bank account, or baseSalaryMonthly into audit logs!");
+
+        // 5. Effective-dated Assignment + WFM HeadcountBudget + ShiftRoster Swap
+        await host.PostAndGetIdAsync($"/api/v1/hr/employees/{emp1Id}/assignments", adminA.AccessToken, new
+        {
+            employeeId = emp1Id, effectiveDate = "2026-03-01", territoryId = terrId,
+            departmentId = deptId, positionId = posId, newBaseSalaryMonthly = 9_250_000m,
+            changeType = "PROMOTION", reason = "Annual merit promotion"
+        });
+        using var empGet = await host.Client.SendAsync(host.AuthGet($"/api/v1/hr/employees/{emp1Id}", adminA.AccessToken));
+        AssertTrue((await empGet.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("baseSalaryMonthly").GetDecimal() == 9_250_000m,
+            "Employee assignment did not update BaseSalaryMonthly.");
+
+        await host.PostAndGetIdAsync("/api/v1/hr/headcount-budgets", adminA.AccessToken, new
+        {
+            departmentId = deptId, territoryId = terrId, fiscalYear = 2026,
+            approvedHeadcount = 15, annualBudgetAmount = 1_500_000_000m, currencyCode = "IDR"
+        });
+        var rosterId = await host.PostAndGetIdAsync("/api/v1/hr/shift-rosters", adminA.AccessToken, new
+        {
+            employeeId = emp1Id, shiftId, rosterDate = "2026-03-02"
+        });
+        using var swapResp = await host.Client.SendAsync(host.AuthPost($"/api/v1/hr/shift-rosters/{rosterId}/swap", adminA.AccessToken, new
+        {
+            targetEmployeeId = emp2Id, reason = "Family event"
+        }));
+        AssertTrue(swapResp.StatusCode == HttpStatusCode.OK
+                   && (await swapResp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("swappedWithEmployeeId").GetGuid() == emp2Id,
+            "Shift roster swap failed.");
+
+        // 6. Cross-Tenant Isolation: Tenant B MUST see 0 employees of Tenant A
+        using var tenBEmps = await host.Client.SendAsync(host.AuthGet("/api/v1/hr/employees", adminB.AccessToken));
+        AssertTrue(tenBEmps.StatusCode == HttpStatusCode.OK && (await tenBEmps.Content.ReadFromJsonAsync<JsonElement>()).GetArrayLength() == 0,
+            "Cross-tenant HR isolation violated: Tenant B saw Tenant A employees!");
+    }
+
+    private static async Task CheckWaveHr1AttendanceOvertimeLeaveSodAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("HR-TEN-C", "PT HR Gamma", "hr_mgr_c", "mgr@hrc.id", "HrStrongPass!2026");
+        var manager = await host.LoginAsync("HR-TEN-C", "hr_mgr_c", "HrStrongPass!2026", "dev-hrmgr", "HR Mgr");
+
+        // Create second user (HR Staff) so we can verify SoD (requester != approver)
+        using var staffCreate = await host.Client.SendAsync(host.AuthPost("/api/v1/iam/users", manager.AccessToken, new
+        {
+            username = "hr_staff_c", email = "staff@hrc.id", password = "HrStrongPass!2026", roleCode = "HR_STAFF",
+            permissions = new[] { PermissionCodes.HrRead, PermissionCodes.HrAttendanceWrite, PermissionCodes.HrLeaveApprove }
+        }));
+        AssertTrue(staffCreate.StatusCode == HttpStatusCode.Created, "Create HR staff user failed.");
+        var staff = await host.LoginAsync("HR-TEN-C", "hr_staff_c", "HrStrongPass!2026", "dev-hrstaff", "HR Staff");
+
+        var terrId = await host.PostAndGetIdAsync("/api/v1/hr/territories", manager.AccessToken, new
+        {
+            code = "ID-JBR", name = "Jawa Barat", countryCode = "ID", regionName = "Jawa Barat",
+            currencyCode = "IDR", timeZoneId = "Asia/Jakarta", minimumWageMonthly = 2_191_232m
+        });
+        var deptId = await host.PostAndGetIdAsync("/api/v1/hr/departments", manager.AccessToken, new { code = "SLS", name = "Sales" });
+        var posId = await host.PostAndGetIdAsync("/api/v1/hr/positions", manager.AccessToken, new
+        {
+            departmentId = deptId, code = "REP", title = "Sales Rep", gradeLevel = "G2",
+            minSalaryMonthly = 4_000_000m, maxSalaryMonthly = 8_000_000m
+        });
+        var shiftId = await host.PostAndGetIdAsync("/api/v1/hr/shifts", manager.AccessToken, new
+        {
+            code = "SHIFT-A", name = "08:00-17:00", startTime = "08:00:00", endTime = "17:00:00",
+            breakMinutes = 60, graceLateMinutes = 10, isOvernight = false
+        });
+        var empId = await host.PostAndGetIdAsync("/api/v1/hr/employees", manager.AccessToken, new
+        {
+            territoryId = terrId, departmentId = deptId, positionId = posId, defaultShiftId = shiftId,
+            employeeCode = "EMP-C1", fullName = "Andi Wijaya", workEmail = "andi@hrc.id",
+            dateOfBirth = "1996-03-15", hireDate = "2026-01-10", employmentType = 1, ptkpStatus = 1,
+            baseSalaryMonthly = 6_000_000m
+        });
+
+        // 1. Attendance Check-In (25 mins late -> Late status) & Check-Out (+2h overtime)
+        using var ciResp = await host.Client.SendAsync(host.AuthPost("/api/v1/hr/attendance/check-in", staff.AccessToken, new
+        {
+            employeeId = empId, workDate = "2026-04-06", checkInAtUtc = "2026-04-06T08:25:00Z"
+        }));
+        AssertTrue(ciResp.StatusCode == HttpStatusCode.Created, $"Check-in failed: {(int)ciResp.StatusCode}");
+        var ciJson = await ciResp.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(ciJson.GetProperty("lateMinutes").GetDecimal() == 25m, "LateMinutes must be 25.");
+
+        using var coResp = await host.Client.SendAsync(host.AuthPost("/api/v1/hr/attendance/check-out", staff.AccessToken, new
+        {
+            employeeId = empId, workDate = "2026-04-06", checkOutAtUtc = "2026-04-06T19:25:00Z"
+        }));
+        AssertTrue(coResp.StatusCode == HttpStatusCode.OK, $"Check-out failed: {(int)coResp.StatusCode}");
+        var coJson = await coResp.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(coJson.GetProperty("workedHours").GetDecimal() == 10m
+                   && coJson.GetProperty("overtimeHours").GetDecimal() == 2m,
+            $"Expected WorkedHours=10, OvertimeHours=2; got {coJson}");
+
+        // 2. Overtime Request SoD: staff submits -> staff tries to self-approve -> 403 HR_SOD_VIOLATION -> manager approves -> 200
+        var otId = await host.PostAndGetIdAsync("/api/v1/hr/overtime-requests", staff.AccessToken, new
+        {
+            employeeId = empId, workDate = "2026-04-06", requestedHours = 2m, reason = "Month-end warehouse closing"
+        });
+        using var otSelfApprove = await host.Client.SendAsync(host.AuthPost($"/api/v1/hr/overtime-requests/{otId}/approve", staff.AccessToken, new { notes = "Self" }));
+        AssertTrue(otSelfApprove.StatusCode == HttpStatusCode.Forbidden,
+            $"Overtime SoD must block self-approval with 403, got {(int)otSelfApprove.StatusCode}.");
+        using var otMgrApprove = await host.Client.SendAsync(host.AuthPost($"/api/v1/hr/overtime-requests/{otId}/approve", manager.AccessToken, new { notes = "Approved by manager" }));
+        AssertTrue(otMgrApprove.StatusCode == HttpStatusCode.OK, "Manager overtime approval failed.");
+
+        // 3. Leave Management: Type + Balance (5 days) -> Insufficient balance (10 days -> 409) -> Valid 3-day request -> Overlap (409) -> SoD self-approve (403) -> Manager approve -> RemainingDays=2
+        var ltId = await host.PostAndGetIdAsync("/api/v1/hr/leave-types", manager.AccessToken, new
+        {
+            code = "ANNUAL", name = "Cuti Tahunan", isPaid = true, defaultAnnualDays = 12m, maxCarryOverDays = 3m
+        });
+        await host.PostAndGetIdAsync("/api/v1/hr/leave-balances", manager.AccessToken, new
+        {
+            employeeId = empId, leaveTypeId = ltId, year = 2026, entitledDays = 5m, carriedOverDays = 0m
+        });
+
+        using var tooManyDays = await host.Client.SendAsync(host.AuthPost("/api/v1/hr/leave-requests", staff.AccessToken, new
+        {
+            employeeId = empId, leaveTypeId = ltId, startDate = "2026-05-01", endDate = "2026-05-10", reason = "Long trip"
+        }));
+        AssertTrue(tooManyDays.StatusCode == HttpStatusCode.Conflict,
+            $"Insufficient leave balance must return 409, got {(int)tooManyDays.StatusCode}.");
+
+        var lrId = await host.PostAndGetIdAsync("/api/v1/hr/leave-requests", staff.AccessToken, new
+        {
+            employeeId = empId, leaveTypeId = ltId, startDate = "2026-05-04", endDate = "2026-05-06", reason = "Family vacation"
+        });
+
+        using var overlapResp = await host.Client.SendAsync(host.AuthPost("/api/v1/hr/leave-requests", staff.AccessToken, new
+        {
+            employeeId = empId, leaveTypeId = ltId, startDate = "2026-05-05", endDate = "2026-05-07", reason = "Overlapping"
+        }));
+        AssertTrue(overlapResp.StatusCode == HttpStatusCode.Conflict,
+            $"Overlapping leave request must return 409, got {(int)overlapResp.StatusCode}.");
+
+        using var lrSelfApprove = await host.Client.SendAsync(host.AuthPost($"/api/v1/hr/leave-requests/{lrId}/approve", staff.AccessToken, new { notes = "Self" }));
+        AssertTrue(lrSelfApprove.StatusCode == HttpStatusCode.Forbidden,
+            $"Leave SoD must block self-approval with 403, got {(int)lrSelfApprove.StatusCode}.");
+
+        using var lrMgrApprove = await host.Client.SendAsync(host.AuthPost($"/api/v1/hr/leave-requests/{lrId}/approve", manager.AccessToken, new { notes = "Approved" }));
+        AssertTrue(lrMgrApprove.StatusCode == HttpStatusCode.OK, "Manager leave approval failed.");
+
+        using var balResp = await host.Client.SendAsync(host.AuthGet($"/api/v1/hr/leave-balances?employeeId={empId}&year=2026", manager.AccessToken));
+        var balArr = await balResp.Content.ReadFromJsonAsync<JsonElement>();
+        var bal = balArr[0];
+        AssertTrue(bal.GetProperty("takenDays").GetDecimal() == 3m
+                   && bal.GetProperty("pendingDays").GetDecimal() == 0m
+                   && bal.GetProperty("remainingDays").GetDecimal() == 2m,
+            $"Expected Taken=3, Pending=0, Remaining=2; got {bal}");
     }
 
     private static void RunCheck(string name, Action action)

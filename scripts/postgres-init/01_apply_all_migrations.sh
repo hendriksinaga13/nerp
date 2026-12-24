@@ -30,7 +30,8 @@ else
     "NERP.Modules.IntegrationsAndBi/Persistence/Migrations/001_integrations_bi_schema_and_rls.sql" \
     "NERP.Modules.Platform/Persistence/Migrations/003_composite_tenant_fks_and_locks.sql" \
     "NERP.Modules.Platform/Persistence/Migrations/004_platform_outbox_and_hardening.sql" \
-    "NERP.Modules.Platform/Persistence/Migrations/005_wave_db2_relational_parity_fks_indexes_grants.sql"
+    "NERP.Modules.Platform/Persistence/Migrations/005_wave_db2_relational_parity_fks_indexes_grants.sql" \
+    "NERP.Modules.Hr/Persistence/Migrations/001_hr_core_wfm_attendance_leave_rls.sql"
   do
     echo "  -> $rel"
     psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" < "${MIG_ROOT}/${rel}" >/dev/null
@@ -39,10 +40,10 @@ fi
 
 echo "[NERP-INIT] Granting least-privilege schema & append-only table access to '${APP_USER}'..."
 psql -v ON_ERROR_STOP=1 -v app_user="$APP_USER" --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<'SQL'
-GRANT USAGE ON SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi TO :"app_user";
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi TO :"app_user";
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi TO :"app_user";
+GRANT USAGE ON SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi, hr TO :"app_user";
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi, hr TO :"app_user";
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi, hr TO :"app_user";
 REVOKE UPDATE, DELETE ON platform.audit_logs, inventory.stock_ledger_entries, finance.journal_entries, finance.journal_lines FROM :"app_user";
 SQL
 
-echo "[NERP-INIT] Zero-touch PostgreSQL 16 bootstrap complete (16 migrations, append-only grants enforced)."
+echo "[NERP-INIT] Zero-touch PostgreSQL 16 bootstrap complete (17 migrations, 13 schemas, append-only grants enforced)."

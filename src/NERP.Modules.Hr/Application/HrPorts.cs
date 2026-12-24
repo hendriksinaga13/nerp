@@ -1,0 +1,112 @@
+using NERP.Domain.Shared;
+using NERP.Modules.Hr.Domain;
+
+namespace NERP.Modules.Hr.Application;
+
+public interface IHrRepository
+{
+    // Pillar 2: Multi-Territory
+    Task<HrTerritoryRecord?> GetTerritoryByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default);
+    Task<HrTerritoryRecord?> GetTerritoryByCodeAsync(Guid tenantId, string code, CancellationToken ct = default);
+    Task<IReadOnlyList<HrTerritoryRecord>> ListTerritoriesAsync(Guid tenantId, CancellationToken ct = default);
+    Task SaveTerritoryAsync(HrTerritoryRecord territory, CancellationToken ct = default);
+
+    Task<IReadOnlyList<TerritoryHolidayRecord>> ListTerritoryHolidaysAsync(Guid tenantId, Guid? territoryId, int? year, CancellationToken ct = default);
+    Task SaveTerritoryHolidayAsync(TerritoryHolidayRecord holiday, CancellationToken ct = default);
+
+    // Pillar 1: Core HRIS
+    Task<DepartmentRecord?> GetDepartmentByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default);
+    Task<DepartmentRecord?> GetDepartmentByCodeAsync(Guid tenantId, string code, CancellationToken ct = default);
+    Task<IReadOnlyList<DepartmentRecord>> ListDepartmentsAsync(Guid tenantId, CancellationToken ct = default);
+    Task SaveDepartmentAsync(DepartmentRecord department, CancellationToken ct = default);
+
+    Task<JobPositionRecord?> GetPositionByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default);
+    Task<JobPositionRecord?> GetPositionByCodeAsync(Guid tenantId, string code, CancellationToken ct = default);
+    Task<IReadOnlyList<JobPositionRecord>> ListPositionsAsync(Guid tenantId, Guid? departmentId, CancellationToken ct = default);
+    Task SavePositionAsync(JobPositionRecord position, CancellationToken ct = default);
+
+    Task<EmployeeRecord?> GetEmployeeByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default);
+    Task<EmployeeRecord?> GetEmployeeByCodeAsync(Guid tenantId, string employeeCode, CancellationToken ct = default);
+    Task<IReadOnlyList<EmployeeRecord>> ListEmployeesAsync(Guid tenantId, Guid? departmentId, Guid? territoryId, EmploymentStatus? status, CancellationToken ct = default);
+    Task<int> CountActiveEmployeesInDepartmentAsync(Guid tenantId, Guid departmentId, CancellationToken ct = default);
+    Task SaveEmployeeAsync(EmployeeRecord employee, CancellationToken ct = default);
+
+    Task<IReadOnlyList<EmployeeAssignmentRecord>> ListEmployeeAssignmentsAsync(Guid tenantId, Guid employeeId, CancellationToken ct = default);
+    Task SaveEmployeeAssignmentAsync(EmployeeAssignmentRecord assignment, CancellationToken ct = default);
+
+    // Pillar 3: Workforce Management (WFM)
+    Task<HeadcountBudgetRecord?> GetHeadcountBudgetAsync(Guid tenantId, Guid departmentId, Guid territoryId, int fiscalYear, CancellationToken ct = default);
+    Task<IReadOnlyList<HeadcountBudgetRecord>> ListHeadcountBudgetsAsync(Guid tenantId, int? fiscalYear, CancellationToken ct = default);
+    Task SaveHeadcountBudgetAsync(HeadcountBudgetRecord budget, CancellationToken ct = default);
+
+    Task<WorkShiftRecord?> GetWorkShiftByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default);
+    Task<WorkShiftRecord?> GetWorkShiftByCodeAsync(Guid tenantId, string code, CancellationToken ct = default);
+    Task<IReadOnlyList<WorkShiftRecord>> ListWorkShiftsAsync(Guid tenantId, CancellationToken ct = default);
+    Task SaveWorkShiftAsync(WorkShiftRecord shift, CancellationToken ct = default);
+
+    Task<ShiftRosterRecord?> GetShiftRosterByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default);
+    Task<ShiftRosterRecord?> GetShiftRosterByEmployeeDateAsync(Guid tenantId, Guid employeeId, DateOnly date, CancellationToken ct = default);
+    Task<IReadOnlyList<ShiftRosterRecord>> ListShiftRostersAsync(Guid tenantId, Guid? employeeId, DateOnly? fromDate, DateOnly? toDate, CancellationToken ct = default);
+    Task SaveShiftRosterAsync(ShiftRosterRecord roster, CancellationToken ct = default);
+
+    // Pillar 4: Time & Attendance
+    Task<AttendanceRecord?> GetAttendanceByEmployeeDateAsync(Guid tenantId, Guid employeeId, DateOnly workDate, CancellationToken ct = default);
+    Task<IReadOnlyList<AttendanceRecord>> ListAttendanceAsync(Guid tenantId, Guid? employeeId, DateOnly? fromDate, DateOnly? toDate, CancellationToken ct = default);
+    Task SaveAttendanceAsync(AttendanceRecord attendance, CancellationToken ct = default);
+
+    Task<OvertimeRequestRecord?> GetOvertimeRequestByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default);
+    Task<IReadOnlyList<OvertimeRequestRecord>> ListOvertimeRequestsAsync(Guid tenantId, Guid? employeeId, HrApprovalStatus? status, CancellationToken ct = default);
+    Task SaveOvertimeRequestAsync(OvertimeRequestRecord request, CancellationToken ct = default);
+
+    // Pillar 5: Absence & Leave Management
+    Task<LeaveTypeRecord?> GetLeaveTypeByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default);
+    Task<LeaveTypeRecord?> GetLeaveTypeByCodeAsync(Guid tenantId, string code, CancellationToken ct = default);
+    Task<IReadOnlyList<LeaveTypeRecord>> ListLeaveTypesAsync(Guid tenantId, CancellationToken ct = default);
+    Task SaveLeaveTypeAsync(LeaveTypeRecord leaveType, CancellationToken ct = default);
+
+    Task<LeaveBalanceRecord?> GetLeaveBalanceAsync(Guid tenantId, Guid employeeId, Guid leaveTypeId, int year, CancellationToken ct = default);
+    Task<IReadOnlyList<LeaveBalanceRecord>> ListLeaveBalancesAsync(Guid tenantId, Guid? employeeId, int? year, CancellationToken ct = default);
+    Task SaveLeaveBalanceAsync(LeaveBalanceRecord balance, CancellationToken ct = default);
+
+    Task<LeaveRequestRecord?> GetLeaveRequestByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default);
+    Task<IReadOnlyList<LeaveRequestRecord>> ListLeaveRequestsAsync(Guid tenantId, Guid? employeeId, HrApprovalStatus? status, CancellationToken ct = default);
+    Task<bool> HasOverlappingLeaveAsync(Guid tenantId, Guid employeeId, DateOnly startDate, DateOnly endDate, Guid? excludeRequestId = null, CancellationToken ct = default);
+    Task SaveLeaveRequestAsync(LeaveRequestRecord request, CancellationToken ct = default);
+
+    Task AddOutboxAsync(OutboxMessage message, CancellationToken ct = default);
+}
+
+public sealed record HrGlLineInput(
+    string AccountCode,
+    string Description,
+    decimal Debit,
+    decimal Credit);
+
+public sealed record HrGlPostingRequest(
+    Guid TenantId,
+    Guid LegalEntityId,
+    DateOnly PostingDate,
+    string ReferenceNo,
+    string Description,
+    string CurrencyCode,
+    string IdempotencyKey,
+    string PostedBy,
+    IReadOnlyList<HrGlLineInput> Lines);
+
+/// <summary>
+/// Decoupled port for posting balanced payroll GL journals into NERP.Modules.Finance (ARCH-013).
+/// Bridged in NERP.Api/Adapters/HrPortsAdapter.cs.
+/// </summary>
+public interface IHrFinancePostingPort
+{
+    Task<Result<Guid>> PostBalancedPayrollJournalAsync(HrGlPostingRequest request, CancellationToken ct = default);
+}
+
+/// <summary>
+/// Decoupled port for revoking employee IAM sessions & devices on offboarding completion (ARCH-013).
+/// Bridged in NERP.Api/Adapters/HrPortsAdapter.cs.
+/// </summary>
+public interface IHrIdentityRevocationPort
+{
+    Task<Result<int>> RevokeAllUserAccessAsync(Guid tenantId, Guid userId, string reason, string revokedBy, CancellationToken ct = default);
+}
