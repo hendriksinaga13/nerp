@@ -100,6 +100,46 @@ public static class FirstRunSetupEndpoints
                 gate.MarkInitialized();
 
                 var auditCtx = new AuditContext(tenantResult.Value.Id, adminResult.Value.Id, null, http.TraceIdentifier, http.Connection.RemoteIpAddress?.ToString());
+
+                // Auto-provision real company Legal Entity, default Branch, and default Warehouse (Zero-Dummy UX)
+                var leRes = await platform.CreateLegalEntityAsync(
+                    auditCtx,
+                    req.CompanyCode.Trim(),
+                    req.CompanyName.Trim(),
+                    null,
+                    "IDR",
+                    "first-run-wizard",
+                    ct);
+
+                Guid? branchId = null;
+                Guid? warehouseId = null;
+                if (leRes.IsSuccess && leRes.Value is not null)
+                {
+                    var brRes = await platform.CreateBranchAsync(
+                        auditCtx,
+                        leRes.Value.Id,
+                        "HO",
+                        "Cabang Pusat",
+                        "Asia/Jakarta",
+                        "first-run-wizard",
+                        ct);
+                    if (brRes.IsSuccess && brRes.Value is not null)
+                    {
+                        branchId = brRes.Value.Id;
+                        var whRes = await platform.CreateWarehouseAsync(
+                            auditCtx,
+                            brRes.Value.Id,
+                            "WH-MAIN",
+                            "Gudang Utama",
+                            "first-run-wizard",
+                            ct);
+                        if (whRes.IsSuccess && whRes.Value is not null)
+                        {
+                            warehouseId = whRes.Value.Id;
+                        }
+                    }
+                }
+
                 await platform.RecordAuditAsync(
                     auditCtx,
                     "platform.first_run_setup.completed",
@@ -121,7 +161,10 @@ public static class FirstRunSetupEndpoints
                 {
                     isInitialized = true,
                     tenant = new { tenantResult.Value.Id, tenantResult.Value.Code, tenantResult.Value.Name },
-                    admin = new { adminResult.Value.Id, adminResult.Value.Username, adminResult.Value.Email }
+                    admin = new { adminResult.Value.Id, adminResult.Value.Username, adminResult.Value.Email },
+                    legalEntityId = leRes.Value?.Id,
+                    branchId,
+                    warehouseId
                 });
             }, ct);
         });

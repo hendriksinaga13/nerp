@@ -125,6 +125,7 @@ public static class Program
         RunCheck("DB-001: EF Core 8 + Npgsql runtime switch (AddNerpPostgresPersistence, HttpContextTenantContextAccessor, Postgres repos)", CheckEfCorePostgresSwitchContract);
         RunCheck("DB-002: All 12/12 domain modules wired to EF Core 8 + Npgsql + RLS module_documents & document_sequences", CheckAllTwelveModulesPostgresPersistence);
         await RunAsyncCheck("SFA-001: Live GET /sfa/policy + 5-command sync (incl. OUTLET_REGISTRATION NOO) + Kotlin Android SFA OWASP contract", CheckSfaAndroidKotlinWave1Async);
+        await RunAsyncCheck("DESK-013: Zero-Dummy PT/Branch org hydration after First-Run Setup + Full MasterData CRUD GUI (1-Click Defaults, Product, Customer, Supplier, PriceList)", CheckDesktopZeroDummyAndMasterDataCrudAsync);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -2890,6 +2891,70 @@ public static class Program
         AssertTrue(worker.Contains("NetworkType.CONNECTED", StringComparison.Ordinal) && worker.Contains("BackoffPolicy.EXPONENTIAL", StringComparison.Ordinal),
             "SfaSyncWorker.kt must configure WorkManager with NetworkType.CONNECTED and exponential backoff.");
         AssertTrue(mainAct.Contains("isMock", StringComparison.Ordinal), "MainActivity.kt must enforce Mock/Fake GPS detection.");
+    }
+
+    private static async Task CheckDesktopZeroDummyAndMasterDataCrudAsync()
+    {
+        var repoRoot = FindRepoRoot();
+        var shellSrc = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Desktop.Core", "ViewModels", "ShellViewModel.cs"));
+        AssertTrue(!shellSrc.Contains("PT Default Nusantara", StringComparison.Ordinal) && !shellSrc.Contains("PT Distribusi Timur", StringComparison.Ordinal),
+            "ShellViewModel.cs must NOT contain hardcoded dummy PT names.");
+
+        await using var host = await TestApiHost.StartAsync();
+        var serverUrl = host.Client.BaseAddress!.ToString();
+        var tokenStore = new InMemoryTokenStore();
+        var cfgStore = new InMemoryClientConfigStore(new DesktopClientConfig(serverUrl, "", "AllInOne"));
+        var api = new NerpDesktopApiClient(new HttpClient { BaseAddress = host.Client.BaseAddress }, tokenStore);
+        var shell = new ShellViewModel(api, tokenStore, cfgStore);
+
+        // 1) First-Run Setup creates real company "PT Berkah Mandiri" + Cabang Pusat + Gudang Utama
+        AssertTrue(await shell.FirstRunSetup.CheckIfSetupRequiredAsync(), "Expected FirstRunSetup to open on fresh server.");
+        shell.FirstRunSetup.CompanyCode = "PTBM";
+        shell.FirstRunSetup.CompanyName = "PT Berkah Mandiri";
+        shell.FirstRunSetup.AdminUsername = "ownerbm";
+        shell.FirstRunSetup.AdminEmail = "owner@berkah.test";
+        shell.FirstRunSetup.AdminPassword = "BerkahStrong#2026";
+        shell.FirstRunSetup.ConfirmPassword = "BerkahStrong#2026";
+        AssertTrue(await shell.FirstRunSetup.CompleteSetupAsync(), $"FirstRunSetup failed: {shell.FirstRunSetup.StatusMessage}");
+
+        // 2) Login and verify header hydrates REAL company name & branch (zero dummy)
+        shell.Login.Password = "BerkahStrong#2026";
+        AssertTrue(await shell.Login.LoginAsync(), "Login failed after First-Run Setup.");
+        await shell.LoadOrganizationContextAsync();
+        AssertTrue(shell.SelectedLegalEntity == "PT Berkah Mandiri", $"Expected real PT 'PT Berkah Mandiri', got '{shell.SelectedLegalEntity}'.");
+        AssertTrue(shell.SelectedBranch == "Cabang Pusat", $"Expected real branch 'Cabang Pusat', got '{shell.SelectedBranch}'.");
+
+        // 3) Full MasterData CRUD GUI via MasterDataTabViewModel
+        var md = (MasterDataTabViewModel)shell.OpenOrFocusTab("masterdata")!;
+        AssertTrue(await md.SeedDefaultMastersAsync(), "1-Click SeedDefaultMastersAsync failed.");
+        AssertTrue(md.Uoms.Count >= 1 && md.Categories.Count >= 1 && md.Brands.Count >= 1, "Default UOM/Category/Brand not populated.");
+
+        md.NewProductSku = "SKU-GUI-01";
+        md.NewProductName = "Beras Premium 5kg";
+        md.NewProductBarcode = "8991234567890";
+        AssertTrue(await md.CreateProductAsync(), $"CreateProductAsync failed: {md.StatusMessage}");
+        AssertTrue(md.Products.Count == 1 && md.Products[0].Sku == "SKU-GUI-01", "Products DataGrid did not update.");
+
+        md.NewCustomerCode = "CUST-01";
+        md.NewCustomerName = "Toko Makmur";
+        md.NewCustomerCreditLimit = 25_000_000m;
+        md.NewCustomerTermsDays = 30;
+        AssertTrue(await md.CreateCustomerAsync(), $"CreateCustomerAsync failed: {md.StatusMessage}");
+        AssertTrue(md.Customers.Count == 1, "Customers DataGrid did not update.");
+
+        md.NewSupplierCode = "SUP-01";
+        md.NewSupplierName = "PT Sumber Pangan";
+        md.NewSupplierTermsDays = 14;
+        AssertTrue(await md.CreateSupplierAsync(), $"CreateSupplierAsync failed: {md.StatusMessage}");
+        AssertTrue(md.Suppliers.Count == 1, "Suppliers DataGrid did not update.");
+
+        md.NewPriceListCode = "PL-STD";
+        md.NewPriceListName = "Harga Standar";
+        AssertTrue(await md.CreatePriceListAsync(), $"CreatePriceListAsync failed: {md.StatusMessage}");
+        AssertTrue(md.PriceLists.Count == 1, "PriceLists DataGrid did not update.");
+
+        md.NewItemUnitPrice = 75_000m;
+        AssertTrue(await md.AddPriceListItemAsync(), $"AddPriceListItemAsync failed: {md.StatusMessage}");
     }
 
     private static void RunCheck(string name, Action action)
