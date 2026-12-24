@@ -18,7 +18,8 @@ for rel in \
   "NERP.Modules.Distribution/Persistence/Migrations/001_distribution_schema_and_rls.sql" \
   "NERP.Modules.SfaSync/Persistence/Migrations/001_sfa_sync_schema_and_rls.sql" \
   "NERP.Modules.ComplianceAndPromotions/Persistence/Migrations/001_compliance_promo_schema_and_rls.sql" \
-  "NERP.Modules.IntegrationsAndBi/Persistence/Migrations/001_integrations_bi_schema_and_rls.sql"
+  "NERP.Modules.IntegrationsAndBi/Persistence/Migrations/001_integrations_bi_schema_and_rls.sql" \
+  "NERP.Modules.Platform/Persistence/Migrations/003_composite_tenant_fks_and_locks.sql"
 do
   echo "  -> $rel"
   psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" < "${MIG_ROOT}/${rel}" >/dev/null
