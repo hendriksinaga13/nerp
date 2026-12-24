@@ -106,8 +106,8 @@ public sealed class ShellViewModel : ViewModelBase
     private bool _isAuthenticated;
     private bool _isDarkTheme;
     private string _currentUsername = string.Empty;
-    private string _selectedLegalEntity = "PT Default Nusantara";
-    private string _selectedBranch = "Cabang Pusat";
+    private string _selectedLegalEntity = string.Empty;
+    private string _selectedBranch = string.Empty;
     private WorkspaceTabViewModel? _activeTab;
     private ProblemBannerState _problemBanner = ProblemBannerState.Hidden;
 
@@ -170,8 +170,8 @@ public sealed class ShellViewModel : ViewModelBase
     public SensitiveActionModalState SensitiveActionModal { get; } = new();
     public IReadOnlyList<NavigationItemViewModel> NavigationItems { get; }
     public ObservableCollection<WorkspaceTabViewModel> OpenTabs { get; } = [];
-    public IReadOnlyList<string> LegalEntities { get; } = ["PT Default Nusantara", "PT Distribusi Timur"];
-    public IReadOnlyList<string> Branches { get; } = ["Cabang Pusat", "Cabang Surabaya", "Cabang Medan"];
+    public ObservableCollection<string> LegalEntities { get; } = [];
+    public ObservableCollection<string> Branches { get; } = [];
 
     public RelayCommand OpenModuleCommand { get; }
     public RelayCommand CloseTabCommand { get; }
@@ -239,11 +239,41 @@ public sealed class ShellViewModel : ViewModelBase
         _tokenStore.Clear();
         _permissions.Clear();
         OpenTabs.Clear();
+        LegalEntities.Clear();
+        Branches.Clear();
+        SelectedLegalEntity = string.Empty;
+        SelectedBranch = string.Empty;
         ActiveTab = null;
         CurrentUsername = string.Empty;
         IsAuthenticated = false;
         Login.IsReLoginModal = false;
         RefreshNavVisibility();
+    }
+
+    public async Task LoadOrganizationContextAsync()
+    {
+        var leRes = await _api.ListLegalEntitiesAsync();
+        LegalEntities.Clear();
+        if (leRes.IsSuccess && leRes.Value is not null && leRes.Value.Count > 0)
+        {
+            foreach (var le in leRes.Value)
+                LegalEntities.Add(le.Name);
+            SelectedLegalEntity = LegalEntities[0];
+        }
+        else if (!string.IsNullOrWhiteSpace(Login.TenantCode))
+        {
+            LegalEntities.Add(Login.TenantCode.Trim().ToUpperInvariant());
+            SelectedLegalEntity = LegalEntities[0];
+        }
+
+        var brRes = await _api.ListBranchesAsync();
+        Branches.Clear();
+        if (brRes.IsSuccess && brRes.Value is not null && brRes.Value.Count > 0)
+        {
+            foreach (var br in brRes.Value)
+                Branches.Add(br.Name);
+            SelectedBranch = Branches[0];
+        }
     }
 
     private void OnLoginSucceeded(object? sender, AuthSessionDto session)
@@ -256,10 +286,13 @@ public sealed class ShellViewModel : ViewModelBase
         IsAuthenticated = true;
         ProblemBanner = ProblemBannerState.Hidden;
         RefreshNavVisibility();
+        _ = LoadOrganizationContextAsync();
 
         if (OpenTabs.Count == 0 && NavigationItems.FirstOrDefault(n => n.IsVisible) is { } firstNav)
         {
-            OpenOrFocusTab(firstNav.ModuleKey);
+            var tab = OpenOrFocusTab(firstNav.ModuleKey);
+            if (tab is MasterDataTabViewModel md)
+                _ = md.RefreshAsync();
         }
     }
 

@@ -9,37 +9,356 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
     private readonly NerpDesktopApiClient _api;
     private string _searchQuery = string.Empty;
     private string _lastScannedBarcode = string.Empty;
-    private string _statusMessage = string.Empty;
+    private string _statusMessage = "Siap mengelola Master Data.";
+
+    // Product form
+    private string _newProductSku = string.Empty;
+    private string _newProductName = string.Empty;
+    private string _newProductBarcode = string.Empty;
+    private LookupItemDto? _selectedUom;
+    private LookupItemDto? _selectedCategory;
+    private LookupItemDto? _selectedBrand;
+
+    // UOM / Category / Brand forms
+    private string _newUomCode = string.Empty;
+    private string _newUomName = string.Empty;
+    private string _newCategoryCode = string.Empty;
+    private string _newCategoryName = string.Empty;
+    private string _newBrandCode = string.Empty;
+    private string _newBrandName = string.Empty;
+
+    // Customer form
+    private string _newCustomerCode = string.Empty;
+    private string _newCustomerName = string.Empty;
+    private decimal _newCustomerCreditLimit = 10_000_000m;
+    private int _newCustomerTermsDays = 30;
+
+    // Supplier form
+    private string _newSupplierCode = string.Empty;
+    private string _newSupplierName = string.Empty;
+    private int _newSupplierTermsDays = 30;
+
+    // Price List & Price Item form
+    private string _newPriceListCode = string.Empty;
+    private string _newPriceListName = string.Empty;
+    private LookupItemDto? _selectedPriceList;
+    private LookupItemDto? _selectedPriceProduct;
+    private decimal _newItemUnitPrice = 25_000m;
 
     public MasterDataTabViewModel(NerpDesktopApiClient api) : base("masterdata", "Master Data")
     {
         _api = api;
         RefreshCommand = new AsyncRelayCommand(RefreshAsync);
+        SeedDefaultMastersCommand = new AsyncRelayCommand(() => SeedDefaultMastersAsync());
+        CreateProductCommand = new AsyncRelayCommand(() => CreateProductAsync());
+        CreateUomCommand = new AsyncRelayCommand(() => CreateUomAsync());
+        CreateCategoryCommand = new AsyncRelayCommand(() => CreateCategoryAsync());
+        CreateBrandCommand = new AsyncRelayCommand(() => CreateBrandAsync());
+        CreateCustomerCommand = new AsyncRelayCommand(() => CreateCustomerAsync());
+        CreateSupplierCommand = new AsyncRelayCommand(() => CreateSupplierAsync());
+        CreatePriceListCommand = new AsyncRelayCommand(() => CreatePriceListAsync());
+        AddPriceListItemCommand = new AsyncRelayCommand(() => AddPriceListItemAsync());
     }
 
     public ObservableCollection<ProductSummaryDto> Products { get; } = [];
+    public ObservableCollection<LookupItemDto> ProductLookups { get; } = [];
+    public ObservableCollection<LookupItemDto> Uoms { get; } = [];
+    public ObservableCollection<LookupItemDto> Categories { get; } = [];
+    public ObservableCollection<LookupItemDto> Brands { get; } = [];
+    public ObservableCollection<LookupItemDto> Customers { get; } = [];
+    public ObservableCollection<LookupItemDto> Suppliers { get; } = [];
+    public ObservableCollection<LookupItemDto> PriceLists { get; } = [];
+
     public string SearchQuery { get => _searchQuery; set => SetProperty(ref _searchQuery, value); }
     public string LastScannedBarcode { get => _lastScannedBarcode; private set => SetProperty(ref _lastScannedBarcode, value); }
     public string StatusMessage { get => _statusMessage; private set => SetProperty(ref _statusMessage, value); }
+
+    public string NewProductSku { get => _newProductSku; set => SetProperty(ref _newProductSku, value); }
+    public string NewProductName { get => _newProductName; set => SetProperty(ref _newProductName, value); }
+    public string NewProductBarcode { get => _newProductBarcode; set => SetProperty(ref _newProductBarcode, value); }
+    public LookupItemDto? SelectedUom { get => _selectedUom; set => SetProperty(ref _selectedUom, value); }
+    public LookupItemDto? SelectedCategory { get => _selectedCategory; set => SetProperty(ref _selectedCategory, value); }
+    public LookupItemDto? SelectedBrand { get => _selectedBrand; set => SetProperty(ref _selectedBrand, value); }
+
+    public string NewUomCode { get => _newUomCode; set => SetProperty(ref _newUomCode, value); }
+    public string NewUomName { get => _newUomName; set => SetProperty(ref _newUomName, value); }
+    public string NewCategoryCode { get => _newCategoryCode; set => SetProperty(ref _newCategoryCode, value); }
+    public string NewCategoryName { get => _newCategoryName; set => SetProperty(ref _newCategoryName, value); }
+    public string NewBrandCode { get => _newBrandCode; set => SetProperty(ref _newBrandCode, value); }
+    public string NewBrandName { get => _newBrandName; set => SetProperty(ref _newBrandName, value); }
+
+    public string NewCustomerCode { get => _newCustomerCode; set => SetProperty(ref _newCustomerCode, value); }
+    public string NewCustomerName { get => _newCustomerName; set => SetProperty(ref _newCustomerName, value); }
+    public decimal NewCustomerCreditLimit { get => _newCustomerCreditLimit; set => SetProperty(ref _newCustomerCreditLimit, value); }
+    public int NewCustomerTermsDays { get => _newCustomerTermsDays; set => SetProperty(ref _newCustomerTermsDays, value); }
+
+    public string NewSupplierCode { get => _newSupplierCode; set => SetProperty(ref _newSupplierCode, value); }
+    public string NewSupplierName { get => _newSupplierName; set => SetProperty(ref _newSupplierName, value); }
+    public int NewSupplierTermsDays { get => _newSupplierTermsDays; set => SetProperty(ref _newSupplierTermsDays, value); }
+
+    public string NewPriceListCode { get => _newPriceListCode; set => SetProperty(ref _newPriceListCode, value); }
+    public string NewPriceListName { get => _newPriceListName; set => SetProperty(ref _newPriceListName, value); }
+    public LookupItemDto? SelectedPriceList { get => _selectedPriceList; set => SetProperty(ref _selectedPriceList, value); }
+    public LookupItemDto? SelectedPriceProduct { get => _selectedPriceProduct; set => SetProperty(ref _selectedPriceProduct, value); }
+    public decimal NewItemUnitPrice { get => _newItemUnitPrice; set => SetProperty(ref _newItemUnitPrice, value); }
+
     public AsyncRelayCommand RefreshCommand { get; }
+    public AsyncRelayCommand SeedDefaultMastersCommand { get; }
+    public AsyncRelayCommand CreateProductCommand { get; }
+    public AsyncRelayCommand CreateUomCommand { get; }
+    public AsyncRelayCommand CreateCategoryCommand { get; }
+    public AsyncRelayCommand CreateBrandCommand { get; }
+    public AsyncRelayCommand CreateCustomerCommand { get; }
+    public AsyncRelayCommand CreateSupplierCommand { get; }
+    public AsyncRelayCommand CreatePriceListCommand { get; }
+    public AsyncRelayCommand AddPriceListItemCommand { get; }
 
     public override void OnBarcodeScanned(string barcode)
     {
         LastScannedBarcode = barcode;
         SearchQuery = barcode;
+        if (string.IsNullOrWhiteSpace(NewProductBarcode))
+            NewProductBarcode = barcode;
     }
 
     public async Task RefreshAsync()
     {
-        var res = await _api.ListProductsAsync();
-        if (!res.IsSuccess || res.Value is null)
-            return;
+        var prodTask = _api.ListProductsAsync();
+        var uomTask = _api.ListUomsAsync();
+        var catTask = _api.ListCategoriesAsync();
+        var brdTask = _api.ListBrandsAsync();
+        var custTask = _api.ListCustomerLookupsAsync();
+        var supTask = _api.ListSupplierLookupsAsync();
+        var plTask = _api.ListPriceListLookupsAsync();
+        await Task.WhenAll(prodTask, uomTask, catTask, brdTask, custTask, supTask, plTask);
 
-        Products.Clear();
-        foreach (var p in res.Value)
-            Products.Add(p);
+        if (prodTask.Result.IsSuccess && prodTask.Result.Value is not null)
+        {
+            Products.Clear();
+            ProductLookups.Clear();
+            foreach (var p in prodTask.Result.Value)
+            {
+                if (string.IsNullOrWhiteSpace(SearchQuery)
+                    || p.Sku.Contains(SearchQuery, StringComparison.OrdinalIgnoreCase)
+                    || p.Name.Contains(SearchQuery, StringComparison.OrdinalIgnoreCase)
+                    || (p.Barcode?.Contains(SearchQuery, StringComparison.OrdinalIgnoreCase) ?? false))
+                {
+                    Products.Add(p);
+                }
+                ProductLookups.Add(new LookupItemDto(p.Id, p.Sku, p.Name));
+            }
+            SelectedPriceProduct ??= ProductLookups.FirstOrDefault();
+        }
 
-        StatusMessage = $"Dimuat {Products.Count} produk.";
+        ReplaceCollection(Uoms, uomTask.Result.Value);
+        SelectedUom ??= Uoms.FirstOrDefault();
+
+        ReplaceCollection(Categories, catTask.Result.Value);
+        SelectedCategory ??= Categories.FirstOrDefault();
+
+        ReplaceCollection(Brands, brdTask.Result.Value);
+        SelectedBrand ??= Brands.FirstOrDefault();
+
+        ReplaceCollection(Customers, custTask.Result.Value);
+        ReplaceCollection(Suppliers, supTask.Result.Value);
+
+        ReplaceCollection(PriceLists, plTask.Result.Value);
+        SelectedPriceList ??= PriceLists.FirstOrDefault();
+
+        StatusMessage = $"Dimuat: {Products.Count} produk, {Uoms.Count} satuan, {Customers.Count} customer, {Suppliers.Count} supplier, {PriceLists.Count} daftar harga.";
+    }
+
+    public async Task<bool> SeedDefaultMastersAsync()
+    {
+        await RefreshAsync();
+        if (!Uoms.Any(u => u.Code.Equals("PCS", StringComparison.OrdinalIgnoreCase)))
+            await _api.CreateUomAsync("PCS", "Pieces");
+        if (!Categories.Any(c => c.Code.Equals("UMUM", StringComparison.OrdinalIgnoreCase)))
+            await _api.CreateCategoryAsync("UMUM", "Kategori Umum");
+        if (!Brands.Any(b => b.Code.Equals("STANDARD", StringComparison.OrdinalIgnoreCase)))
+            await _api.CreateBrandAsync("STANDARD", "Brand Standar");
+
+        await RefreshAsync();
+        SelectedUom = Uoms.FirstOrDefault();
+        SelectedCategory = Categories.FirstOrDefault();
+        SelectedBrand = Brands.FirstOrDefault();
+        StatusMessage = "Master default (PCS / UMUM / STANDARD) siap dipakai untuk membuat produk!";
+        return Uoms.Count > 0 && Categories.Count > 0 && Brands.Count > 0;
+    }
+
+    public async Task<bool> CreateUomAsync()
+    {
+        if (string.IsNullOrWhiteSpace(NewUomCode) || string.IsNullOrWhiteSpace(NewUomName))
+        {
+            StatusMessage = "Kode dan Nama Satuan wajib diisi.";
+            return false;
+        }
+        var res = await _api.CreateUomAsync(NewUomCode.Trim(), NewUomName.Trim());
+        if (!res.IsSuccess)
+        {
+            StatusMessage = res.Problem?.Detail ?? "Gagal membuat satuan.";
+            return false;
+        }
+        NewUomCode = string.Empty;
+        NewUomName = string.Empty;
+        await RefreshAsync();
+        StatusMessage = "Satuan (UOM) berhasil disimpan.";
+        return true;
+    }
+
+    public async Task<bool> CreateCategoryAsync()
+    {
+        if (string.IsNullOrWhiteSpace(NewCategoryCode) || string.IsNullOrWhiteSpace(NewCategoryName))
+        {
+            StatusMessage = "Kode dan Nama Kategori wajib diisi.";
+            return false;
+        }
+        var res = await _api.CreateCategoryAsync(NewCategoryCode.Trim(), NewCategoryName.Trim());
+        if (!res.IsSuccess)
+        {
+            StatusMessage = res.Problem?.Detail ?? "Gagal membuat kategori.";
+            return false;
+        }
+        NewCategoryCode = string.Empty;
+        NewCategoryName = string.Empty;
+        await RefreshAsync();
+        StatusMessage = "Kategori produk berhasil disimpan.";
+        return true;
+    }
+
+    public async Task<bool> CreateBrandAsync()
+    {
+        if (string.IsNullOrWhiteSpace(NewBrandCode) || string.IsNullOrWhiteSpace(NewBrandName))
+        {
+            StatusMessage = "Kode dan Nama Brand wajib diisi.";
+            return false;
+        }
+        var res = await _api.CreateBrandAsync(NewBrandCode.Trim(), NewBrandName.Trim());
+        if (!res.IsSuccess)
+        {
+            StatusMessage = res.Problem?.Detail ?? "Gagal membuat brand.";
+            return false;
+        }
+        NewBrandCode = string.Empty;
+        NewBrandName = string.Empty;
+        await RefreshAsync();
+        StatusMessage = "Brand produk berhasil disimpan.";
+        return true;
+    }
+
+    public async Task<bool> CreateProductAsync()
+    {
+        if (string.IsNullOrWhiteSpace(NewProductSku) || string.IsNullOrWhiteSpace(NewProductName))
+        {
+            StatusMessage = "SKU dan Nama Produk wajib diisi.";
+            return false;
+        }
+        if (SelectedUom is null || SelectedCategory is null || SelectedBrand is null)
+        {
+            StatusMessage = "Pilih Satuan, Kategori, dan Brand dulu (atau klik '1-Klik Default PCS/UMUM/STANDARD').";
+            return false;
+        }
+
+        var res = await _api.CreateProductAsync(
+            NewProductSku.Trim(),
+            NewProductName.Trim(),
+            SelectedUom.Id,
+            SelectedCategory.Id,
+            SelectedBrand.Id,
+            string.IsNullOrWhiteSpace(NewProductBarcode) ? null : NewProductBarcode.Trim());
+
+        if (!res.IsSuccess)
+        {
+            StatusMessage = res.Problem?.Detail ?? "Gagal menyimpan produk.";
+            return false;
+        }
+
+        var savedName = NewProductName.Trim();
+        NewProductSku = string.Empty;
+        NewProductName = string.Empty;
+        NewProductBarcode = string.Empty;
+        await RefreshAsync();
+        StatusMessage = $"Produk '{savedName}' berhasil dibuat!";
+        return true;
+    }
+
+    public async Task<bool> CreateCustomerAsync()
+    {
+        if (string.IsNullOrWhiteSpace(NewCustomerCode) || string.IsNullOrWhiteSpace(NewCustomerName))
+        {
+            StatusMessage = "Kode dan Nama Customer wajib diisi.";
+            return false;
+        }
+        var res = await _api.CreateCustomerAsync(NewCustomerCode.Trim(), NewCustomerName.Trim(), NewCustomerCreditLimit, NewCustomerTermsDays);
+        if (!res.IsSuccess)
+        {
+            StatusMessage = res.Problem?.Detail ?? "Gagal menyimpan customer.";
+            return false;
+        }
+        var saved = NewCustomerName.Trim();
+        NewCustomerCode = string.Empty;
+        NewCustomerName = string.Empty;
+        await RefreshAsync();
+        StatusMessage = $"Customer '{saved}' berhasil disimpan.";
+        return true;
+    }
+
+    public async Task<bool> CreateSupplierAsync()
+    {
+        if (string.IsNullOrWhiteSpace(NewSupplierCode) || string.IsNullOrWhiteSpace(NewSupplierName))
+        {
+            StatusMessage = "Kode dan Nama Supplier wajib diisi.";
+            return false;
+        }
+        var res = await _api.CreateSupplierAsync(NewSupplierCode.Trim(), NewSupplierName.Trim(), NewSupplierTermsDays);
+        if (!res.IsSuccess)
+        {
+            StatusMessage = res.Problem?.Detail ?? "Gagal menyimpan supplier.";
+            return false;
+        }
+        var saved = NewSupplierName.Trim();
+        NewSupplierCode = string.Empty;
+        NewSupplierName = string.Empty;
+        await RefreshAsync();
+        StatusMessage = $"Supplier '{saved}' berhasil disimpan.";
+        return true;
+    }
+
+    public async Task<bool> CreatePriceListAsync()
+    {
+        if (string.IsNullOrWhiteSpace(NewPriceListCode) || string.IsNullOrWhiteSpace(NewPriceListName))
+        {
+            StatusMessage = "Kode dan Nama Daftar Harga wajib diisi.";
+            return false;
+        }
+        var res = await _api.CreatePriceListAsync(NewPriceListCode.Trim(), NewPriceListName.Trim(), "IDR", true);
+        if (!res.IsSuccess)
+        {
+            StatusMessage = res.Problem?.Detail ?? "Gagal membuat daftar harga.";
+            return false;
+        }
+        NewPriceListCode = string.Empty;
+        NewPriceListName = string.Empty;
+        await RefreshAsync();
+        StatusMessage = "Daftar harga (Price List) berhasil dibuat.";
+        return true;
+    }
+
+    public async Task<bool> AddPriceListItemAsync()
+    {
+        if (SelectedPriceList is null || SelectedPriceProduct is null || NewItemUnitPrice <= 0m)
+        {
+            StatusMessage = "Pilih Daftar Harga, Produk, dan masukkan Harga Jual > 0.";
+            return false;
+        }
+        var res = await _api.AddPriceListItemAsync(SelectedPriceList.Id, SelectedPriceProduct.Id, NewItemUnitPrice);
+        if (!res.IsSuccess)
+        {
+            StatusMessage = res.Problem?.Detail ?? "Gagal menyimpan harga produk.";
+            return false;
+        }
+        StatusMessage = $"Harga {SelectedPriceProduct.Name} ditetapkan Rp {NewItemUnitPrice:N2} pada {SelectedPriceList.Name}.";
+        return true;
     }
 
     public async Task<bool> CreateSampleProductAsync(string sku, string name, string barcode)
@@ -60,6 +379,14 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
 
         await RefreshAsync();
         return true;
+    }
+
+    private static void ReplaceCollection(ObservableCollection<LookupItemDto> target, IReadOnlyList<LookupItemDto>? source)
+    {
+        if (source is null) return;
+        target.Clear();
+        foreach (var item in source)
+            target.Add(item);
     }
 }
 

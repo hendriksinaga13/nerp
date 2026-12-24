@@ -601,6 +601,62 @@ public sealed class NerpDesktopApiClient
         return ApiCallResult<IReadOnlyList<LookupItemDto>>.Ok(items);
     }
 
+    // --- Platform Organization Context (Zero-Dummy Header) ---
+    public Task<ApiCallResult<IReadOnlyList<LookupItemDto>>> ListLegalEntitiesAsync(CancellationToken ct = default) =>
+        ListLookupsAsync("/api/v1/platform/legal-entities", "code", "name", ct);
+
+    public Task<ApiCallResult<IReadOnlyList<LookupItemDto>>> ListBranchesAsync(CancellationToken ct = default) =>
+        ListLookupsAsync("/api/v1/platform/branches", "code", "name", ct);
+
+    // --- MasterData Full CRUD Lookups & Creation ---
+    public Task<ApiCallResult<IReadOnlyList<LookupItemDto>>> ListUomsAsync(CancellationToken ct = default) =>
+        ListLookupsAsync("/api/v1/masterdata/uoms", "code", "name", ct);
+
+    public Task<ApiCallResult<IReadOnlyList<LookupItemDto>>> ListCategoriesAsync(CancellationToken ct = default) =>
+        ListLookupsAsync("/api/v1/masterdata/categories", "code", "name", ct);
+
+    public Task<ApiCallResult<IReadOnlyList<LookupItemDto>>> ListBrandsAsync(CancellationToken ct = default) =>
+        ListLookupsAsync("/api/v1/masterdata/brands", "code", "name", ct);
+
+    public Task<ApiCallResult<JsonElement>> CreateCustomerAsync(
+        string code, string name, decimal creditLimit, int paymentTermsDays, CancellationToken ct = default) =>
+        SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, "/api/v1/masterdata/customers", new
+        {
+            code,
+            name,
+            creditLimit,
+            paymentTermsDays
+        }, ct);
+
+    public Task<ApiCallResult<JsonElement>> CreateSupplierAsync(
+        string code, string name, int paymentTermsDays, CancellationToken ct = default) =>
+        SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, "/api/v1/masterdata/suppliers", new
+        {
+            code,
+            name,
+            paymentTermsDays
+        }, ct);
+
+    public Task<ApiCallResult<JsonElement>> CreatePriceListAsync(
+        string code, string name, string currencyCode = "IDR", bool isDefault = true, CancellationToken ct = default) =>
+        SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, "/api/v1/masterdata/price-lists", new
+        {
+            code,
+            name,
+            currencyCode,
+            isDefault
+        }, ct);
+
+    public Task<ApiCallResult<JsonElement>> AddPriceListItemAsync(
+        Guid priceListId, Guid productId, decimal unitPrice, CancellationToken ct = default) =>
+        SendAuthenticatedAsync<JsonElement>(HttpMethod.Post, $"/api/v1/masterdata/price-lists/{priceListId}/items", new
+        {
+            productId,
+            unitPrice,
+            effectiveFromUtc = DateTimeOffset.UtcNow.AddMinutes(-5),
+            effectiveToUtc = DateTimeOffset.UtcNow.AddYears(5)
+        }, ct);
+
     // --- Extended Modules: SFA Conflicts & Executive BI ---
     public async Task<ApiCallResult<IReadOnlyList<SfaConflictDto>>> ListOpenSfaConflictsAsync(CancellationToken ct = default)
     {
