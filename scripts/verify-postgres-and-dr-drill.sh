@@ -66,6 +66,9 @@ MIGRATIONS=(
   "src/NERP.Modules.Finance/Persistence/Migrations/002_finance_fx_aging_rls.sql"
   "src/NERP.Modules.Finance/Persistence/Migrations/003_finance_treasury_recon_petty_cash_rls.sql"
   "src/NERP.Modules.Finance/Persistence/Migrations/004_finance_fixed_assets_budget_closing_rls.sql"
+  "src/NERP.Modules.MasterData/Persistence/Migrations/002_masterdata_customer_core_classifications_addr_contact_rls.sql"
+  "src/NERP.Modules.MasterData/Persistence/Migrations/003_masterdata_customer_identifiers_docs_assignments_rls.sql"
+  "src/NERP.Modules.MasterData/Persistence/Migrations/004_masterdata_customer_governance_merge_import_rls.sql"
 )
 
 for mig in "${MIGRATIONS[@]}"; do

@@ -80,6 +80,18 @@ public static class PermissionCodes
     public const string HrSuccessionManage = "hr:succession:manage";
     public const string HrWellnessManage = "hr:wellness:manage";
     public const string HrAnalyticsRead = "hr:analytics:read";
+    public const string MdmCustomerRead = "mdm:customer:read";
+    public const string MdmCustomerCreate = "mdm:customer:create";
+    public const string MdmCustomerUpdate = "mdm:customer:update";
+    public const string MdmCustomerActivate = "mdm:customer:activate";
+    public const string MdmCustomerBlock = "mdm:customer:block";
+    public const string MdmCustomerArchive = "mdm:customer:archive";
+    public const string MdmCustomerAssignBranch = "mdm:customer:assign:branch";
+    public const string MdmCustomerAssignSalesman = "mdm:customer:assign:salesman";
+    public const string MdmCustomerViewSensitive = "mdm:customer:view_sensitive";
+    public const string MdmCustomerExport = "mdm:customer:export";
+    public const string MdmCustomerMerge = "mdm:customer:merge";
+    public const string MdmCustomerApprove = "mdm:customer:approve";
 
     public static readonly IReadOnlyList<string> TenantAdminDefaults =
     [
@@ -155,7 +167,19 @@ public static class PermissionCodes
         HrTalentManage,
         HrSuccessionManage,
         HrWellnessManage,
-        HrAnalyticsRead
+        HrAnalyticsRead,
+        MdmCustomerRead,
+        MdmCustomerCreate,
+        MdmCustomerUpdate,
+        MdmCustomerActivate,
+        MdmCustomerBlock,
+        MdmCustomerArchive,
+        MdmCustomerAssignBranch,
+        MdmCustomerAssignSalesman,
+        MdmCustomerViewSensitive,
+        MdmCustomerExport,
+        MdmCustomerMerge,
+        MdmCustomerApprove
     ];
 }
 

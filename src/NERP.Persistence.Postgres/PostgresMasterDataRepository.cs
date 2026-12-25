@@ -10,7 +10,7 @@ namespace NERP.Persistence.Postgres;
 /// Direct relational EF Core 8 + Npgsql repository for all 10 masterdata.* tables
 /// (Wave DB-1 — zero JSONB document indirection, fail-closed RLS + Composite Tenant FKs).
 /// </summary>
-public sealed class PostgresMasterDataRepository(IDbContextFactory<NerpPostgresDbContext> factory) : IMasterDataRepository
+public sealed class PostgresMasterDataRepository(IDbContextFactory<NerpPostgresDbContext> factory) : IMasterDataRepository, ICustomerMdmRepository
 {
     public async Task<UnitOfMeasure?> GetUomByCodeAsync(Guid tenantId, string code, CancellationToken ct = default)
     {
@@ -345,7 +345,11 @@ public sealed class PostgresMasterDataRepository(IDbContextFactory<NerpPostgresD
     private static CustomerRecord ToDomain(CustomerRow r) => new(
         r.Id, r.TenantId, r.Code, r.Name, r.TaxId, r.TerritoryCode,
         new Money(r.CreditLimitAmount, r.CurrencyCode), r.PaymentTermsDays,
-        r.IsActive, r.Version, r.CreatedAtUtc, r.CreatedBy);
+        r.IsActive, r.Version, r.CreatedAtUtc, r.CreatedBy,
+        r.LegalName, r.CustomerTypeId, r.CustomerGroupId, r.CustomerChannelId, r.ParentCustomerId,
+        r.PrimaryPhone, r.PrimaryEmail, r.Website,
+        Enum.TryParse<CustomerStatus>(r.Status, ignoreCase: true, out var st) ? st : CustomerStatus.Active,
+        r.Notes, r.MetadataJson, r.UpdatedAtUtc, r.UpdatedBy);
 
     private static CustomerRow ToRow(CustomerRecord c) => new()
     {
@@ -353,7 +357,12 @@ public sealed class PostgresMasterDataRepository(IDbContextFactory<NerpPostgresD
         TaxId = c.TaxId, TerritoryCode = c.TerritoryCode,
         CreditLimitAmount = c.CreditLimit.Amount, CurrencyCode = c.CreditLimit.CurrencyCode,
         PaymentTermsDays = c.PaymentTermsDays, IsActive = c.IsActive,
-        Version = c.Version, CreatedAtUtc = c.CreatedAtUtc, CreatedBy = c.CreatedBy
+        Version = c.Version, CreatedAtUtc = c.CreatedAtUtc, CreatedBy = c.CreatedBy,
+        LegalName = c.LegalName, CustomerTypeId = c.CustomerTypeId, CustomerGroupId = c.CustomerGroupId,
+        CustomerChannelId = c.CustomerChannelId, ParentCustomerId = c.ParentCustomerId,
+        PrimaryPhone = c.PrimaryPhone, PrimaryEmail = c.PrimaryEmail, Website = c.Website,
+        Status = c.Status.ToString(), Notes = c.Notes, MetadataJson = c.MetadataJson,
+        UpdatedAtUtc = c.UpdatedAtUtc ?? c.CreatedAtUtc, UpdatedBy = c.UpdatedBy
     };
 
     private static PriceListItemRecord ToDomain(PriceListItemRow r) => new(
@@ -366,4 +375,183 @@ public sealed class PostgresMasterDataRepository(IDbContextFactory<NerpPostgresD
         UomId = i.UomId, UnitPrice = i.UnitPrice.Amount, CurrencyCode = i.UnitPrice.CurrencyCode,
         ValidFromUtc = i.ValidFromUtc, ValidToUtc = i.ValidToUtc, Version = i.Version
     };
+
+    // =========================================================================
+    // Customer MDM V3 (Waves CUST-1..CUST-5 — 20 Relational Tables)
+    // =========================================================================
+    private async Task UpsertAsync<T>(T entity, Func<NerpPostgresDbContext, DbSet<T>> setSelector, Guid tenantId, Guid id, CancellationToken ct) where T : class, ITenantScoped
+    {
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var set = setSelector(db);
+        var exists = await set.AsNoTracking().AnyAsync(x => x.TenantId == tenantId && EF.Property<Guid>(x, "Id") == id, ct);
+        if (exists) set.Update(entity); else set.Add(entity);
+        await db.SaveChangesAsync(ct);
+    }
+
+    public Task SaveCustomerTypeAsync(CustomerTypeRecord rec, CancellationToken ct = default) => UpsertAsync(rec, d => d.CustomerTypes, rec.TenantId, rec.Id, ct);
+    public async Task<IReadOnlyList<CustomerTypeRecord>> ListCustomerTypesAsync(Guid tenantId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.CustomerTypes.AsNoTracking().Where(x => x.TenantId == tenantId).OrderBy(x => x.SortOrder).ThenBy(x => x.Code).ToListAsync(ct);
+    }
+
+    public Task SaveCustomerGroupAsync(CustomerGroupRecord rec, CancellationToken ct = default) => UpsertAsync(rec, d => d.CustomerGroups, rec.TenantId, rec.Id, ct);
+    public async Task<IReadOnlyList<CustomerGroupRecord>> ListCustomerGroupsAsync(Guid tenantId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.CustomerGroups.AsNoTracking().Where(x => x.TenantId == tenantId).OrderBy(x => x.SortOrder).ThenBy(x => x.Code).ToListAsync(ct);
+    }
+
+    public Task SaveCustomerChannelAsync(CustomerChannelRecord rec, CancellationToken ct = default) => UpsertAsync(rec, d => d.CustomerChannels, rec.TenantId, rec.Id, ct);
+    public async Task<IReadOnlyList<CustomerChannelRecord>> ListCustomerChannelsAsync(Guid tenantId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.CustomerChannels.AsNoTracking().Where(x => x.TenantId == tenantId).OrderBy(x => x.SortOrder).ThenBy(x => x.Code).ToListAsync(ct);
+    }
+
+    public Task SaveClassificationTypeAsync(CustomerClassificationTypeRecord rec, CancellationToken ct = default) => UpsertAsync(rec, d => d.CustomerClassificationTypes, rec.TenantId, rec.Id, ct);
+    public Task SaveClassificationAsync(CustomerClassificationRecord rec, CancellationToken ct = default) => UpsertAsync(rec, d => d.CustomerClassifications, rec.TenantId, rec.Id, ct);
+    public async Task<IReadOnlyList<CustomerClassificationRecord>> ListClassificationsAsync(Guid tenantId, Guid customerId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.CustomerClassifications.AsNoTracking().Where(x => x.TenantId == tenantId && x.CustomerId == customerId).ToListAsync(ct);
+    }
+
+    public Task SaveAddressAsync(CustomerAddressRecord rec, CancellationToken ct = default) => UpsertAsync(rec, d => d.CustomerAddresses, rec.TenantId, rec.Id, ct);
+    public async Task<IReadOnlyList<CustomerAddressRecord>> ListAddressesAsync(Guid tenantId, Guid customerId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.CustomerAddresses.AsNoTracking().Where(x => x.TenantId == tenantId && x.CustomerId == customerId).OrderByDescending(x => x.IsPrimary).ToListAsync(ct);
+    }
+
+    public Task SaveContactAsync(CustomerContactRecord rec, CancellationToken ct = default) => UpsertAsync(rec, d => d.CustomerContacts, rec.TenantId, rec.Id, ct);
+    public async Task<IReadOnlyList<CustomerContactRecord>> ListContactsAsync(Guid tenantId, Guid customerId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.CustomerContacts.AsNoTracking().Where(x => x.TenantId == tenantId && x.CustomerId == customerId).OrderByDescending(x => x.IsPrimary).ToListAsync(ct);
+    }
+
+    public Task SaveContactChannelAsync(CustomerContactChannelRecord rec, CancellationToken ct = default) => UpsertAsync(rec, d => d.CustomerContactChannels, rec.TenantId, rec.Id, ct);
+
+    public Task SaveIdentifierAsync(CustomerIdentifierRecord rec, CancellationToken ct = default) => UpsertAsync(rec, d => d.CustomerIdentifiers, rec.TenantId, rec.Id, ct);
+    public async Task<IReadOnlyList<CustomerIdentifierRecord>> ListIdentifiersAsync(Guid tenantId, Guid customerId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.CustomerIdentifiers.AsNoTracking().Where(x => x.TenantId == tenantId && x.CustomerId == customerId).ToListAsync(ct);
+    }
+    public async Task<IReadOnlyList<CustomerIdentifierRecord>> FindIdentifiersByHashAsync(Guid tenantId, string searchHash, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.CustomerIdentifiers.AsNoTracking().Where(x => x.TenantId == tenantId && x.IdentifierSearchHash == searchHash).ToListAsync(ct);
+    }
+
+    public Task SaveDocumentAsync(CustomerDocumentRecord rec, CancellationToken ct = default) => UpsertAsync(rec, d => d.CustomerDocuments, rec.TenantId, rec.Id, ct);
+    public async Task<IReadOnlyList<CustomerDocumentRecord>> ListDocumentsAsync(Guid tenantId, Guid customerId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.CustomerDocuments.AsNoTracking().Where(x => x.TenantId == tenantId && x.CustomerId == customerId).ToListAsync(ct);
+    }
+
+    public Task SaveRelationshipAsync(CustomerRelationshipRecord rec, CancellationToken ct = default) => UpsertAsync(rec, d => d.CustomerRelationships, rec.TenantId, rec.Id, ct);
+    public async Task<IReadOnlyList<CustomerRelationshipRecord>> ListRelationshipsAsync(Guid tenantId, Guid customerId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.CustomerRelationships.AsNoTracking().Where(x => x.TenantId == tenantId && (x.FromCustomerId == customerId || x.ToCustomerId == customerId)).ToListAsync(ct);
+    }
+
+    public Task SaveBranchAssignmentAsync(CustomerBranchAssignmentRecord rec, CancellationToken ct = default) => UpsertAsync(rec, d => d.CustomerBranchAssignments, rec.TenantId, rec.Id, ct);
+    public async Task<IReadOnlyList<CustomerBranchAssignmentRecord>> ListBranchAssignmentsAsync(Guid tenantId, Guid? customerId = null, Guid? branchId = null, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var q = db.CustomerBranchAssignments.AsNoTracking().Where(x => x.TenantId == tenantId);
+        if (customerId.HasValue) q = q.Where(x => x.CustomerId == customerId.Value);
+        if (branchId.HasValue) q = q.Where(x => x.BranchId == branchId.Value);
+        return await q.ToListAsync(ct);
+    }
+
+    public Task SaveSalesAssignmentAsync(CustomerSalesAssignmentRecord rec, CancellationToken ct = default) => UpsertAsync(rec, d => d.CustomerSalesAssignments, rec.TenantId, rec.Id, ct);
+    public async Task<IReadOnlyList<CustomerSalesAssignmentRecord>> ListSalesAssignmentsAsync(Guid tenantId, Guid? customerId = null, Guid? salesmanId = null, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var q = db.CustomerSalesAssignments.AsNoTracking().Where(x => x.TenantId == tenantId);
+        if (customerId.HasValue) q = q.Where(x => x.CustomerId == customerId.Value);
+        if (salesmanId.HasValue) q = q.Where(x => x.SalesmanId == salesmanId.Value);
+        return await q.ToListAsync(ct);
+    }
+
+    public Task SaveTerritoryAssignmentAsync(CustomerTerritoryAssignmentRecord rec, CancellationToken ct = default) => UpsertAsync(rec, d => d.CustomerTerritoryAssignments, rec.TenantId, rec.Id, ct);
+    public async Task<IReadOnlyList<CustomerTerritoryAssignmentRecord>> ListTerritoryAssignmentsAsync(Guid tenantId, Guid customerId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.CustomerTerritoryAssignments.AsNoTracking().Where(x => x.TenantId == tenantId && x.CustomerId == customerId).ToListAsync(ct);
+    }
+
+    public Task SaveNoteAsync(CustomerNoteRecord rec, CancellationToken ct = default) => UpsertAsync(rec, d => d.CustomerNotes, rec.TenantId, rec.Id, ct);
+    public async Task<IReadOnlyList<CustomerNoteRecord>> ListNotesAsync(Guid tenantId, Guid customerId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.CustomerNotes.AsNoTracking().Where(x => x.TenantId == tenantId && x.CustomerId == customerId).OrderByDescending(x => x.CreatedAtUtc).ToListAsync(ct);
+    }
+
+    public Task SaveStatusHistoryAsync(CustomerStatusHistoryRecord rec, CancellationToken ct = default) => UpsertAsync(rec, d => d.CustomerStatusHistories, rec.TenantId, rec.Id, ct);
+    public async Task<IReadOnlyList<CustomerStatusHistoryRecord>> ListStatusHistoryAsync(Guid tenantId, Guid customerId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.CustomerStatusHistories.AsNoTracking().Where(x => x.TenantId == tenantId && x.CustomerId == customerId).OrderByDescending(x => x.ChangedAtUtc).ToListAsync(ct);
+    }
+
+    public Task SaveChangeRequestAsync(CustomerChangeRequestRecord rec, CancellationToken ct = default) => UpsertAsync(rec, d => d.CustomerChangeRequests, rec.TenantId, rec.Id, ct);
+    public async Task<CustomerChangeRequestRecord?> GetChangeRequestByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return null;
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.CustomerChangeRequests.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Id == id, ct);
+    }
+    public async Task<IReadOnlyList<CustomerChangeRequestRecord>> ListChangeRequestsAsync(Guid tenantId, string? status = null, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var q = db.CustomerChangeRequests.AsNoTracking().Where(x => x.TenantId == tenantId);
+        if (!string.IsNullOrWhiteSpace(status)) q = q.Where(x => x.Status == status);
+        return await q.OrderByDescending(x => x.RequestedAtUtc).ToListAsync(ct);
+    }
+
+    public Task SaveMergeHistoryAsync(CustomerMergeHistoryRecord rec, CancellationToken ct = default) => UpsertAsync(rec, d => d.CustomerMergeHistories, rec.TenantId, rec.Id, ct);
+    public async Task<IReadOnlyList<CustomerMergeHistoryRecord>> ListMergeHistoryAsync(Guid tenantId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.CustomerMergeHistories.AsNoTracking().Where(x => x.TenantId == tenantId).OrderByDescending(x => x.MergedAtUtc).ToListAsync(ct);
+    }
+
+    public Task SaveImportJobAsync(CustomerImportJobRecord rec, CancellationToken ct = default) => UpsertAsync(rec, d => d.CustomerImportJobs, rec.TenantId, rec.Id, ct);
+    public async Task<CustomerImportJobRecord?> GetImportJobByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return null;
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.CustomerImportJobs.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Id == id, ct);
+    }
+
+    public Task SaveImportRowAsync(CustomerImportRowRecord rec, CancellationToken ct = default) => UpsertAsync(rec, d => d.CustomerImportRows, rec.TenantId, rec.Id, ct);
+    public async Task<IReadOnlyList<CustomerImportRowRecord>> ListImportRowsAsync(Guid tenantId, Guid importJobId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.CustomerImportRows.AsNoTracking().Where(x => x.TenantId == tenantId && x.ImportJobId == importJobId).OrderBy(x => x.RowNumber).ToListAsync(ct);
+    }
 }

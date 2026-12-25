@@ -74,6 +74,8 @@ public sealed record ProductBarcode(
     string Barcode,
     bool IsPrimary) : ITenantScoped;
 
+public enum CustomerStatus { Draft = 0, Active = 1, Inactive = 2, Blocked = 3, Archived = 4 }
+
 public sealed record CustomerRecord(
     Guid Id,
     Guid TenantId,
@@ -86,7 +88,20 @@ public sealed record CustomerRecord(
     bool IsActive,
     long Version,
     DateTimeOffset CreatedAtUtc,
-    string CreatedBy) : ITenantScoped, IOptimisticConcurrency;
+    string CreatedBy,
+    string? LegalName = null,
+    Guid? CustomerTypeId = null,
+    Guid? CustomerGroupId = null,
+    Guid? CustomerChannelId = null,
+    Guid? ParentCustomerId = null,
+    string? PrimaryPhone = null,
+    string? PrimaryEmail = null,
+    string? Website = null,
+    CustomerStatus Status = CustomerStatus.Active,
+    string? Notes = null,
+    string? MetadataJson = null,
+    DateTimeOffset? UpdatedAtUtc = null,
+    string? UpdatedBy = null) : ITenantScoped, IOptimisticConcurrency;
 
 public sealed record SupplierRecord(
     Guid Id,

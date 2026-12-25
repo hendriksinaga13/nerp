@@ -28,11 +28,15 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
     private string _newBrandCode = string.Empty;
     private string _newBrandName = string.Empty;
 
-    // Customer form
+    // Customer form & MDM V3
     private string _newCustomerCode = string.Empty;
     private string _newCustomerName = string.Empty;
     private decimal _newCustomerCreditLimit = 10_000_000m;
     private int _newCustomerTermsDays = 30;
+    private string _customerSearchTerm = string.Empty;
+    private CustomerMdmLookupDto? _selectedCustomerType;
+    private CustomerMdmLookupDto? _selectedCustomerGroup;
+    private CustomerMdmLookupDto? _selectedCustomerChannel;
 
     // Supplier form
     private string _newSupplierCode = string.Empty;
@@ -60,6 +64,9 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
         CreateSupplierCommand = new AsyncRelayCommand(() => CreateSupplierAsync());
         CreatePriceListCommand = new AsyncRelayCommand(() => CreatePriceListAsync());
         AddPriceListItemCommand = new AsyncRelayCommand(() => AddPriceListItemAsync());
+        SearchCustomersV3Command = new AsyncRelayCommand(() => SearchCustomersV3Async());
+        SeedCustomerClassificationsCommand = new AsyncRelayCommand(() => SeedCustomerClassificationsAsync());
+        CheckCustomerDuplicatesCommand = new AsyncRelayCommand(() => CheckCustomerDuplicatesAsync());
     }
 
     public ObservableCollection<ProductSummaryDto> Products { get; } = [];
@@ -68,6 +75,11 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
     public ObservableCollection<LookupItemDto> Categories { get; } = [];
     public ObservableCollection<LookupItemDto> Brands { get; } = [];
     public ObservableCollection<CustomerSummaryDto> Customers { get; } = [];
+    public ObservableCollection<CustomerMdmLookupDto> CustomerTypes { get; } = [];
+    public ObservableCollection<CustomerMdmLookupDto> CustomerGroups { get; } = [];
+    public ObservableCollection<CustomerMdmLookupDto> CustomerChannels { get; } = [];
+    public ObservableCollection<CustomerChangeRequestSummaryDto> CustomerChangeRequests { get; } = [];
+    public ObservableCollection<CustomerDuplicateDto> DuplicateCandidates { get; } = [];
     public ObservableCollection<SupplierSummaryDto> Suppliers { get; } = [];
     public ObservableCollection<LookupItemDto> PriceLists { get; } = [];
 
@@ -93,6 +105,10 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
     public string NewCustomerName { get => _newCustomerName; set { if (SetProperty(ref _newCustomerName, value)) UpdateDirtyState(); } }
     public decimal NewCustomerCreditLimit { get => _newCustomerCreditLimit; set => SetProperty(ref _newCustomerCreditLimit, value); }
     public int NewCustomerTermsDays { get => _newCustomerTermsDays; set => SetProperty(ref _newCustomerTermsDays, value); }
+    public string CustomerSearchTerm { get => _customerSearchTerm; set => SetProperty(ref _customerSearchTerm, value); }
+    public CustomerMdmLookupDto? SelectedCustomerType { get => _selectedCustomerType; set => SetProperty(ref _selectedCustomerType, value); }
+    public CustomerMdmLookupDto? SelectedCustomerGroup { get => _selectedCustomerGroup; set => SetProperty(ref _selectedCustomerGroup, value); }
+    public CustomerMdmLookupDto? SelectedCustomerChannel { get => _selectedCustomerChannel; set => SetProperty(ref _selectedCustomerChannel, value); }
 
     public string NewSupplierCode { get => _newSupplierCode; set { if (SetProperty(ref _newSupplierCode, value)) UpdateDirtyState(); } }
     public string NewSupplierName { get => _newSupplierName; set { if (SetProperty(ref _newSupplierName, value)) UpdateDirtyState(); } }
@@ -134,6 +150,9 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
     public AsyncRelayCommand CreateSupplierCommand { get; }
     public AsyncRelayCommand CreatePriceListCommand { get; }
     public AsyncRelayCommand AddPriceListItemCommand { get; }
+    public AsyncRelayCommand SearchCustomersV3Command { get; }
+    public AsyncRelayCommand SeedCustomerClassificationsCommand { get; }
+    public AsyncRelayCommand CheckCustomerDuplicatesCommand { get; }
 
     public override Task RefreshTabAsync() => RefreshAsync();
     public override Task PrimarySaveAsync() => CreateProductAsync();
@@ -220,6 +239,35 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
             if (!plTask.Result.IsSuccess) errors.Add($"Daftar Harga: {plTask.Result.Problem?.Detail ?? "gagal dimuat"}");
             ReplaceCollection(PriceLists, plTask.Result.Value);
             SelectedPriceList = PriceLists.FirstOrDefault(x => x.Id == SelectedPriceList?.Id) ?? PriceLists.FirstOrDefault();
+
+            var ctTask = _api.ListCustomerTypesAsync();
+            var cgTask = _api.ListCustomerGroupsAsync();
+            var ccTask = _api.ListCustomerChannelsAsync();
+            var crTask = _api.ListCustomerChangeRequestsAsync();
+            await Task.WhenAll(ctTask, cgTask, ccTask, crTask);
+            if (ctTask.Result.IsSuccess && ctTask.Result.Value is not null)
+            {
+                CustomerTypes.Clear();
+                foreach (var item in ctTask.Result.Value) CustomerTypes.Add(item);
+                SelectedCustomerType = CustomerTypes.FirstOrDefault(x => x.Id == SelectedCustomerType?.Id) ?? CustomerTypes.FirstOrDefault();
+            }
+            if (cgTask.Result.IsSuccess && cgTask.Result.Value is not null)
+            {
+                CustomerGroups.Clear();
+                foreach (var item in cgTask.Result.Value) CustomerGroups.Add(item);
+                SelectedCustomerGroup = CustomerGroups.FirstOrDefault(x => x.Id == SelectedCustomerGroup?.Id) ?? CustomerGroups.FirstOrDefault();
+            }
+            if (ccTask.Result.IsSuccess && ccTask.Result.Value is not null)
+            {
+                CustomerChannels.Clear();
+                foreach (var item in ccTask.Result.Value) CustomerChannels.Add(item);
+                SelectedCustomerChannel = CustomerChannels.FirstOrDefault(x => x.Id == SelectedCustomerChannel?.Id) ?? CustomerChannels.FirstOrDefault();
+            }
+            if (crTask.Result.IsSuccess && crTask.Result.Value is not null)
+            {
+                CustomerChangeRequests.Clear();
+                foreach (var item in crTask.Result.Value) CustomerChangeRequests.Add(item);
+            }
 
             StatusMessage = errors.Count > 0
                 ? $"Gagal memuat sebagian Master Data — {string.Join("; ", errors)}"
@@ -364,6 +412,49 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
         NewCustomerName = string.Empty;
         await RefreshAsync();
         StatusMessage = $"Customer '{saved}' berhasil disimpan.";
+        return true;
+    }
+
+    public async Task<bool> SearchCustomersV3Async()
+    {
+        var res = await _api.SearchCustomersV3Async(CustomerSearchTerm);
+        if (!res.IsSuccess || res.Value is null)
+        {
+            StatusMessage = res.Problem?.Detail ?? "Gagal mencari pelanggan V3.";
+            return false;
+        }
+        Customers.Clear();
+        foreach (var c in res.Value) Customers.Add(c);
+        StatusMessage = $"Pencarian Pelanggan V3: {Customers.Count} hasil.";
+        return true;
+    }
+
+    public async Task<bool> SeedCustomerClassificationsAsync()
+    {
+        if (!CustomerTypes.Any(x => x.Code.Equals("RETAIL", StringComparison.OrdinalIgnoreCase)))
+            await _api.CreateCustomerTypeAsync("RETAIL", "Retail Outlet");
+        if (!CustomerGroups.Any(x => x.Code.Equals("GENERAL", StringComparison.OrdinalIgnoreCase)))
+            await _api.CreateCustomerGroupAsync("GENERAL", "General Trade");
+        if (!CustomerChannels.Any(x => x.Code.Equals("GT", StringComparison.OrdinalIgnoreCase)))
+            await _api.CreateCustomerChannelAsync("GT", "General Trade Channel");
+        await RefreshAsync();
+        StatusMessage = $"Klasifikasi MDM siap: {CustomerTypes.Count} tipe, {CustomerGroups.Count} grup, {CustomerChannels.Count} channel.";
+        return CustomerTypes.Count > 0 && CustomerGroups.Count > 0 && CustomerChannels.Count > 0;
+    }
+
+    public async Task<bool> CheckCustomerDuplicatesAsync()
+    {
+        var res = await _api.CheckCustomerDuplicatesAsync(NewCustomerName, null);
+        if (!res.IsSuccess || res.Value is null)
+        {
+            StatusMessage = res.Problem?.Detail ?? "Gagal mengecek duplikat.";
+            return false;
+        }
+        DuplicateCandidates.Clear();
+        foreach (var d in res.Value) DuplicateCandidates.Add(d);
+        StatusMessage = DuplicateCandidates.Count == 0
+            ? "Tidak ditemukan kandidat duplikat."
+            : $"Peringatan: ditemukan {DuplicateCandidates.Count} kandidat duplikat.";
         return true;
     }
 

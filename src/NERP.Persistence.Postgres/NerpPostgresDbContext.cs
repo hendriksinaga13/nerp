@@ -124,6 +124,27 @@ public sealed class NerpPostgresDbContext : DbContext
     public DbSet<SupplierRecord> Suppliers => Set<SupplierRecord>();
     public DbSet<PriceListRecord> PriceLists => Set<PriceListRecord>();
     public DbSet<PriceListItemRow> PriceListItems => Set<PriceListItemRow>();
+    // Customer MDM V3 (Waves CUST-1..CUST-5 — 20 Relational Tables)
+    public DbSet<CustomerTypeRecord> CustomerTypes => Set<CustomerTypeRecord>();
+    public DbSet<CustomerGroupRecord> CustomerGroups => Set<CustomerGroupRecord>();
+    public DbSet<CustomerChannelRecord> CustomerChannels => Set<CustomerChannelRecord>();
+    public DbSet<CustomerClassificationTypeRecord> CustomerClassificationTypes => Set<CustomerClassificationTypeRecord>();
+    public DbSet<CustomerClassificationRecord> CustomerClassifications => Set<CustomerClassificationRecord>();
+    public DbSet<CustomerAddressRecord> CustomerAddresses => Set<CustomerAddressRecord>();
+    public DbSet<CustomerContactRecord> CustomerContacts => Set<CustomerContactRecord>();
+    public DbSet<CustomerContactChannelRecord> CustomerContactChannels => Set<CustomerContactChannelRecord>();
+    public DbSet<CustomerIdentifierRecord> CustomerIdentifiers => Set<CustomerIdentifierRecord>();
+    public DbSet<CustomerDocumentRecord> CustomerDocuments => Set<CustomerDocumentRecord>();
+    public DbSet<CustomerRelationshipRecord> CustomerRelationships => Set<CustomerRelationshipRecord>();
+    public DbSet<CustomerBranchAssignmentRecord> CustomerBranchAssignments => Set<CustomerBranchAssignmentRecord>();
+    public DbSet<CustomerSalesAssignmentRecord> CustomerSalesAssignments => Set<CustomerSalesAssignmentRecord>();
+    public DbSet<CustomerTerritoryAssignmentRecord> CustomerTerritoryAssignments => Set<CustomerTerritoryAssignmentRecord>();
+    public DbSet<CustomerNoteRecord> CustomerNotes => Set<CustomerNoteRecord>();
+    public DbSet<CustomerStatusHistoryRecord> CustomerStatusHistories => Set<CustomerStatusHistoryRecord>();
+    public DbSet<CustomerChangeRequestRecord> CustomerChangeRequests => Set<CustomerChangeRequestRecord>();
+    public DbSet<CustomerMergeHistoryRecord> CustomerMergeHistories => Set<CustomerMergeHistoryRecord>();
+    public DbSet<CustomerImportJobRecord> CustomerImportJobs => Set<CustomerImportJobRecord>();
+    public DbSet<CustomerImportRowRecord> CustomerImportRows => Set<CustomerImportRowRecord>();
 
     // Inventory (Direct Relational Tables — Wave DB-1)
     public DbSet<StockLedgerEntry> StockLedgerEntries => Set<StockLedgerEntry>();
