@@ -188,6 +188,7 @@ public static class Program
         await RunAsyncCheck("PE-005: Waves PE-6..8 Promo/Tax Commercial Discount-Before-PPN, Manual Price Override SoD (403 Self -> 200 Peer) & Immutable Sales Snapshot", CheckWavePe5PromoTaxOverrideSodAndImmutableSnapshotAsync);
         await RunAsyncCheck("PE-006: Wave PE-9 Rule Compatibility ONLINE_ONLY Guard (409), HMAC-SHA256 Signed Offline Rule Package & Revalidation (Accepted / Expired / Drift)", CheckWavePe6SignedOfflinePackagesAndRevalidationAsync);
         await RunAsyncCheck("DESK-023: Wave PE-10 Desktop WPF MasterDataView Pricing Engine V3 Simulator (Zero-GUID, 100% DynamicResource & Live Simulation)", CheckWavePe10DesktopPricingSimulatorViewAsync);
+        RunCheck("DPE-000: Wave DPE-0 Discount & Promotion Engine V3 (NERP-DPE-V3) BRS, 14-Table ERD, DPE-OD-001..032 Skill MD, Rule, ADR-032 & Audit Gate", CheckDiscountPromotionEngineGovernanceAndErd);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -7909,6 +7910,53 @@ public static class Program
         tab.SimulateQty = 2m;
         AssertTrue(await tab.SimulatePricingV3Async() && tab.SimulatedPriceResult.Contains("[GENERAL]") && tab.SimulatedPriceResult.Contains("IDR"),
             $"DESK-023 SimulatePricingV3Async failed: {tab.SimulatedPriceResult}");
+    }
+
+    private static void CheckDiscountPromotionEngineGovernanceAndErd()
+    {
+        var repoRoot = FindRepoRoot();
+        var brsPath = Path.Combine(repoRoot, "docs", "specs", "NERP_DISCOUNT_PROMOTION_ENGINE_PHASE_1_BRS.md");
+        var skillPath = Path.Combine(repoRoot, ".agents", "skills", "nerp-discount-promotion-engine-standards", "SKILL.md");
+        var rulePath = Path.Combine(repoRoot, ".agents", "rules", "nerp-discount-promotion-engine.md");
+        var erdPath = Path.Combine(repoRoot, "docs", "architecture", "PROMOTION_ENGINE_ERD.md");
+        var adrPath = Path.Combine(repoRoot, "docs", "adr", "ADR-032-discount-promotion-engine-v3.md");
+        var auditRunnerPath = Path.Combine(repoRoot, ".agents", "skills", "nerp-enterprise-v3-application-audit", "scripts", "run-nerp-audit.sh");
+
+        foreach (var path in new[] { brsPath, skillPath, rulePath, erdPath, adrPath, auditRunnerPath })
+            AssertTrue(File.Exists(path), $"DPE-000 Missing governance artifact: {path}");
+
+        var brs = File.ReadAllText(brsPath);
+        var skill = File.ReadAllText(skillPath);
+        var rule = File.ReadAllText(rulePath);
+        var erd = File.ReadAllText(erdPath);
+        var adr = File.ReadAllText(adrPath);
+        var auditRunner = File.ReadAllText(auditRunnerPath);
+
+        AssertTrue(brs.Contains("NERP-DPE-BRS-001", StringComparison.Ordinal), "DPE-000 BRS missing NERP-DPE-BRS-001 header.");
+        AssertTrue(skill.Contains("DPE-OD-001", StringComparison.Ordinal)
+                   && skill.Contains("PROMOTION_CONFLICT", StringComparison.Ordinal)
+                   && skill.Contains("PROMO_SOD_VIOLATION", StringComparison.Ordinal)
+                   && skill.Contains("PROMOTION_PACKAGE_EXPIRED", StringComparison.Ordinal),
+            "DPE-000 Skill MD missing locked business rules or error codes.");
+        AssertTrue(rule.Contains("NERP.Modules.Promotion.csproj", StringComparison.Ordinal)
+                   && rule.Contains("FORCE ROW LEVEL SECURITY", StringComparison.Ordinal),
+            "DPE-000 Workspace rule missing decoupling or FORCE RLS constraint.");
+        AssertTrue(adr.Contains("ADR-032", StringComparison.Ordinal) && adr.Contains("promotion.*", StringComparison.Ordinal),
+            "DPE-000 ADR-032 missing required lock declarations.");
+        AssertTrue(auditRunner.Contains("nerp-discount-promotion-engine-standards/SKILL.md", StringComparison.Ordinal)
+                   && auditRunner.Contains("nerp-discount-promotion-engine.md", StringComparison.Ordinal),
+            "DPE-000 run-nerp-audit.sh missing Discount & Promotion Engine skill/rule gate.");
+
+        string[] requiredTables =
+        [
+            "promotion.campaigns", "promotion.promotions", "promotion.promotion_versions",
+            "promotion.promotion_rules", "promotion.promotion_targets", "promotion.promotion_benefits",
+            "promotion.promotion_approvals", "promotion.promotion_budgets", "promotion.promotion_usage_reservations",
+            "promotion.promotion_evaluations", "promotion.promotion_allocations", "promotion.promotion_offline_packages",
+            "promotion.promotion_offline_assignments", "promotion.promotion_rule_compatibility"
+        ];
+        foreach (var tbl in requiredTables)
+            AssertTrue(erd.Contains(tbl, StringComparison.Ordinal), $"DPE-000 PROMOTION_ENGINE_ERD.md missing table '{tbl}'.");
     }
 
     private static void RunCheck(string name, Action action)
