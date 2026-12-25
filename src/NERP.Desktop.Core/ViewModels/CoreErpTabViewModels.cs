@@ -44,13 +44,15 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
     private string _newSupplierName = string.Empty;
     private int _newSupplierTermsDays = 30;
 
-    // Price List & Price Item form
+    // Price List & Price Item form + Pricing Engine V3 Simulator
     private string _newPriceListCode = string.Empty;
     private string _newPriceListName = string.Empty;
     private LookupItemDto? _selectedPriceList;
     private LookupItemDto? _selectedPriceProduct;
     private LookupItemDto? _selectedPriceUom;
     private decimal _newItemUnitPrice = 25_000m;
+    private decimal _simulateQty = 1m;
+    private string _simulatedPriceResult = "Pilih produk & satuan, lalu klik Simulasi Harga V3.";
 
     public MasterDataTabViewModel(NerpDesktopApiClient api) : base("masterdata", "Master Data")
     {
@@ -70,6 +72,7 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
         CheckCustomerDuplicatesCommand = new AsyncRelayCommand(() => CheckCustomerDuplicatesAsync());
         SeedProductTypesCommand = new AsyncRelayCommand(() => SeedProductTypesAsync());
         SearchProductsV3Command = new AsyncRelayCommand(() => SearchProductsV3Async());
+        SimulatePricingV3Command = new AsyncRelayCommand(() => SimulatePricingV3Async());
     }
 
     public ObservableCollection<ProductSummaryDto> Products { get; } = [];
@@ -86,10 +89,14 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
     public ObservableCollection<CustomerDuplicateDto> DuplicateCandidates { get; } = [];
     public ObservableCollection<SupplierSummaryDto> Suppliers { get; } = [];
     public ObservableCollection<LookupItemDto> PriceLists { get; } = [];
+    public ObservableCollection<PricingV3PriceListDto> PricingV3PriceLists { get; } = [];
 
     public string SearchQuery { get => _searchQuery; set => SetProperty(ref _searchQuery, value); }
     public string LastScannedBarcode { get => _lastScannedBarcode; private set => SetProperty(ref _lastScannedBarcode, value); }
     public string StatusMessage { get => _statusMessage; private set => SetProperty(ref _statusMessage, value); }
+    public decimal SimulateQty { get => _simulateQty; set => SetProperty(ref _simulateQty, value); }
+    public string SimulatedPriceResult { get => _simulatedPriceResult; private set => SetProperty(ref _simulatedPriceResult, value); }
+    public AsyncRelayCommand SimulatePricingV3Command { get; }
 
     public string NewProductSku { get => _newProductSku; set { if (SetProperty(ref _newProductSku, value)) UpdateDirtyState(); } }
     public string NewProductName { get => _newProductName; set { if (SetProperty(ref _newProductName, value)) UpdateDirtyState(); } }
@@ -281,6 +288,12 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
                 ProductTypes.Clear();
                 foreach (var item in ptRes.Value) ProductTypes.Add(item);
                 SelectedProductType = ProductTypes.FirstOrDefault(x => x.Id == SelectedProductType?.Id) ?? ProductTypes.FirstOrDefault();
+            }
+            var pv3Res = await _api.ListPricingV3PriceListsAsync();
+            if (pv3Res.IsSuccess && pv3Res.Value is not null)
+            {
+                PricingV3PriceLists.Clear();
+                foreach (var item in pv3Res.Value) PricingV3PriceLists.Add(item);
             }
 
             StatusMessage = errors.Count > 0
@@ -563,6 +576,47 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
         var plName = SelectedPriceList.Name;
         await RefreshAsync();
         StatusMessage = $"Harga {prodName} ditetapkan Rp {NewItemUnitPrice:N2} pada {plName}.";
+        return true;
+    }
+
+    public async Task<bool> SimulatePricingV3Async()
+    {
+        if (SelectedPriceProduct is null || SimulateQty <= 0m)
+        {
+            SimulatedPriceResult = "Pilih Produk dan masukkan Qty Simulasi > 0.";
+            return false;
+        }
+
+        var prodMatch = Products.FirstOrDefault(p => p.Id == SelectedPriceProduct.Id);
+        var uomId = SelectedPriceUom?.Id
+                    ?? (prodMatch is not null && prodMatch.BaseUomId != Guid.Empty ? prodMatch.BaseUomId : SelectedUom?.Id);
+        if (!uomId.HasValue || uomId.Value == Guid.Empty)
+        {
+            SimulatedPriceResult = "Pilih Satuan (UOM) terlebih dahulu.";
+            return false;
+        }
+
+        var leRes = await _api.ListLegalEntitiesAsync(suppressProblemBanner: true);
+        var leId = leRes.IsSuccess ? leRes.Value?.FirstOrDefault()?.Id : null;
+        var brRes = leId.HasValue ? await _api.ListBranchesAsync(legalEntityId: leId.Value, suppressProblemBanner: true) : null;
+        var brId = brRes is { IsSuccess: true } ? brRes.Value?.FirstOrDefault()?.Id : null;
+        if (!leId.HasValue || !brId.HasValue)
+        {
+            SimulatedPriceResult = "Entitas/Cabang belum tersedia untuk simulasi harga V3.";
+            return false;
+        }
+
+        var sim = await _api.SimulatePricingV3Async(leId.Value, brId.Value, null, SelectedPriceProduct.Id, uomId.Value, SimulateQty);
+        if (!sim.IsSuccess || sim.Value is null)
+        {
+            SimulatedPriceResult = sim.Problem?.Detail ?? "Belum ada daftar harga V3 Published untuk produk ini.";
+            StatusMessage = SimulatedPriceResult;
+            return false;
+        }
+
+        var r = sim.Value;
+        SimulatedPriceResult = $"[{r.SourceType}] Unit: {r.CurrencyCode} {r.UnitPrice:N0} | Diskon: {r.DiscountAmount:N0} | PPN: {r.TaxAmount:N0} | Net: {r.CurrencyCode} {r.NetAmount:N0}";
+        StatusMessage = $"Simulasi Pricing V3 berhasil: {SimulatedPriceResult}";
         return true;
     }
 

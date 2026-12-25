@@ -191,7 +191,19 @@ public sealed record PricingEvaluateRequest(
     string SalesChannel = "DESKTOP",
     Guid? ContractId = null);
 
-public sealed record PricingPriceBreakdownDto(string CurrencyCode, decimal UnitPrice, decimal GrossAmount, decimal DiscountAmount, decimal NetAmount, decimal BaseQuantity, decimal ConversionFactor, bool IsTaxInclusive);
+public sealed record PricingPriceBreakdownDto(
+    string CurrencyCode,
+    decimal UnitPrice,
+    decimal GrossAmount,
+    decimal DiscountAmount,
+    decimal NetAmount,
+    decimal BaseQuantity,
+    decimal ConversionFactor,
+    bool IsTaxInclusive,
+    decimal TaxAmount = 0m,
+    decimal BonusQty = 0m,
+    string? AppliedPromoCode = null);
+
 public sealed record PricingSourceInfoDto(string SourceType, Guid SourceId, Guid? PriceListId, int? PriceListVersionNo, Guid? PolicyVersionId);
 public sealed record PricingCandidateTraceDto(string SourceType, Guid SourceId, decimal NormalizedUnitPrice, int Priority, string Decision, string ReasonCode);
 public sealed record PricingEvaluationResultDto(
@@ -201,3 +213,87 @@ public sealed record PricingEvaluationResultDto(
     PricingSourceInfoDto Source,
     IReadOnlyList<string> Warnings,
     IReadOnlyList<PricingCandidateTraceDto> Trace);
+
+// =========================================================================
+// Wave PE-6 & PE-7: Read-Only Promo & Tax Port (Commercial Discount Before Tax)
+// =========================================================================
+public sealed record PricingPromoTaxOutcome(
+    decimal DiscountAmount,
+    decimal BonusQty,
+    decimal TaxRatePercent,
+    decimal TaxAmount,
+    string? AppliedPromoCode);
+
+public interface IPricingPromoTaxPort
+{
+    Task<PricingPromoTaxOutcome> EvaluatePromoAndTaxAsync(
+        Guid tenantId,
+        decimal grossAmount,
+        decimal quantity,
+        bool isTaxInclusive,
+        DateTimeOffset transactionAt,
+        CancellationToken ct = default);
+}
+
+// =========================================================================
+// Wave PE-8: Manual Price Override (SoD) & Immutable Sales Pricing Snapshot
+// =========================================================================
+public sealed record PriceOverrideRequestRecord(
+    Guid Id,
+    Guid TenantId,
+    Guid EvaluationId,
+    Guid ProductId,
+    decimal SystemUnitPrice,
+    decimal RequestedUnitPrice,
+    string Reason,
+    string Status,
+    string RequestedBy,
+    DateTimeOffset RequestedAtUtc,
+    string? ReviewedBy,
+    DateTimeOffset? ReviewedAtUtc,
+    string? DecisionNote) : ITenantScoped;
+
+public sealed record PricingSnapshotRecord(
+    Guid Id,
+    Guid TenantId,
+    string DocumentType,
+    Guid DocumentId,
+    Guid ProductId,
+    Guid UomId,
+    decimal Quantity,
+    string CurrencyCode,
+    decimal UnitPrice,
+    decimal GrossAmount,
+    decimal DiscountAmount,
+    decimal TaxAmount,
+    decimal NetAmount,
+    Guid? PriceListId,
+    int? PriceListVersionNo,
+    string TraceHash,
+    DateTimeOffset CreatedAtUtc,
+    string CreatedBy) : ITenantScoped;
+
+// =========================================================================
+// Wave PE-9: Signed SFA Offline Rule Package & Revalidation DTOs
+// =========================================================================
+public sealed record OfflinePackageBuildRequest(
+    string Version,
+    DateTimeOffset ValidFromUtc,
+    DateTimeOffset ValidToUtc,
+    IReadOnlyList<string>? IncludedRuleTypes = null);
+
+public sealed record OfflineRevalidationRequest(
+    Guid PackageId,
+    PricingEvaluateRequest Context,
+    decimal OfflineUnitPrice,
+    DateTimeOffset CapturedAtUtc);
+
+public sealed record OfflineRevalidationResultDto(
+    string Status,
+    string? ErrorCode,
+    decimal OfflineUnitPrice,
+    decimal? ServerUnitPrice,
+    decimal? PriceDriftAmount,
+    Guid? EvaluationId,
+    string Message);
+
