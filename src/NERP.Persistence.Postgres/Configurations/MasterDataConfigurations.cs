@@ -19,6 +19,19 @@ public sealed class CustomerRow
     public long Version { get; set; }
     public DateTimeOffset CreatedAtUtc { get; set; }
     public string CreatedBy { get; set; } = string.Empty;
+    public string? LegalName { get; set; }
+    public Guid? CustomerTypeId { get; set; }
+    public Guid? CustomerGroupId { get; set; }
+    public Guid? CustomerChannelId { get; set; }
+    public Guid? ParentCustomerId { get; set; }
+    public string? PrimaryPhone { get; set; }
+    public string? PrimaryEmail { get; set; }
+    public string? Website { get; set; }
+    public string Status { get; set; } = "Active";
+    public string? Notes { get; set; }
+    public string? MetadataJson { get; set; }
+    public DateTimeOffset UpdatedAtUtc { get; set; }
+    public string? UpdatedBy { get; set; }
 }
 
 public sealed class PriceListItemRow
@@ -160,6 +173,19 @@ public sealed class CustomerRowConfiguration : IEntityTypeConfiguration<Customer
         b.Property(x => x.Version).HasColumnName("version").IsConcurrencyToken();
         b.Property(x => x.CreatedAtUtc).HasColumnName("created_at_utc");
         b.Property(x => x.CreatedBy).HasColumnName("created_by").HasMaxLength(128).IsRequired();
+        b.Property(x => x.LegalName).HasColumnName("legal_name").HasMaxLength(250);
+        b.Property(x => x.CustomerTypeId).HasColumnName("customer_type_id");
+        b.Property(x => x.CustomerGroupId).HasColumnName("customer_group_id");
+        b.Property(x => x.CustomerChannelId).HasColumnName("customer_channel_id");
+        b.Property(x => x.ParentCustomerId).HasColumnName("parent_customer_id");
+        b.Property(x => x.PrimaryPhone).HasColumnName("primary_phone").HasMaxLength(40);
+        b.Property(x => x.PrimaryEmail).HasColumnName("primary_email").HasMaxLength(254);
+        b.Property(x => x.Website).HasColumnName("website").HasMaxLength(255);
+        b.Property(x => x.Status).HasColumnName("status").HasMaxLength(20).IsRequired();
+        b.Property(x => x.Notes).HasColumnName("notes");
+        b.Property(x => x.MetadataJson).HasColumnName("metadata").HasColumnType("jsonb");
+        b.Property(x => x.UpdatedAtUtc).HasColumnName("updated_at_utc");
+        b.Property(x => x.UpdatedBy).HasColumnName("updated_by").HasMaxLength(128);
     }
 }
 

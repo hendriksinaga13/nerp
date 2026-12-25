@@ -166,6 +166,12 @@ public static class Program
         await RunAsyncCheck("FIN-006: Wave FIN-3 Fixed Assets PSAK 16 Monthly Depreciation, Budget SoD + vs Actual & Year-End Retained Earnings Closing (SHA-256 + Lock)", CheckWaveFin3FixedAssetsBudgetClosingAsync);
         await RunAsyncCheck("DESK-020: Wave FIN-3 Desktop WPF FinanceGlView (4 Sub-Tabs, Zero-GUID, 100% DynamicResource & Live ExchangeRate/CashFlow API)", CheckWaveFin3DesktopFinanceViewAsync);
         RunCheck("CUST-000: Customer MDM (NERP-MDM-CUSTOMER-V3) 21-Table Skill MD, ERD, Decision Register (CUS-DEC-01..11), Rule, ADR-029 & Audit Gate", CheckCustomerMdmGovernanceAndErd);
+        RunCheck("SQL-012: PostgreSQL MasterData migrations 002..004 define 20 new Customer MDM tables, zero salesman_id column, partial unique primary, SoD CHECK & FORCE RLS", CheckCustomerMdmSqlMigrations002To004);
+        await RunAsyncCheck("CUST-001: Wave CUST-1 Classifications, Auto-Sequence Code, Lifecycle, Parent Cycle Guard (409), Optimistic Concurrency (409), Paginated Search, Multi-Address GPS & Contacts", CheckWaveCust1CoreClassificationsAddrContactAsync);
+        await RunAsyncCheck("CUST-002: Wave CUST-2 Encrypted PII Identifiers (Masked Default vs ViewSensitive Unmask), Document SHA-256 & Effective-Dated Branch/Salesman Anti-Overlap (409)", CheckWaveCust2IdentifiersDocsAssignmentsAsync);
+        await RunAsyncCheck("CUST-003: Wave CUST-3 Change Request SoD (403 Self-Approval), Duplicate Detection Scoring (100/85), Transaction-Safe Merge (Archive + Snapshot) & Controlled Batch Import", CheckWaveCust3ChangeRequestSodDuplicateMergeImportAsync);
+        await RunAsyncCheck("CUST-004: Wave CUST-5 SFA Android Assigned-Subset Provisioning (Zero Unassigned/Archived Leak + SHA-256 Manifest) & Offline Change Proposal", CheckWaveCust5SfaSubsetProvisionAndProposalAsync);
+        await RunAsyncCheck("DESK-021: Wave CUST-4 Desktop WPF MasterDataView Customer MDM (Zero-GUID, 100% DynamicResource & Live Classifications/Search/Duplicate API)", CheckWaveCust4DesktopCustomerMdmViewAsync);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -3860,6 +3866,26 @@ public static class Program
                 legalEntityId = leId, fiscalYear = 2026, code = "BUD-PG-2026", name = "PG16 Annual OpEx Budget"
             });
             AssertTrue(pgFxId != Guid.Empty && pgBudgetId != Guid.Empty, "Live PG16 finance.exchange_rates / finance.budgets creation failed.");
+
+            // Wave CUST-1..5 Live PG16 Coverage (masterdata.customer_types, customers, customer_addresses, customer_change_requests):
+            var pgCustTypeId = await host1.PostAndGetIdAsync("/api/v1/customers/types", refreshedAccessToken, new
+            {
+                code = "RETAIL-PG", name = "Retail PG16"
+            });
+            var pgMdmCustId = await host1.PostAndGetIdAsync("/api/v1/customers", refreshedAccessToken, new
+            {
+                name = "Toko PG16 Sejahtera", customerTypeId = pgCustTypeId, primaryPhone = "+62811000999", creditLimitAmount = 5_000_000m, paymentTermsDays = 14
+            });
+            var pgAddrId = await host1.PostAndGetIdAsync($"/api/v1/customers/{pgMdmCustId}/addresses", refreshedAccessToken, new
+            {
+                addressType = "shipping", label = "Gudang Utama", addressLine1 = "Jl. Sudirman No. 1", city = "Jakarta", latitude = -6.2088m, longitude = 106.8456m, isPrimary = true
+            });
+            var pgCrId = await host1.PostAndGetIdAsync("/api/v1/customers/change-requests", refreshedAccessToken, new
+            {
+                customerId = pgMdmCustId, requestType = "UPDATE_PHONE", requestedChangesJson = "{\"primaryPhone\":\"+62811999888\"}", reason = "PG16 live RLS check"
+            });
+            AssertTrue(pgCustTypeId != Guid.Empty && pgMdmCustId != Guid.Empty && pgAddrId != Guid.Empty && pgCrId != Guid.Empty,
+                "Live PG16 Customer MDM tables creation failed.");
         }
 
         // Instance #2 (Simulated Server Restart!): FirstRunSetupGate MUST remain permanently locked via DB (BUG-P0-06)
@@ -5689,8 +5715,8 @@ public static class Program
                    && portable.Contains("CREATE TABLE IF NOT EXISTS hr.hr_analytics_snapshots", StringComparison.Ordinal)
                    && portable.Contains("content_sha256", StringComparison.Ordinal)
                    && portable.Contains("REVOKE UPDATE, DELETE ON hr.payroll_items FROM nerp_app", StringComparison.Ordinal)
-                   && portable.Contains("23 Migrations", StringComparison.Ordinal),
-            "deploy/nerp-v3-portable-bootstrap.sql must include all 23 Migrations (HR 001..004 + Finance 001..004) and immutable hr.payroll_items REVOKE.");
+                   && portable.Contains("26 Migrations", StringComparison.Ordinal),
+            "deploy/nerp-v3-portable-bootstrap.sql must include all 26 Migrations (HR 001..004 + Finance 001..004 + Customer MDM 002..004) and immutable hr.payroll_items REVOKE.");
     }
 
     private static async Task CheckWaveHr1CoreWfmAndPrivacyAsync()
@@ -6809,6 +6835,287 @@ public static class Program
         AssertTrue(auditScript.Contains("nerp-customer-mdm-standards/SKILL.md", StringComparison.Ordinal)
                    && auditScript.Contains(".agents/rules/nerp-customer-mdm.md", StringComparison.Ordinal),
             "run-nerp-audit.sh must enforce presence of Customer MDM Skill MD and workspace rule.");
+    }
+
+    private static void CheckCustomerMdmSqlMigrations002To004()
+    {
+        var repoRoot = FindRepoRoot();
+        var m2 = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Modules.MasterData", "Persistence", "Migrations", "002_masterdata_customer_core_classifications_addr_contact_rls.sql"));
+        var m3 = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Modules.MasterData", "Persistence", "Migrations", "003_masterdata_customer_identifiers_docs_assignments_rls.sql"));
+        var m4 = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Modules.MasterData", "Persistence", "Migrations", "004_masterdata_customer_governance_merge_import_rls.sql"));
+        var portable = File.ReadAllText(Path.Combine(repoRoot, "deploy", "nerp-v3-portable-bootstrap.sql"));
+        var combined = m2 + "\n" + m3 + "\n" + m4;
+
+        var expectedTables = new[]
+        {
+            "masterdata.customer_types", "masterdata.customer_groups", "masterdata.customer_channels",
+            "masterdata.customer_classification_types", "masterdata.customer_classifications",
+            "masterdata.customer_addresses", "masterdata.customer_contacts", "masterdata.customer_contact_channels",
+            "masterdata.customer_identifiers", "masterdata.customer_documents", "masterdata.customer_relationships",
+            "masterdata.customer_branch_assignments", "masterdata.customer_sales_assignments",
+            "masterdata.customer_territory_assignments", "masterdata.customer_notes",
+            "masterdata.customer_status_history", "masterdata.customer_change_requests",
+            "masterdata.customer_merge_history", "masterdata.customer_import_jobs", "masterdata.customer_import_rows"
+        };
+        foreach (var tbl in expectedTables)
+        {
+            AssertTrue(combined.Contains($"CREATE TABLE IF NOT EXISTS {tbl}", StringComparison.Ordinal), $"SQL-012 missing table in migrations 002..004: {tbl}");
+            AssertTrue(portable.Contains($"CREATE TABLE IF NOT EXISTS {tbl}", StringComparison.Ordinal), $"SQL-012 missing table in portable SQL: {tbl}");
+        }
+
+        AssertTrue(!m2.Contains("ADD COLUMN IF NOT EXISTS salesman_id", StringComparison.OrdinalIgnoreCase),
+            "SQL-012 violation (CUS-DEC-07): masterdata.customers must NEVER have a permanent salesman_id column!");
+        AssertTrue(m2.Contains("uq_mdm_cust_addr_primary", StringComparison.Ordinal)
+                   && m4.Contains("ck_mdm_cr_sod", StringComparison.Ordinal)
+                   && m2.Contains("FORCE ROW LEVEL SECURITY", StringComparison.Ordinal)
+                   && m3.Contains("FORCE ROW LEVEL SECURITY", StringComparison.Ordinal)
+                   && m4.Contains("FORCE ROW LEVEL SECURITY", StringComparison.Ordinal),
+            "SQL-012 missing partial unique primary address index, SoD CHECK, or FORCE RLS.");
+    }
+
+    private static async Task CheckWaveCust1CoreClassificationsAddrContactAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("CUST-W1", "PT Customer MDM One", "cust_admin", "c1@nerp.id", "CustStrongPass!2026");
+        var tok = (await host.LoginAsync("CUST-W1", "cust_admin", "CustStrongPass!2026", "dev-c1", "Cust Desk")).AccessToken;
+
+        var typeId = await host.PostAndGetIdAsync("/api/v1/customers/types", tok, new { code = "RETAIL", name = "Retail Outlet" });
+        var groupId = await host.PostAndGetIdAsync("/api/v1/customers/groups", tok, new { code = "VIP", name = "VIP Group" });
+        var channelId = await host.PostAndGetIdAsync("/api/v1/customers/channels", tok, new { code = "GT", name = "General Trade" });
+
+        // Auto-sequence CUST-000001 + start as Draft
+        using var c1Resp = await host.Client.SendAsync(host.AuthPost("/api/v1/customers", tok, new
+        {
+            name = "Toko Makmur Jaya", customerTypeId = typeId, customerGroupId = groupId, customerChannelId = channelId,
+            primaryPhone = "+628123456789", creditLimitAmount = 25_000_000m, paymentTermsDays = 30, startAsDraft = true
+        }));
+        AssertTrue(c1Resp.StatusCode == HttpStatusCode.Created, $"CUST-001 create failed: {(int)c1Resp.StatusCode}");
+        using var c1Json = JsonDocument.Parse(await c1Resp.Content.ReadAsStringAsync());
+        var c1Id = c1Json.RootElement.GetProperty("id").GetGuid();
+        var c1Code = c1Json.RootElement.GetProperty("code").GetString();
+        AssertTrue(c1Code == "CUST-000001", $"Expected auto-sequence CUST-000001, got {c1Code}");
+
+        // Activate Draft -> Active
+        using var actResp = await host.Client.SendAsync(host.AuthPost($"/api/v1/customers/{c1Id}/activate", tok, new { reasonCode = "VERIFIED", reason = "KYC OK" }));
+        AssertTrue(actResp.StatusCode == HttpStatusCode.OK, "CUST-001 activate failed.");
+
+        // Optimistic concurrency conflict (stale version 0 after activate bumped version to 1)
+        using var stalePut = new HttpRequestMessage(HttpMethod.Put, $"/api/v1/customers/{c1Id}")
+        {
+            Content = JsonContent.Create(new { expectedVersion = 0L, name = "Stale Update" })
+        };
+        stalePut.Headers.Authorization = new AuthenticationHeaderValue("Bearer", tok);
+        using var staleResp = await host.Client.SendAsync(stalePut);
+        AssertTrue(staleResp.StatusCode == HttpStatusCode.Conflict, $"Expected 409 MDM_CONCURRENCY_CONFLICT, got {(int)staleResp.StatusCode}");
+
+        // Parent-child cycle guard: c2 has parent c1, then try to set c1's parent to c2 -> 409 MDM_HIERARCHY_CYCLE
+        var c2Id = await host.PostAndGetIdAsync("/api/v1/customers", tok, new { name = "Toko Cabang 2", parentCustomerId = c1Id });
+        using var cycPut = new HttpRequestMessage(HttpMethod.Put, $"/api/v1/customers/{c1Id}")
+        {
+            Content = JsonContent.Create(new { expectedVersion = 1L, name = "Toko Makmur Jaya", parentCustomerId = c2Id })
+        };
+        cycPut.Headers.Authorization = new AuthenticationHeaderValue("Bearer", tok);
+        using var cycResp = await host.Client.SendAsync(cycPut);
+        AssertTrue(cycResp.StatusCode == HttpStatusCode.Conflict, $"Expected 409 MDM_HIERARCHY_CYCLE, got {(int)cycResp.StatusCode}");
+
+        // Multi-address GPS + single primary switch
+        await host.PostAndGetIdAsync($"/api/v1/customers/{c1Id}/addresses", tok, new { addressType = "shipping", label = "Gudang A", addressLine1 = "Jl. Merdeka 1", city = "Bandung", latitude = -6.9175m, longitude = 107.6191m, isPrimary = true });
+        await host.PostAndGetIdAsync($"/api/v1/customers/{c1Id}/addresses", tok, new { addressType = "shipping", label = "Gudang B", addressLine1 = "Jl. Asia Afrika 2", city = "Bandung", latitude = -6.9218m, longitude = 107.6071m, isPrimary = true });
+        using var addrResp = await host.Client.SendAsync(host.AuthGet($"/api/v1/customers/{c1Id}/addresses", tok));
+        var addrs = await addrResp.Content.ReadFromJsonAsync<JsonElement>();
+        var primaryCount = addrs.EnumerateArray().Count(a => a.GetProperty("isPrimary").GetBoolean());
+        AssertTrue(primaryCount == 1, $"Expected exactly 1 primary shipping address, got {primaryCount}");
+
+        // Multi-contact + server-side paginated search
+        await host.PostAndGetIdAsync($"/api/v1/customers/{c1Id}/contacts", tok, new { contactName = "Budi Santoso", positionTitle = "Owner", phone = "+628123456789", isPrimary = true, isDecisionMaker = true });
+        using var pagedResp = await host.Client.SendAsync(host.AuthGet("/api/v1/customers?search=Makmur&page=1&pageSize=10&sortBy=name", tok));
+        var paged = await pagedResp.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(paged.GetProperty("totalCount").GetInt32() == 1, "CUST-001 server-side search failed.");
+    }
+
+    private static async Task CheckWaveCust2IdentifiersDocsAssignmentsAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("CUST-W2", "PT Customer MDM Two", "cust_adm2", "c2@nerp.id", "CustStrongPass!2026");
+        var adminTok = (await host.LoginAsync("CUST-W2", "cust_adm2", "CustStrongPass!2026", "dev-c2a", "Admin")).AccessToken;
+        var leId = await host.PostAndGetIdAsync("/api/v1/platform/legal-entities", adminTok, new { code = "LE-C2", name = "PT Cust Two" });
+        var branchId = await host.PostAndGetIdAsync("/api/v1/platform/branches", adminTok, new { legalEntityId = leId, code = "BR-C2", name = "Cabang C2" });
+
+        // Create restricted user with ONLY mdm:customer:read (NO mdm:customer:view_sensitive)
+        using var createReaderResp = await host.Client.SendAsync(host.AuthPost("/api/v1/iam/users", adminTok, new
+        {
+            username = "cust_reader", email = "r@nerp.id", password = "CustStrongPass!2026",
+            roleCode = "CUST_READER", permissions = new[] { PermissionCodes.MdmCustomerRead }
+        }));
+        AssertTrue(createReaderResp.StatusCode == HttpStatusCode.Created, "Failed to create cust_reader.");
+        var readerTok = (await host.LoginAsync("CUST-W2", "cust_reader", "CustStrongPass!2026", "dev-c2r", "Reader")).AccessToken;
+
+        var custId = await host.PostAndGetIdAsync("/api/v1/customers", adminTok, new { name = "CV Sumber Berkah", primaryPhone = "+628199988877" });
+
+        // Add sensitive NPWP identifier
+        var rawNpwp = "01.234.567.8-901.000";
+        await host.PostAndGetIdAsync($"/api/v1/customers/{custId}/identifiers", adminTok, new { identifierType = "NPWP", rawValue = rawNpwp, issuingCountry = "ID" });
+
+        // Restricted reader requesting ?unmask=true STILL gets masked value!
+        using var maskedResp = await host.Client.SendAsync(host.AuthGet($"/api/v1/customers/{custId}/identifiers?unmask=true", readerTok));
+        var maskedDoc = await maskedResp.Content.ReadFromJsonAsync<JsonElement>();
+        var maskedVal = maskedDoc[0].GetProperty("displayValue").GetString() ?? "";
+        AssertTrue(!maskedVal.Contains("234.567", StringComparison.Ordinal) && maskedVal.EndsWith(".000", StringComparison.Ordinal),
+            $"CUST-002 PII leak: reader without view_sensitive saw '{maskedVal}'");
+
+        // Admin with mdm:customer:view_sensitive requesting ?unmask=true gets plaintext
+        using var unmaskedResp = await host.Client.SendAsync(host.AuthGet($"/api/v1/customers/{custId}/identifiers?unmask=true", adminTok));
+        var unmaskedDoc = await unmaskedResp.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(unmaskedDoc[0].GetProperty("displayValue").GetString() == rawNpwp, "CUST-002 authorized unmask failed.");
+
+        // Document metadata + SHA-256
+        var sha = new string('a', 64);
+        var docId = await host.PostAndGetIdAsync($"/api/v1/customers/{custId}/documents", adminTok, new
+        {
+            documentType = "NIB", documentNumberMasked = "****1234", fileObjectId = Guid.NewGuid(),
+            fileName = "nib.pdf", contentType = "application/pdf", fileSizeBytes = 102400L, checksumSha256 = sha
+        });
+        AssertTrue(docId != Guid.Empty, "CUST-002 document metadata save failed.");
+
+        // Effective-dated branch & salesman assignments + anti-overlap 409
+        var salesmanId = Guid.NewGuid();
+        await host.PostAndGetIdAsync($"/api/v1/customers/{custId}/assignments/branches", adminTok, new { branchId, assignmentType = "Serving", isPrimary = true, effectiveFrom = "2026-01-01" });
+        using var overlapBranch = await host.Client.SendAsync(host.AuthPost($"/api/v1/customers/{custId}/assignments/branches", adminTok, new { branchId, assignmentType = "Serving", isPrimary = true, effectiveFrom = "2026-06-01" }));
+        AssertTrue(overlapBranch.StatusCode == HttpStatusCode.Conflict, $"Expected 409 MDM_ASSIGNMENT_OVERLAP for branch, got {(int)overlapBranch.StatusCode}");
+
+        await host.PostAndGetIdAsync($"/api/v1/customers/{custId}/assignments/salesmen", adminTok, new { salesmanId, branchId, assignmentRole = "primary", effectiveFrom = "2026-01-01" });
+        using var overlapSales = await host.Client.SendAsync(host.AuthPost($"/api/v1/customers/{custId}/assignments/salesmen", adminTok, new { salesmanId, branchId, assignmentRole = "primary", effectiveFrom = "2026-03-01" }));
+        AssertTrue(overlapSales.StatusCode == HttpStatusCode.Conflict, $"Expected 409 MDM_ASSIGNMENT_OVERLAP for salesman, got {(int)overlapSales.StatusCode}");
+    }
+
+    private static async Task CheckWaveCust3ChangeRequestSodDuplicateMergeImportAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("CUST-W3", "PT Customer MDM Three", "cust_req", "req@nerp.id", "CustStrongPass!2026");
+        var reqTok = (await host.LoginAsync("CUST-W3", "cust_req", "CustStrongPass!2026", "dev-c3a", "Requester")).AccessToken;
+
+        // Second approver user for SoD
+        using var createAppResp = await host.Client.SendAsync(host.AuthPost("/api/v1/iam/users", reqTok, new
+        {
+            username = "cust_app", email = "app@nerp.id", password = "CustStrongPass!2026",
+            roleCode = "MDM_APPROVER", permissions = new[] { PermissionCodes.MdmCustomerRead, PermissionCodes.MdmCustomerApprove }
+        }));
+        AssertTrue(createAppResp.StatusCode == HttpStatusCode.Created, "Failed to create cust_app.");
+        var appTok = (await host.LoginAsync("CUST-W3", "cust_app", "CustStrongPass!2026", "dev-c3b", "Approver")).AccessToken;
+
+        var c1Id = await host.PostAndGetIdAsync("/api/v1/customers", reqTok, new { name = "Toko Bintang Terang", primaryPhone = "+628111222333" });
+        var c2Id = await host.PostAndGetIdAsync("/api/v1/customers", reqTok, new { name = "Toko Bintang Terang Duplikat", primaryPhone = "+628111222333" });
+        await host.PostAndGetIdAsync($"/api/v1/customers/{c1Id}/identifiers", reqTok, new { identifierType = "NPWP", rawValue = "99.888.777.6-555.000", issuingCountry = "ID" });
+
+        // 1. Change Request SoD (self-approval 403 -> second user 200)
+        var crId = await host.PostAndGetIdAsync("/api/v1/customers/change-requests", reqTok, new { customerId = c1Id, requestType = "UPDATE_NAME", requestedChangesJson = "{\"name\":\"PT Bintang Terang\"}", reason = "Legal entity upgrade" });
+        using var selfApp = await host.Client.SendAsync(host.AuthPost($"/api/v1/customers/change-requests/{crId}/review", reqTok, new { approve = true, decisionNote = "Self try" }));
+        AssertTrue(selfApp.StatusCode == HttpStatusCode.Forbidden, $"Expected 403 MDM_SOD_VIOLATION on self-approval, got {(int)selfApp.StatusCode}");
+        using var peerApp = await host.Client.SendAsync(host.AuthPost($"/api/v1/customers/change-requests/{crId}/review", appTok, new { approve = true, decisionNote = "Approved by steward" }));
+        AssertTrue(peerApp.StatusCode == HttpStatusCode.OK, "CUST-003 peer approval failed.");
+
+        // 2. Duplicate Detection (100 on normalized identifier hash, 85 on name+phone)
+        using var dup1Resp = await host.Client.SendAsync(host.AuthPost("/api/v1/customers/duplicate-check", reqTok, new { rawIdentifier = "998887776555000" }));
+        using var dup1Doc = JsonDocument.Parse(await dup1Resp.Content.ReadAsStringAsync());
+        AssertTrue(dup1Doc.RootElement.GetArrayLength() >= 1 && dup1Doc.RootElement[0].GetProperty("score").GetInt32() == 100, "Expected duplicate score 100 on normalized NPWP hash.");
+
+        using var dup2Resp = await host.Client.SendAsync(host.AuthPost("/api/v1/customers/duplicate-check", reqTok, new { customerName = "Toko Bintang Terang", primaryPhone = "+628111222333" }));
+        using var dup2Doc = JsonDocument.Parse(await dup2Resp.Content.ReadAsStringAsync());
+        AssertTrue(dup2Doc.RootElement.GetArrayLength() >= 1 && dup2Doc.RootElement[0].GetProperty("score").GetInt32() == 85, "Expected duplicate score 85 on Name+Phone.");
+
+        // 3. Transaction-safe Merge (archives duplicate + records merge history + before_snapshot)
+        using var mergeResp = await host.Client.SendAsync(host.AuthPost($"/api/v1/customers/{c1Id}/merge", reqTok, new { mergedCustomerId = c2Id, mergeReason = "Confirmed duplicate outlet" }));
+        AssertTrue(mergeResp.StatusCode == HttpStatusCode.OK, "CUST-003 merge failed.");
+        using var histResp = await host.Client.SendAsync(host.AuthGet($"/api/v1/customers/{c2Id}/history", reqTok));
+        var histDoc = await histResp.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(histDoc.EnumerateArray().Any(h => h.GetProperty("newStatus").GetString() == "Archived"), "Merged customer must be Archived in status history.");
+
+        // 4. Controlled Batch Import (2 valid + 1 invalid empty name)
+        using var impResp = await host.Client.SendAsync(host.AuthPost("/api/v1/customer-imports", reqTok, new
+        {
+            fileName = "customers_batch.csv",
+            rows = new object[]
+            {
+                new { customerCode = "IMP-001", customerName = "Toko Import Satu", primaryPhone = "+62810001" },
+                new { customerCode = "IMP-002", customerName = "Toko Import Dua", primaryPhone = "+62810002" },
+                new { customerCode = "IMP-BAD", customerName = "", primaryPhone = "" }
+            }
+        }));
+        AssertTrue(impResp.StatusCode == HttpStatusCode.Created, "CUST-003 batch import failed.");
+        using var impDoc = JsonDocument.Parse(await impResp.Content.ReadAsStringAsync());
+        AssertTrue(impDoc.RootElement.GetProperty("validRows").GetInt32() == 2 && impDoc.RootElement.GetProperty("errorRows").GetInt32() == 1,
+            "CUST-003 batch import row counts mismatch.");
+    }
+
+    private static async Task CheckWaveCust5SfaSubsetProvisionAndProposalAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("CUST-SFA", "PT Customer SFA", "sfa_adm", "sfa@nerp.id", "CustStrongPass!2026");
+        var tok = (await host.LoginAsync("CUST-SFA", "sfa_adm", "CustStrongPass!2026", "dev-sfa", "SFA Admin")).AccessToken;
+        var leId = await host.PostAndGetIdAsync("/api/v1/platform/legal-entities", tok, new { code = "LE-SFA", name = "PT Cust SFA" });
+        var branchId = await host.PostAndGetIdAsync("/api/v1/platform/branches", tok, new { legalEntityId = leId, code = "BR-SFA", name = "Cabang SFA" });
+
+        var salesmanA = Guid.NewGuid();
+        var salesmanB = Guid.NewGuid();
+        var custA = await host.PostAndGetIdAsync("/api/v1/customers", tok, new { name = "Outlet Salesman A", primaryPhone = "+62811111" });
+        var custB = await host.PostAndGetIdAsync("/api/v1/customers", tok, new { name = "Outlet Salesman B", primaryPhone = "+62822222" });
+        var custArch = await host.PostAndGetIdAsync("/api/v1/customers", tok, new { name = "Outlet Archived A", primaryPhone = "+62833333" });
+
+        await host.PostAndGetIdAsync($"/api/v1/customers/{custA}/assignments/salesmen", tok, new { salesmanId = salesmanA, branchId, assignmentRole = "primary", effectiveFrom = "2026-01-01" });
+        await host.PostAndGetIdAsync($"/api/v1/customers/{custB}/assignments/salesmen", tok, new { salesmanId = salesmanB, branchId, assignmentRole = "primary", effectiveFrom = "2026-01-01" });
+        await host.PostAndGetIdAsync($"/api/v1/customers/{custArch}/assignments/salesmen", tok, new { salesmanId = salesmanA, branchId, assignmentRole = "primary", effectiveFrom = "2026-01-01" });
+        await host.Client.SendAsync(host.AuthPost($"/api/v1/customers/{custArch}/archive", tok, new { reasonCode = "CLOSED", reason = "Outlet closed" }));
+
+        using var pkgResp = await host.Client.SendAsync(host.AuthGet($"/api/v1/sfa/customers/provision?salesmanId={salesmanA}", tok));
+        var pkg = await pkgResp.Content.ReadFromJsonAsync<JsonElement>();
+        var customers = pkg.GetProperty("customers");
+        var sha = pkg.GetProperty("contentSha256").GetString() ?? "";
+        AssertTrue(customers.GetArrayLength() == 1 && customers[0].GetProperty("customerId").GetGuid() == custA && sha.Length == 64,
+            $"CUST-004 SFA provisioning leak or invalid SHA-256: count={customers.GetArrayLength()}, shaLen={sha.Length}");
+
+        // Offline change proposal routes to Pending change request
+        using var propResp = await host.Client.SendAsync(host.AuthPost("/api/v1/sfa/customers/change-proposal", tok, new
+        {
+            customerId = custA, proposedChangesJson = "{\"primaryPhone\":\"+628999000\"}", reason = "Outlet updated phone during visit"
+        }));
+        AssertTrue(propResp.StatusCode == HttpStatusCode.Created, "CUST-004 SFA change proposal failed.");
+    }
+
+    private static async Task CheckWaveCust4DesktopCustomerMdmViewAsync()
+    {
+        var repoRoot = FindRepoRoot();
+        var xaml = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Desktop.Wpf", "Views", "MasterDataView.xaml"));
+        AssertTrue(xaml.Contains("Pelanggan (Customer MDM)", StringComparison.Ordinal)
+                   && xaml.Contains("CustomerTypes", StringComparison.Ordinal)
+                   && xaml.Contains("CustomerGroups", StringComparison.Ordinal)
+                   && xaml.Contains("CustomerChannels", StringComparison.Ordinal)
+                   && xaml.Contains("CustomerChangeRequests", StringComparison.Ordinal)
+                   && xaml.Contains("SearchCustomersV3Command", StringComparison.Ordinal)
+                   && !xaml.Contains("#FF", StringComparison.OrdinalIgnoreCase),
+            "DESK-021 MasterDataView.xaml missing Customer MDM V3 controls or contains hardcoded hex color.");
+
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DESK-CUST", "PT Desktop MDM", "mdm_d1", "mdm@nerp.id", "DeskStrongPass!2026");
+        var tokenStore = new InMemoryTokenStore();
+        var api = new NerpDesktopApiClient(host.Client, tokenStore);
+        var shell = new ShellViewModel(api, tokenStore);
+        shell.Login.ServerUrl = host.Client.BaseAddress!.ToString();
+        shell.Login.TenantCode = "DESK-CUST";
+        shell.Login.Username = "mdm_d1";
+        shell.Login.Password = "DeskStrongPass!2026";
+        AssertTrue(await shell.Login.LoginAsync(), "Desktop login failed for DESK-021.");
+
+        var tab = (MasterDataTabViewModel)shell.OpenOrFocusTab("masterdata")!;
+        AssertTrue(await tab.SeedCustomerClassificationsAsync(), "DESK-021 SeedCustomerClassificationsAsync failed.");
+        AssertTrue(tab.CustomerTypes.Count >= 1 && tab.CustomerGroups.Count >= 1 && tab.CustomerChannels.Count >= 1,
+            "DESK-021 Customer MDM lookups not populated.");
+        tab.NewCustomerCode = "CUST-DESK-01";
+        tab.NewCustomerName = "Toko Desktop MDM";
+        AssertTrue(await tab.CreateCustomerAsync(), "DESK-021 CreateCustomerAsync failed.");
+        tab.CustomerSearchTerm = "Desktop MDM";
+        AssertTrue(await tab.SearchCustomersV3Async() && tab.Customers.Count == 1, "DESK-021 SearchCustomersV3Async failed.");
+        tab.NewCustomerName = "Toko Desktop MDM";
+        AssertTrue(await tab.CheckCustomerDuplicatesAsync() && tab.DuplicateCandidates.Count >= 1, "DESK-021 CheckCustomerDuplicatesAsync failed.");
     }
 
     private static void RunCheck(string name, Action action)

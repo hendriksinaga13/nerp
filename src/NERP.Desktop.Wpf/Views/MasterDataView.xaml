@@ -117,38 +117,78 @@
                 </Grid>
             </TabItem>
 
-            <!-- 3. CUSTOMER -->
-            <TabItem Header="Pelanggan (Customer)">
+            <!-- 3. CUSTOMER (MDM V3) -->
+            <TabItem Header="Pelanggan (Customer MDM)">
                 <DockPanel Margin="10">
-                    <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,10">
-                        <StackPanel Margin="0,0,10,6">
-                            <TextBlock Text="Kode Customer *" FontSize="11" />
-                            <TextBox Width="130" Padding="5" Text="{Binding NewCustomerCode, UpdateSourceTrigger=PropertyChanged}" />
+                    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                        <WrapPanel Margin="0,0,0,8">
+                            <StackPanel Margin="0,0,10,6">
+                                <TextBlock Text="Kode Customer *" FontSize="11" />
+                                <TextBox Width="130" Padding="5" Text="{Binding NewCustomerCode, UpdateSourceTrigger=PropertyChanged}" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,10,6">
+                                <TextBlock Text="Nama Customer / Toko *" FontSize="11" />
+                                <TextBox Width="210" Padding="5" Text="{Binding NewCustomerName, UpdateSourceTrigger=PropertyChanged}" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,10,6">
+                                <TextBlock Text="Tipe Pelanggan" FontSize="11" />
+                                <ComboBox Width="140" ItemsSource="{Binding CustomerTypes}" SelectedItem="{Binding SelectedCustomerType}" DisplayMemberPath="DisplayLabel" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,10,6">
+                                <TextBlock Text="Grup Pelanggan" FontSize="11" />
+                                <ComboBox Width="140" ItemsSource="{Binding CustomerGroups}" SelectedItem="{Binding SelectedCustomerGroup}" DisplayMemberPath="DisplayLabel" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,10,6">
+                                <TextBlock Text="Channel" FontSize="11" />
+                                <ComboBox Width="140" ItemsSource="{Binding CustomerChannels}" SelectedItem="{Binding SelectedCustomerChannel}" DisplayMemberPath="DisplayLabel" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,10,6">
+                                <TextBlock Text="Limit Kredit (Rp)" FontSize="11" />
+                                <TextBox Width="130" Padding="5" Text="{Binding NewCustomerCreditLimit, UpdateSourceTrigger=PropertyChanged}" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,10,6">
+                                <TextBlock Text="Termin (Hari)" FontSize="11" />
+                                <TextBox Width="80" Padding="5" Text="{Binding NewCustomerTermsDays, UpdateSourceTrigger=PropertyChanged}" />
+                            </StackPanel>
+                            <Button Content="+ Simpan Customer" Command="{Binding CreateCustomerCommand}" Padding="14,6" VerticalAlignment="Bottom" Margin="0,0,8,6" />
+                            <Button Content="Cek Duplikat" Command="{Binding CheckCustomerDuplicatesCommand}" Padding="10,6" VerticalAlignment="Bottom" Margin="0,0,8,6" />
+                            <Button Content="1-Klik Klasifikasi MDM" Command="{Binding SeedCustomerClassificationsCommand}" Padding="10,6" VerticalAlignment="Bottom" Margin="0,0,0,6" />
+                        </WrapPanel>
+                        <StackPanel Orientation="Horizontal">
+                            <TextBox Width="260" Padding="5" Text="{Binding CustomerSearchTerm, UpdateSourceTrigger=PropertyChanged}" ToolTip="Cari Kode / Nama / Telepon Pelanggan (Server-Side)" />
+                            <Button Content="Cari Pelanggan V3" Command="{Binding SearchCustomersV3Command}" Padding="10,5" Margin="6,0,0,0" />
                         </StackPanel>
-                        <StackPanel Margin="0,0,10,6">
-                            <TextBlock Text="Nama Customer / Toko *" FontSize="11" />
-                            <TextBox Width="220" Padding="5" Text="{Binding NewCustomerName, UpdateSourceTrigger=PropertyChanged}" />
-                        </StackPanel>
-                        <StackPanel Margin="0,0,10,6">
-                            <TextBlock Text="Limit Kredit (Rp)" FontSize="11" />
-                            <TextBox Width="140" Padding="5" Text="{Binding NewCustomerCreditLimit, UpdateSourceTrigger=PropertyChanged}" />
-                        </StackPanel>
-                        <StackPanel Margin="0,0,10,6">
-                            <TextBlock Text="Termin (Hari)" FontSize="11" />
-                            <TextBox Width="90" Padding="5" Text="{Binding NewCustomerTermsDays, UpdateSourceTrigger=PropertyChanged}" />
-                        </StackPanel>
-                        <Button Content="+ Simpan Customer" Command="{Binding CreateCustomerCommand}" Padding="14,6" VerticalAlignment="Bottom" Margin="0,0,0,6" />
-                    </WrapPanel>
-                    <DataGrid ItemsSource="{Binding Customers}" AutoGenerateColumns="False" IsReadOnly="True"
-                              Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}">
-                        <DataGrid.Columns>
-                            <DataGridTextColumn Header="Kode" Binding="{Binding Code}" Width="130" />
-                            <DataGridTextColumn Header="Nama Pelanggan" Binding="{Binding Name}" Width="*" />
-                            <DataGridTextColumn Header="Limit Kredit" Binding="{Binding CreditLimitAmount, StringFormat=N0}" Width="150" />
-                            <DataGridTextColumn Header="Mata Uang" Binding="{Binding CurrencyCode}" Width="85" />
-                            <DataGridTextColumn Header="Termin (Hari)" Binding="{Binding PaymentTermsDays}" Width="105" />
-                        </DataGrid.Columns>
-                    </DataGrid>
+                    </StackPanel>
+
+                    <Grid>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="2*" />
+                            <RowDefinition Height="8" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+                        <DataGrid Grid.Row="0" ItemsSource="{Binding Customers}" AutoGenerateColumns="False" IsReadOnly="True"
+                                  Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}">
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="Kode" Binding="{Binding Code}" Width="130" />
+                                <DataGridTextColumn Header="Nama Pelanggan" Binding="{Binding Name}" Width="*" />
+                                <DataGridTextColumn Header="Limit Kredit" Binding="{Binding CreditLimitAmount, StringFormat=N0}" Width="150" />
+                                <DataGridTextColumn Header="Mata Uang" Binding="{Binding CurrencyCode}" Width="85" />
+                                <DataGridTextColumn Header="Termin (Hari)" Binding="{Binding PaymentTermsDays}" Width="105" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                        <DockPanel Grid.Row="2">
+                            <TextBlock DockPanel.Dock="Top" Text="Governance: Change Requests &amp; Duplicate Candidates" FontWeight="SemiBold" Margin="0,0,0,4" Foreground="{DynamicResource MutedTextBrush}" />
+                            <DataGrid ItemsSource="{Binding CustomerChangeRequests}" AutoGenerateColumns="False" IsReadOnly="True"
+                                      Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Tipe Permintaan" Binding="{Binding RequestType}" Width="160" />
+                                    <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="110" />
+                                    <DataGridTextColumn Header="Pemohon" Binding="{Binding RequestedBy}" Width="140" />
+                                    <DataGridTextColumn Header="Alasan" Binding="{Binding Reason}" Width="*" />
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </DockPanel>
+                    </Grid>
                 </DockPanel>
             </TabItem>
 
