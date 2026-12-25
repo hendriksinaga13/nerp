@@ -53,6 +53,7 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
     private decimal _newItemUnitPrice = 25_000m;
     private decimal _simulateQty = 1m;
     private string _simulatedPriceResult = "Pilih produk & satuan, lalu klik Simulasi Harga V3.";
+    private string _simulatedPromoResult = "Klik Simulasi Promo V3 untuk menguji diskon & bonus keranjang.";
 
     public MasterDataTabViewModel(NerpDesktopApiClient api) : base("masterdata", "Master Data")
     {
@@ -73,6 +74,7 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
         SeedProductTypesCommand = new AsyncRelayCommand(() => SeedProductTypesAsync());
         SearchProductsV3Command = new AsyncRelayCommand(() => SearchProductsV3Async());
         SimulatePricingV3Command = new AsyncRelayCommand(() => SimulatePricingV3Async());
+        SimulatePromoV3Command = new AsyncRelayCommand(() => SimulatePromoV3Async());
     }
 
     public ObservableCollection<ProductSummaryDto> Products { get; } = [];
@@ -90,13 +92,16 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
     public ObservableCollection<SupplierSummaryDto> Suppliers { get; } = [];
     public ObservableCollection<LookupItemDto> PriceLists { get; } = [];
     public ObservableCollection<PricingV3PriceListDto> PricingV3PriceLists { get; } = [];
+    public ObservableCollection<PromoCampaignLookupDto> PromoCampaigns { get; } = [];
 
     public string SearchQuery { get => _searchQuery; set => SetProperty(ref _searchQuery, value); }
     public string LastScannedBarcode { get => _lastScannedBarcode; private set => SetProperty(ref _lastScannedBarcode, value); }
     public string StatusMessage { get => _statusMessage; private set => SetProperty(ref _statusMessage, value); }
     public decimal SimulateQty { get => _simulateQty; set => SetProperty(ref _simulateQty, value); }
     public string SimulatedPriceResult { get => _simulatedPriceResult; private set => SetProperty(ref _simulatedPriceResult, value); }
+    public string SimulatedPromoResult { get => _simulatedPromoResult; private set => SetProperty(ref _simulatedPromoResult, value); }
     public AsyncRelayCommand SimulatePricingV3Command { get; }
+    public AsyncRelayCommand SimulatePromoV3Command { get; }
 
     public string NewProductSku { get => _newProductSku; set { if (SetProperty(ref _newProductSku, value)) UpdateDirtyState(); } }
     public string NewProductName { get => _newProductName; set { if (SetProperty(ref _newProductName, value)) UpdateDirtyState(); } }
@@ -294,6 +299,12 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
             {
                 PricingV3PriceLists.Clear();
                 foreach (var item in pv3Res.Value) PricingV3PriceLists.Add(item);
+            }
+            var campRes = await _api.ListPromoCampaignsAsync();
+            if (campRes.IsSuccess && campRes.Value is not null)
+            {
+                PromoCampaigns.Clear();
+                foreach (var item in campRes.Value) PromoCampaigns.Add(item);
             }
 
             StatusMessage = errors.Count > 0
@@ -617,6 +628,48 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
         var r = sim.Value;
         SimulatedPriceResult = $"[{r.SourceType}] Unit: {r.CurrencyCode} {r.UnitPrice:N0} | Diskon: {r.DiscountAmount:N0} | PPN: {r.TaxAmount:N0} | Net: {r.CurrencyCode} {r.NetAmount:N0}";
         StatusMessage = $"Simulasi Pricing V3 berhasil: {SimulatedPriceResult}";
+        return true;
+    }
+
+    public async Task<bool> SimulatePromoV3Async()
+    {
+        if (SelectedPriceProduct is null || SimulateQty <= 0m)
+        {
+            SimulatedPromoResult = "Pilih Produk dan masukkan Qty Simulasi > 0.";
+            return false;
+        }
+
+        var prodMatch = Products.FirstOrDefault(p => p.Id == SelectedPriceProduct.Id);
+        var uomId = SelectedPriceUom?.Id
+                    ?? (prodMatch is not null && prodMatch.BaseUomId != Guid.Empty ? prodMatch.BaseUomId : SelectedUom?.Id);
+        if (!uomId.HasValue || uomId.Value == Guid.Empty)
+        {
+            SimulatedPromoResult = "Pilih Satuan (UOM) terlebih dahulu.";
+            return false;
+        }
+
+        var leRes = await _api.ListLegalEntitiesAsync(suppressProblemBanner: true);
+        var leId = leRes.IsSuccess ? leRes.Value?.FirstOrDefault()?.Id : null;
+        var brRes = leId.HasValue ? await _api.ListBranchesAsync(legalEntityId: leId.Value, suppressProblemBanner: true) : null;
+        var brId = brRes is { IsSuccess: true } ? brRes.Value?.FirstOrDefault()?.Id : null;
+        if (!leId.HasValue || !brId.HasValue)
+        {
+            SimulatedPromoResult = "Entitas/Cabang belum tersedia untuk simulasi promosi V3.";
+            return false;
+        }
+
+        var unitPrice = NewItemUnitPrice > 0m ? NewItemUnitPrice : 25_000m;
+        var sim = await _api.SimulatePromoCartV3Async(leId.Value, brId.Value, SelectedPriceProduct.Id, uomId.Value, SimulateQty, unitPrice);
+        if (!sim.IsSuccess || sim.Value is null)
+        {
+            SimulatedPromoResult = sim.Problem?.Detail ?? "Simulasi Promo V3 gagal.";
+            StatusMessage = SimulatedPromoResult;
+            return false;
+        }
+
+        var r = sim.Value;
+        SimulatedPromoResult = $"[PROMO-V3] Gross: {r.CurrencyCode} {r.GrossSubtotal:N0} | Diskon Promo: {r.TotalDiscount:N0} | Bonus Qty: {r.TotalBonusQty:N0} | Net: {r.CurrencyCode} {r.NetSubtotalBeforeTax:N0}";
+        StatusMessage = $"Simulasi Promo V3 berhasil: {SimulatedPromoResult}";
         return true;
     }
 

@@ -252,3 +252,34 @@ public sealed record PromotionCartEvaluationResultDto(
     IReadOnlyList<PromotionLineAllocationDto> LineAllocations,
     IReadOnlyList<PromotionBonusInstructionDto> BonusInstructions,
     IReadOnlyList<PromotionRuleDecisionTraceDto> Trace);
+
+// =========================================================================
+// Wave DPE-6 & DPE-7: Allocation Snapshot & Signed Offline SFA DTOs
+// =========================================================================
+public sealed record PromoAllocationSnapshotResultDto(
+    Guid EvaluationId,
+    string DocumentType,
+    Guid DocumentId,
+    decimal TotalDiscount,
+    IReadOnlyList<PromotionAllocationRecord> Allocations);
+
+public sealed record PromoOfflinePackageBuildRequest(
+    string Version,
+    DateTimeOffset ValidFromUtc,
+    DateTimeOffset ValidToUtc,
+    IReadOnlyList<string>? IncludedRuleTypes = null);
+
+public sealed record PromoOfflineRevalidationRequest(
+    Guid PackageId,
+    PromotionEvaluateCartRequest Cart,
+    decimal OfflineTotalDiscount,
+    DateTimeOffset CapturedAtUtc);
+
+public sealed record PromoOfflineRevalidationResultDto(
+    string Status,
+    string? ErrorCode,
+    decimal OfflineTotalDiscount,
+    decimal? ServerTotalDiscount,
+    decimal? DriftAmount,
+    Guid? EvaluationId,
+    string Message);

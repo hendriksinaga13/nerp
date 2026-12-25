@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using NERP.Domain.Shared;
 using NERP.Modules.Promotion.Domain;
 
@@ -11,6 +12,20 @@ public sealed class PromotionEngineService(
     IPromotionMasterDataPort masterData,
     IClock clock)
 {
+    private readonly SemaphoreSlim[] _budgetStripes = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+    private static readonly byte[] EphemeralPromoHmacKey = ResolveSigningKey();
+
+    private SemaphoreSlim GetBudgetLock(Guid tenantId, Guid key)
+        => _budgetStripes[(int)((uint)HashCode.Combine(tenantId, key) % (uint)_budgetStripes.Length)];
+
+    private static byte[] ResolveSigningKey()
+    {
+        var configured = Environment.GetEnvironmentVariable("NERP_PROMO_HMAC_KEY");
+        return !string.IsNullOrWhiteSpace(configured)
+            ? SHA256.HashData(Encoding.UTF8.GetBytes(configured))
+            : RandomNumberGenerator.GetBytes(32);
+    }
+
     private static readonly HashSet<string> SupportedBenefitTypes = new(StringComparer.OrdinalIgnoreCase)
     {
         "PERCENTAGE", "FIXED_AMOUNT", "QUANTITY_TIER", "VALUE_TIER",
@@ -398,6 +413,354 @@ public sealed class PromotionEngineService(
 
         return Result<PromotionCartEvaluationResultDto>.Success(new PromotionCartEvaluationResultDto(
             "success", evalId, normCurrency, grossSubtotal, totalDiscount, netSubtotal, totalBonusQty, allocations, allBonuses, traces));
+    }
+
+    // =========================================================================
+    // Wave DPE-6: Concurrency-Safe Idempotent Budget/Quota & Allocation Snapshots
+    // =========================================================================
+    public async Task<Result<PromotionBudgetRecord>> ConfigureBudgetAsync(
+        Guid tenantId, Guid promotionId, decimal? maxBudgetAmount, int? maxRedemptions, int? perCustomerLimit, CancellationToken ct = default)
+    {
+        if (await repo.GetPromotionByIdAsync(tenantId, promotionId, ct) is null)
+            return Result<PromotionBudgetRecord>.Failure("NOT_FOUND", "Promotion not found.");
+        if (maxBudgetAmount is < 0m || maxRedemptions is < 0 || perCustomerLimit is < 0)
+            return Result<PromotionBudgetRecord>.Failure("PROMOTION_CONFIGURATION_INVALID", "Budget/quota caps cannot be negative.");
+
+        var gate = GetBudgetLock(tenantId, promotionId);
+        await gate.WaitAsync(ct);
+        try
+        {
+            var existing = await repo.GetBudgetByPromotionIdAsync(tenantId, promotionId, ct);
+            var rec = existing is not null
+                ? existing with { MaxBudgetAmount = maxBudgetAmount, MaxRedemptions = maxRedemptions, PerCustomerLimit = perCustomerLimit, UpdatedAtUtc = clock.UtcNow }
+                : new PromotionBudgetRecord(Guid.NewGuid(), tenantId, promotionId, maxBudgetAmount, 0m, 0m, maxRedemptions, 0, 0, perCustomerLimit, clock.UtcNow);
+            await repo.SaveBudgetAsync(rec, ct);
+            return Result<PromotionBudgetRecord>.Success(rec);
+        }
+        finally { gate.Release(); }
+    }
+
+    public async Task<Result<PromotionUsageReservationRecord>> ReserveUsageAsync(
+        Guid tenantId, Guid promotionId, string idempotencyKey, Guid documentId, Guid? customerId, decimal amount, int qty = 1, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(idempotencyKey) || documentId == Guid.Empty || amount < 0m || qty <= 0)
+            return Result<PromotionUsageReservationRecord>.Failure("PROMOTION_CONTEXT_INVALID", "IdempotencyKey, DocumentId, non-negative amount, and qty > 0 are required.");
+
+        var normKey = idempotencyKey.Trim();
+        var gate = GetBudgetLock(tenantId, promotionId);
+        await gate.WaitAsync(ct);
+        try
+        {
+            // Strictly idempotent per (tenant_id, idempotency_key) — DPE-FR-063
+            var existing = await repo.GetUsageReservationByIdempotencyKeyAsync(tenantId, normKey, ct);
+            if (existing is not null)
+                return Result<PromotionUsageReservationRecord>.Success(existing);
+
+            var budget = await repo.GetBudgetByPromotionIdAsync(tenantId, promotionId, ct);
+            if (budget is null)
+                return Result<PromotionUsageReservationRecord>.Failure("NOT_FOUND", "Promotion budget is not configured.");
+
+            if (budget.MaxBudgetAmount.HasValue && (budget.ReservedBudgetAmount + budget.ConsumedBudgetAmount + amount) > budget.MaxBudgetAmount.Value)
+                return Result<PromotionUsageReservationRecord>.Failure("PROMOTION_BUDGET_EXCEEDED", $"Monetary budget cap ({budget.MaxBudgetAmount.Value}) exceeded.");
+
+            if (budget.MaxRedemptions.HasValue && (budget.ReservedRedemptions + budget.ConsumedRedemptions + qty) > budget.MaxRedemptions.Value)
+                return Result<PromotionUsageReservationRecord>.Failure("PROMOTION_QUOTA_EXCEEDED", $"Redemption quota cap ({budget.MaxRedemptions.Value}) exceeded.");
+
+            if (budget.PerCustomerLimit.HasValue && customerId.HasValue)
+            {
+                var priorCustQty = (await repo.ListUsageReservationsAsync(tenantId, budget.Id, ct))
+                    .Where(r => r.CustomerId == customerId.Value && r.Status is "Reserved" or "Consumed")
+                    .Sum(r => r.ReservedQty);
+                if (priorCustQty + qty > budget.PerCustomerLimit.Value)
+                    return Result<PromotionUsageReservationRecord>.Failure("PROMOTION_QUOTA_EXCEEDED", $"Per-customer limit ({budget.PerCustomerLimit.Value}) exceeded.");
+            }
+
+            var now = clock.UtcNow;
+            var resRec = new PromotionUsageReservationRecord(
+                Guid.NewGuid(), tenantId, budget.Id, normKey, documentId, customerId,
+                "Reserved", decimal.Round(amount, 4, MidpointRounding.AwayFromZero), qty, now, now);
+            var updatedBudget = budget with
+            {
+                ReservedBudgetAmount = budget.ReservedBudgetAmount + resRec.ReservedAmount,
+                ReservedRedemptions = budget.ReservedRedemptions + qty,
+                UpdatedAtUtc = now
+            };
+            await repo.SaveBudgetAsync(updatedBudget, ct);
+            await repo.SaveUsageReservationAsync(resRec, ct);
+            return Result<PromotionUsageReservationRecord>.Success(resRec);
+        }
+        finally { gate.Release(); }
+    }
+
+    public async Task<Result<PromotionUsageReservationRecord>> ConsumeUsageAsync(Guid tenantId, Guid reservationId, CancellationToken ct = default)
+    {
+        var rec = await repo.GetUsageReservationByIdAsync(tenantId, reservationId, ct);
+        if (rec is null) return Result<PromotionUsageReservationRecord>.Failure("NOT_FOUND", "Usage reservation not found.");
+        var budget = await repo.GetBudgetByIdAsync(tenantId, rec.BudgetId, ct);
+        if (budget is null) return Result<PromotionUsageReservationRecord>.Failure("NOT_FOUND", "Promotion budget not found.");
+
+        var gate = GetBudgetLock(tenantId, budget.PromotionId);
+        await gate.WaitAsync(ct);
+        try
+        {
+            rec = await repo.GetUsageReservationByIdAsync(tenantId, reservationId, ct);
+            budget = await repo.GetBudgetByIdAsync(tenantId, rec!.BudgetId, ct);
+            if (rec.Status == "Consumed") return Result<PromotionUsageReservationRecord>.Success(rec);
+            if (rec.Status != "Reserved") return Result<PromotionUsageReservationRecord>.Failure("PROMOTION_USAGE_RESERVATION_CONFLICT", $"Cannot consume reservation in state '{rec.Status}'.");
+
+            var now = clock.UtcNow;
+            var updatedBudget = budget! with
+            {
+                ReservedBudgetAmount = Math.Max(0m, budget.ReservedBudgetAmount - rec.ReservedAmount),
+                ConsumedBudgetAmount = budget.ConsumedBudgetAmount + rec.ReservedAmount,
+                ReservedRedemptions = Math.Max(0, budget.ReservedRedemptions - rec.ReservedQty),
+                ConsumedRedemptions = budget.ConsumedRedemptions + rec.ReservedQty,
+                UpdatedAtUtc = now
+            };
+            var updatedRes = rec with { Status = "Consumed", UpdatedAtUtc = now };
+            await repo.SaveBudgetAsync(updatedBudget, ct);
+            await repo.SaveUsageReservationAsync(updatedRes, ct);
+            return Result<PromotionUsageReservationRecord>.Success(updatedRes);
+        }
+        finally { gate.Release(); }
+    }
+
+    public async Task<Result<PromotionUsageReservationRecord>> ReleaseUsageAsync(Guid tenantId, Guid reservationId, CancellationToken ct = default)
+    {
+        var rec = await repo.GetUsageReservationByIdAsync(tenantId, reservationId, ct);
+        if (rec is null) return Result<PromotionUsageReservationRecord>.Failure("NOT_FOUND", "Usage reservation not found.");
+        var budget = await repo.GetBudgetByIdAsync(tenantId, rec.BudgetId, ct);
+        if (budget is null) return Result<PromotionUsageReservationRecord>.Failure("NOT_FOUND", "Promotion budget not found.");
+
+        var gate = GetBudgetLock(tenantId, budget.PromotionId);
+        await gate.WaitAsync(ct);
+        try
+        {
+            rec = await repo.GetUsageReservationByIdAsync(tenantId, reservationId, ct);
+            budget = await repo.GetBudgetByIdAsync(tenantId, rec!.BudgetId, ct);
+            if (rec.Status == "Released") return Result<PromotionUsageReservationRecord>.Success(rec);
+            if (rec.Status != "Reserved") return Result<PromotionUsageReservationRecord>.Failure("PROMOTION_USAGE_RESERVATION_CONFLICT", $"Cannot release reservation in state '{rec.Status}'.");
+
+            var now = clock.UtcNow;
+            var updatedBudget = budget! with
+            {
+                ReservedBudgetAmount = Math.Max(0m, budget.ReservedBudgetAmount - rec.ReservedAmount),
+                ReservedRedemptions = Math.Max(0, budget.ReservedRedemptions - rec.ReservedQty),
+                UpdatedAtUtc = now
+            };
+            var updatedRes = rec with { Status = "Released", UpdatedAtUtc = now };
+            await repo.SaveBudgetAsync(updatedBudget, ct);
+            await repo.SaveUsageReservationAsync(updatedRes, ct);
+            return Result<PromotionUsageReservationRecord>.Success(updatedRes);
+        }
+        finally { gate.Release(); }
+    }
+
+    public async Task<Result<PromotionUsageReservationRecord>> ReverseUsageAsync(Guid tenantId, Guid reservationId, decimal? reverseAmount = null, CancellationToken ct = default)
+    {
+        var rec = await repo.GetUsageReservationByIdAsync(tenantId, reservationId, ct);
+        if (rec is null) return Result<PromotionUsageReservationRecord>.Failure("NOT_FOUND", "Usage reservation not found.");
+        var budget = await repo.GetBudgetByIdAsync(tenantId, rec.BudgetId, ct);
+        if (budget is null) return Result<PromotionUsageReservationRecord>.Failure("NOT_FOUND", "Promotion budget not found.");
+
+        var gate = GetBudgetLock(tenantId, budget.PromotionId);
+        await gate.WaitAsync(ct);
+        try
+        {
+            rec = await repo.GetUsageReservationByIdAsync(tenantId, reservationId, ct);
+            budget = await repo.GetBudgetByIdAsync(tenantId, rec!.BudgetId, ct);
+            if (rec.Status == "Reversed") return Result<PromotionUsageReservationRecord>.Success(rec);
+            if (rec.Status != "Consumed") return Result<PromotionUsageReservationRecord>.Failure("PROMOTION_USAGE_RESERVATION_CONFLICT", $"Cannot reverse reservation in state '{rec.Status}'.");
+
+            var amountToReverse = Math.Clamp(reverseAmount ?? rec.ReservedAmount, 0m, rec.ReservedAmount);
+            var now = clock.UtcNow;
+            var updatedBudget = budget! with
+            {
+                ConsumedBudgetAmount = Math.Max(0m, budget.ConsumedBudgetAmount - amountToReverse),
+                ConsumedRedemptions = Math.Max(0, budget.ConsumedRedemptions - rec.ReservedQty),
+                UpdatedAtUtc = now
+            };
+            var updatedRes = rec with { Status = "Reversed", UpdatedAtUtc = now };
+            await repo.SaveBudgetAsync(updatedBudget, ct);
+            await repo.SaveUsageReservationAsync(updatedRes, ct);
+            return Result<PromotionUsageReservationRecord>.Success(updatedRes);
+        }
+        finally { gate.Release(); }
+    }
+
+    public async Task<Result<PromoAllocationSnapshotResultDto>> CreateAllocationSnapshotAsync(
+        Guid tenantId, string documentType, Guid documentId, PromotionEvaluateCartRequest req, string actor, string? correlationId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(documentType) || documentId == Guid.Empty)
+            return Result<PromoAllocationSnapshotResultDto>.Failure("PROMOTION_CONTEXT_INVALID", "DocumentType and DocumentId are required.");
+
+        var eval = await EvaluateCartAsync(tenantId, req, actor, correlationId, persistAudit: true, ct);
+        if (!eval.IsSuccess)
+            return Result<PromoAllocationSnapshotResultDto>.Failure(eval.Error!.Code, eval.Error.Message);
+
+        var res = eval.Value!;
+        var appliedVersionId = res.Trace.FirstOrDefault(t => t.Decision == "APPLIED")?.VersionId ?? Guid.Empty;
+        var normDocType = documentType.Trim().ToUpperInvariant();
+        var saved = new List<PromotionAllocationRecord>(res.LineAllocations.Count);
+
+        foreach (var line in res.LineAllocations)
+        {
+            var bonus = res.BonusInstructions.FirstOrDefault(b => b.SourceLineNo == line.LineNo);
+            var traceRaw = $"{tenantId}|{normDocType}|{documentId}|{res.EvaluationId}|{line.LineNo}|{line.ProductId}|{line.AllocatedDiscount.ToString(CultureInfo.InvariantCulture)}|{bonus?.BonusQty.ToString(CultureInfo.InvariantCulture) ?? "0"}";
+            var traceHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(traceRaw))).ToLowerInvariant();
+            var allocRec = new PromotionAllocationRecord(
+                Guid.NewGuid(), tenantId, res.EvaluationId, normDocType, documentId, line.LineNo, line.ProductId,
+                appliedVersionId, line.AllocatedDiscount, bonus?.BonusQty ?? 0m, bonus?.RewardProductId, traceHash);
+            await repo.SaveAllocationAsync(allocRec, ct);
+            saved.Add(allocRec);
+        }
+
+        return Result<PromoAllocationSnapshotResultDto>.Success(new PromoAllocationSnapshotResultDto(res.EvaluationId, normDocType, documentId, res.TotalDiscount, saved));
+    }
+
+    public Task<IReadOnlyList<PromotionAllocationRecord>> ListDocumentAllocationsAsync(Guid tenantId, Guid documentId, CancellationToken ct = default)
+        => repo.ListAllocationsByDocumentAsync(tenantId, documentId, ct);
+
+    public Task<PromotionBudgetRecord?> GetBudgetByPromotionIdAsync(Guid tenantId, Guid promotionId, CancellationToken ct = default)
+        => repo.GetBudgetByPromotionIdAsync(tenantId, promotionId, ct);
+
+    // =========================================================================
+    // Wave DPE-7: HMAC-SHA256 Signed SFA Offline Promotion Packages & Revalidation
+    // =========================================================================
+    public async Task<Result<PromotionRuleCompatibilityRecord>> UpsertRuleCompatibilityAsync(
+        Guid tenantId, string ruleType, string ruleVersion, bool offlineSupported, string? limitationCode, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(ruleType))
+            return Result<PromotionRuleCompatibilityRecord>.Failure("PROMOTION_CONFIGURATION_INVALID", "RuleType is required.");
+
+        var normType = ruleType.Trim().ToUpperInvariant();
+        var normVer = string.IsNullOrWhiteSpace(ruleVersion) ? "1.0" : ruleVersion.Trim();
+        var existing = (await repo.ListRuleCompatibilitiesAsync(tenantId, ct))
+            .FirstOrDefault(r => r.RuleType.Equals(normType, StringComparison.OrdinalIgnoreCase) && r.RuleVersion.Equals(normVer, StringComparison.OrdinalIgnoreCase));
+
+        var rec = existing is not null
+            ? existing with { OfflineSupported = offlineSupported, LimitationCode = limitationCode }
+            : new PromotionRuleCompatibilityRecord(Guid.NewGuid(), tenantId, normType, normVer, offlineSupported, limitationCode);
+        await repo.SaveRuleCompatibilityAsync(rec, ct);
+        return Result<PromotionRuleCompatibilityRecord>.Success(rec);
+    }
+
+    public async Task<Result<PromotionOfflinePackageRecord>> BuildSignedOfflinePackageAsync(
+        Guid tenantId, PromoOfflinePackageBuildRequest req, string actor, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(req.Version))
+            return Result<PromotionOfflinePackageRecord>.Failure("PROMOTION_CONFIGURATION_INVALID", "Package version is required.");
+        if (req.ValidToUtc <= req.ValidFromUtc)
+            return Result<PromotionOfflinePackageRecord>.Failure("PROMOTION_CONFIGURATION_INVALID", "ValidToUtc must be strictly > ValidFromUtc.");
+
+        var compats = await repo.ListRuleCompatibilitiesAsync(tenantId, ct);
+        if (req.IncludedRuleTypes is { Count: > 0 })
+        {
+            foreach (var rt in req.IncludedRuleTypes)
+            {
+                var norm = rt.Trim().ToUpperInvariant();
+                var incompat = compats.FirstOrDefault(c => c.RuleType.Equals(norm, StringComparison.OrdinalIgnoreCase) && !c.OfflineSupported);
+                if (incompat is not null)
+                    return Result<PromotionOfflinePackageRecord>.Failure("PROMOTION_RULE_UNSUPPORTED", $"Rule type '{norm}' is ONLINE_ONLY ({incompat.LimitationCode ?? "ONLINE_ONLY"}) and cannot be compiled into an offline SFA promotion package.");
+            }
+        }
+
+        var publishedPromos = (await repo.ListPromotionsAsync(tenantId, null, ct))
+            .Where(p => p.Status.Equals("Published", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        var entries = new List<object>();
+        foreach (var pr in publishedPromos)
+        {
+            var pubVer = (await repo.ListVersionsAsync(tenantId, pr.Id, ct)).FirstOrDefault(v => v.Status.Equals("Published", StringComparison.OrdinalIgnoreCase));
+            if (pubVer is null) continue;
+            var targets = await repo.ListTargetsAsync(tenantId, pubVer.Id, ct);
+            var benefits = await repo.ListBenefitsAsync(tenantId, pubVer.Id, ct);
+            entries.Add(new { promotionId = pr.Id, pr.Code, pr.Priority, pr.ExclusivityGroup, pr.IsStackable, versionNo = pubVer.VersionNo, targets, benefits });
+        }
+
+        // Zero secrets or PII in offline payloadJson
+        var payloadJson = JsonSerializer.Serialize(new
+        {
+            schemaVersion = "3.0",
+            packageVersion = req.Version.Trim(),
+            validFromUtc = req.ValidFromUtc,
+            validToUtc = req.ValidToUtc,
+            promotions = entries
+        });
+
+        var contentHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payloadJson))).ToLowerInvariant();
+        var sigRef = $"hmac-sha256:{ComputePromoHmacHex($"{tenantId}|{req.Version.Trim()}|{req.ValidFromUtc:O}|{req.ValidToUtc:O}|{contentHash}")}";
+
+        var pkg = new PromotionOfflinePackageRecord(
+            Guid.NewGuid(), tenantId, req.Version.Trim(), "3.0",
+            req.ValidFromUtc, req.ValidToUtc, contentHash, sigRef, payloadJson, clock.UtcNow, actor);
+        await repo.SaveOfflinePackageAsync(pkg, ct);
+        return Result<PromotionOfflinePackageRecord>.Success(pkg);
+    }
+
+    public Task<PromotionOfflinePackageRecord?> GetOfflinePackageAsync(Guid tenantId, Guid packageId, CancellationToken ct = default)
+        => repo.GetOfflinePackageByIdAsync(tenantId, packageId, ct);
+
+    public async Task<Result<PromotionOfflineAssignmentRecord>> AssignOfflinePackageAsync(
+        Guid tenantId, Guid packageId, string scopeType, Guid scopeId, string actor, CancellationToken ct = default)
+    {
+        if (await repo.GetOfflinePackageByIdAsync(tenantId, packageId, ct) is null)
+            return Result<PromotionOfflineAssignmentRecord>.Failure("NOT_FOUND", "Offline promotion package not found.");
+        if (string.IsNullOrWhiteSpace(scopeType) || scopeId == Guid.Empty)
+            return Result<PromotionOfflineAssignmentRecord>.Failure("PROMOTION_CONTEXT_INVALID", "ScopeType and ScopeId are required.");
+
+        var rec = new PromotionOfflineAssignmentRecord(Guid.NewGuid(), tenantId, packageId, scopeType.Trim().ToUpperInvariant(), scopeId, clock.UtcNow, actor);
+        await repo.SaveOfflineAssignmentAsync(rec, ct);
+        return Result<PromotionOfflineAssignmentRecord>.Success(rec);
+    }
+
+    public async Task<Result<PromoOfflineRevalidationResultDto>> RevalidateOfflineCartAsync(
+        Guid tenantId, PromoOfflineRevalidationRequest req, string actor, string? correlationId, CancellationToken ct = default)
+    {
+        var pkg = await repo.GetOfflinePackageByIdAsync(tenantId, req.PackageId, ct);
+        if (pkg is null)
+            return Result<PromoOfflineRevalidationResultDto>.Failure("NOT_FOUND", "Offline promotion package not found.");
+
+        var expectedHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(pkg.PayloadJson))).ToLowerInvariant();
+        var expectedSig = $"hmac-sha256:{ComputePromoHmacHex($"{pkg.TenantId}|{pkg.Version}|{pkg.ValidFromUtc:O}|{pkg.ValidToUtc:O}|{expectedHash}")}";
+        if (!string.Equals(pkg.ContentHash, expectedHash, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(pkg.SignatureRef, expectedSig, StringComparison.OrdinalIgnoreCase))
+        {
+            return Result<PromoOfflineRevalidationResultDto>.Success(new PromoOfflineRevalidationResultDto(
+                "manual-review", "PROMOTION_PACKAGE_SIGNATURE_INVALID", req.OfflineTotalDiscount, null, null, null,
+                "Offline promotion package signature verification failed; routed to manual review."));
+        }
+
+        // Expired package NEVER uses last-write-wins (DPE-OD-023/024)
+        if (req.CapturedAtUtc < pkg.ValidFromUtc || req.CapturedAtUtc >= pkg.ValidToUtc || clock.UtcNow >= pkg.ValidToUtc)
+        {
+            return Result<PromoOfflineRevalidationResultDto>.Success(new PromoOfflineRevalidationResultDto(
+                "requires-approval", "PROMOTION_PACKAGE_EXPIRED", req.OfflineTotalDiscount, null, null, null,
+                "Offline promotion package expired; routed to supervisor approval/reconciliation (never last-write-wins)."));
+        }
+
+        var serverEval = await EvaluateCartAsync(tenantId, req.Cart, actor, correlationId, persistAudit: true, ct);
+        if (!serverEval.IsSuccess)
+            return Result<PromoOfflineRevalidationResultDto>.Failure(serverEval.Error!.Code, serverEval.Error.Message);
+
+        var serverDiscount = serverEval.Value!.TotalDiscount;
+        var drift = serverDiscount - req.OfflineTotalDiscount;
+        if (drift != 0m)
+        {
+            return Result<PromoOfflineRevalidationResultDto>.Success(new PromoOfflineRevalidationResultDto(
+                "manual-review", "PROMOTION_REVALIDATION_REQUIRED", req.OfflineTotalDiscount, serverDiscount, drift, serverEval.Value.EvaluationId,
+                $"Offline total discount ({req.OfflineTotalDiscount}) differs from current server evaluation ({serverDiscount}); routed to manual review."));
+        }
+
+        return Result<PromoOfflineRevalidationResultDto>.Success(new PromoOfflineRevalidationResultDto(
+            "accepted", null, req.OfflineTotalDiscount, serverDiscount, 0m, serverEval.Value.EvaluationId,
+            "Offline promotion evaluation matches server evaluation."));
+    }
+
+    private static string ComputePromoHmacHex(string data)
+    {
+        using var hmac = new HMACSHA256(EphemeralPromoHmacKey);
+        return Convert.ToHexString(hmac.ComputeHash(Encoding.UTF8.GetBytes(data))).ToLowerInvariant();
     }
 
     public Task<IReadOnlyList<PromotionCampaignRecord>> ListCampaignsAsync(Guid tenantId, CancellationToken ct = default) => repo.ListCampaignsAsync(tenantId, ct);
