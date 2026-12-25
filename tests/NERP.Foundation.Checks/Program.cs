@@ -165,6 +165,7 @@ public static class Program
         await RunAsyncCheck("FIN-005: Wave FIN-2 Treasury — Bank Statement 1-to-1 Reconciliation (409 guard), Cash Transfer Overdraft Guard & Petty Cash SoD (403)", CheckWaveFin2TreasuryReconPettyCashAsync);
         await RunAsyncCheck("FIN-006: Wave FIN-3 Fixed Assets PSAK 16 Monthly Depreciation, Budget SoD + vs Actual & Year-End Retained Earnings Closing (SHA-256 + Lock)", CheckWaveFin3FixedAssetsBudgetClosingAsync);
         await RunAsyncCheck("DESK-020: Wave FIN-3 Desktop WPF FinanceGlView (4 Sub-Tabs, Zero-GUID, 100% DynamicResource & Live ExchangeRate/CashFlow API)", CheckWaveFin3DesktopFinanceViewAsync);
+        RunCheck("CUST-000: Customer MDM (NERP-MDM-CUSTOMER-V3) 21-Table Skill MD, ERD, Decision Register (CUS-DEC-01..11), Rule, ADR-029 & Audit Gate", CheckCustomerMdmGovernanceAndErd);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -6776,6 +6777,38 @@ public static class Program
         await tab.SaveUsdRateAsync();
         AssertTrue(tab.ExchangeRates.Count >= 1 && tab.ExchangeRates[0].Rate == 16_250m,
             $"FinanceGlTabViewModel failed to save/load USD rate: Count={tab.ExchangeRates.Count}, Status={tab.StatusMessage}");
+    }
+
+    private static void CheckCustomerMdmGovernanceAndErd()
+    {
+        var repoRoot = FindRepoRoot();
+        var skillPath = Path.Combine(repoRoot, ".agents", "skills", "nerp-customer-mdm-standards", "SKILL.md");
+        var erdRefPath = Path.Combine(repoRoot, ".agents", "skills", "nerp-customer-mdm-standards", "references", "customer-mdm-20-table-erd-and-dictionary.md");
+        var decRefPath = Path.Combine(repoRoot, ".agents", "skills", "nerp-customer-mdm-standards", "references", "customer-mdm-decision-register-and-rules.md");
+        var rulePath = Path.Combine(repoRoot, ".agents", "rules", "nerp-customer-mdm.md");
+        var archErdPath = Path.Combine(repoRoot, "docs", "architecture", "CUSTOMER_MDM_ERD.md");
+        var adrPath = Path.Combine(repoRoot, "docs", "adr", "ADR-029-customer-master-data-v3-hybrid-mdm.md");
+        var auditScriptPath = Path.Combine(repoRoot, ".agents", "skills", "nerp-enterprise-v3-application-audit", "scripts", "run-nerp-audit.sh");
+
+        foreach (var path in new[] { skillPath, erdRefPath, decRefPath, rulePath, archErdPath, adrPath })
+            AssertTrue(File.Exists(path), $"CUST-000 missing mandatory Customer MDM governance doc: {path}");
+
+        var skill = File.ReadAllText(skillPath);
+        AssertTrue(skill.Contains("ADR-029", StringComparison.Ordinal)
+                   && skill.Contains("NERP-MDM-CUSTOMER-V3", StringComparison.Ordinal)
+                   && skill.Contains("customer_sales_assignments", StringComparison.Ordinal)
+                   && skill.Contains("MDM_SOD_VIOLATION", StringComparison.Ordinal)
+                   && skill.Contains("FORCE ROW LEVEL SECURITY", StringComparison.Ordinal),
+            "nerp-customer-mdm-standards SKILL.md missing core Hybrid/SoD/RLS invariants.");
+
+        var decDoc = File.ReadAllText(decRefPath);
+        for (var i = 1; i <= 11; i++)
+            AssertTrue(decDoc.Contains($"CUS-DEC-{i:D2}", StringComparison.Ordinal), $"Missing CUS-DEC-{i:D2} in decision register.");
+
+        var auditScript = File.ReadAllText(auditScriptPath);
+        AssertTrue(auditScript.Contains("nerp-customer-mdm-standards/SKILL.md", StringComparison.Ordinal)
+                   && auditScript.Contains(".agents/rules/nerp-customer-mdm.md", StringComparison.Ordinal),
+            "run-nerp-audit.sh must enforce presence of Customer MDM Skill MD and workspace rule.");
     }
 
     private static void RunCheck(string name, Action action)

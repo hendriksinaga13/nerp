@@ -1,0 +1,8 @@
+# Workspace Rule — NERP Customer Master Data (`NERP-MDM-CUSTOMER-V3`)
+
+1. **No Permanent `salesman_id` on `masterdata.customers`**: Salesman responsibility MUST live in effective-dated `masterdata.customer_sales_assignments` (never as a permanent column on `customers`).
+2. **Strict Domain Ownership & Hybrid Model**: Customer identity lives centrally in `masterdata.customers` with branch access via `masterdata.customer_branch_assignments`. Never duplicate Customer Master in `Sales`, `Finance`, `Distribution`, or `SfaSync`, and never store AR balances or transaction prices inside Customer Master.
+3. **Zero Operational Hard Delete & Cycle Protection**: Never physically delete customers via operational APIs/UI (`Draft`/`Active`/`Inactive`/`Blocked`/`Archived`). Forbid self-parent and parent-child cycles (`409 MDM_HIERARCHY_CYCLE`).
+4. **PII Encryption, Hashing & Masking**: Sensitive identifiers (`masterdata.customer_identifiers`) MUST be stored encrypted with `identifier_search_hash`, masked by default in API responses, never logged raw, and unmasked only with `mdm:customer:view_sensitive`.
+5. **SoD Approvals & Safe Merge**: `masterdata.customer_change_requests` MUST enforce `reviewed_by != requested_by` (`403 MDM_SOD_VIOLATION`). Duplicate merge MUST require `mdm:customer:merge`, preserve history in `masterdata.customer_merge_history`, and never silently auto-merge.
+6. **Universal `FORCE RLS`, Composite Tenant FKs & Server-Side Pagination**: All Customer MDM tables MUST enforce `ENABLE` + `FORCE ROW LEVEL SECURITY` (`app.current_tenant_id`) and composite `(tenant_id, id)` foreign keys. Customer list APIs MUST use server-side pagination and allowlisted sorting; WPF UI MUST remain 100% API-client-only, Zero-GUID, and 100% `{DynamicResource}`.
