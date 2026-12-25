@@ -41,6 +41,8 @@ public sealed record ProductBrand(
     DateTimeOffset CreatedAtUtc,
     string CreatedBy) : ITenantScoped;
 
+public enum ProductStatus { Draft = 0, Active = 1, Inactive = 2, Discontinued = 3, Archived = 4 }
+
 public sealed record ProductRecord(
     Guid Id,
     Guid TenantId,
@@ -56,7 +58,12 @@ public sealed record ProductRecord(
     DateTimeOffset CreatedAtUtc,
     string CreatedBy,
     DateTimeOffset? UpdatedAtUtc = null,
-    string? UpdatedBy = null) : ITenantScoped, IOptimisticConcurrency;
+    string? UpdatedBy = null,
+    Guid? ProductTypeId = null,
+    string? Description = null,
+    ProductStatus Status = ProductStatus.Active,
+    bool TrackingPolicyLocked = false,
+    string? MetadataJson = null) : ITenantScoped, IOptimisticConcurrency;
 
 public sealed record ProductUomConversion(
     Guid Id,
@@ -64,7 +71,12 @@ public sealed record ProductUomConversion(
     Guid ProductId,
     Guid FromUomId,
     Guid ToUomId,
-    decimal Factor) : ITenantScoped;
+    decimal Factor,
+    DateOnly? EffectiveFrom = null,
+    DateOnly? EffectiveTo = null,
+    string Status = "Active",
+    DateTimeOffset? CreatedAtUtc = null,
+    string? CreatedBy = null) : ITenantScoped;
 
 public sealed record ProductBarcode(
     Guid Id,
@@ -72,7 +84,12 @@ public sealed record ProductBarcode(
     Guid ProductId,
     Guid UomId,
     string Barcode,
-    bool IsPrimary) : ITenantScoped;
+    bool IsPrimary,
+    string BarcodeType = "EAN13",
+    Guid? PackagingId = null,
+    bool IsActive = true,
+    DateTimeOffset? CreatedAtUtc = null,
+    string? CreatedBy = null) : ITenantScoped;
 
 public enum CustomerStatus { Draft = 0, Active = 1, Inactive = 2, Blocked = 3, Archived = 4 }
 

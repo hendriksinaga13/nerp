@@ -92,6 +92,15 @@ public static class PermissionCodes
     public const string MdmCustomerExport = "mdm:customer:export";
     public const string MdmCustomerMerge = "mdm:customer:merge";
     public const string MdmCustomerApprove = "mdm:customer:approve";
+    public const string MdmProductRead = "mdm:product:read";
+    public const string MdmProductCreate = "mdm:product:create";
+    public const string MdmProductUpdate = "mdm:product:update";
+    public const string MdmProductActivate = "mdm:product:activate";
+    public const string MdmProductDeactivate = "mdm:product:deactivate";
+    public const string MdmProductImport = "mdm:product:import";
+    public const string MdmProductExport = "mdm:product:export";
+    public const string MdmProductManageUom = "mdm:product:manage_uom";
+    public const string MdmProductManageTracking = "mdm:product:manage_tracking";
 
     public static readonly IReadOnlyList<string> TenantAdminDefaults =
     [
@@ -179,7 +188,16 @@ public static class PermissionCodes
         MdmCustomerViewSensitive,
         MdmCustomerExport,
         MdmCustomerMerge,
-        MdmCustomerApprove
+        MdmCustomerApprove,
+        MdmProductRead,
+        MdmProductCreate,
+        MdmProductUpdate,
+        MdmProductActivate,
+        MdmProductDeactivate,
+        MdmProductImport,
+        MdmProductExport,
+        MdmProductManageUom,
+        MdmProductManageTracking
     ];
 }
 

@@ -19,6 +19,7 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
     private LookupItemDto? _selectedUom;
     private LookupItemDto? _selectedCategory;
     private LookupItemDto? _selectedBrand;
+    private ProductTypeLookupDto? _selectedProductType;
 
     // UOM / Category / Brand forms
     private string _newUomCode = string.Empty;
@@ -67,9 +68,12 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
         SearchCustomersV3Command = new AsyncRelayCommand(() => SearchCustomersV3Async());
         SeedCustomerClassificationsCommand = new AsyncRelayCommand(() => SeedCustomerClassificationsAsync());
         CheckCustomerDuplicatesCommand = new AsyncRelayCommand(() => CheckCustomerDuplicatesAsync());
+        SeedProductTypesCommand = new AsyncRelayCommand(() => SeedProductTypesAsync());
+        SearchProductsV3Command = new AsyncRelayCommand(() => SearchProductsV3Async());
     }
 
     public ObservableCollection<ProductSummaryDto> Products { get; } = [];
+    public ObservableCollection<ProductTypeLookupDto> ProductTypes { get; } = [];
     public ObservableCollection<LookupItemDto> ProductLookups { get; } = [];
     public ObservableCollection<LookupItemDto> Uoms { get; } = [];
     public ObservableCollection<LookupItemDto> Categories { get; } = [];
@@ -93,6 +97,7 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
     public LookupItemDto? SelectedUom { get => _selectedUom; set => SetProperty(ref _selectedUom, value); }
     public LookupItemDto? SelectedCategory { get => _selectedCategory; set => SetProperty(ref _selectedCategory, value); }
     public LookupItemDto? SelectedBrand { get => _selectedBrand; set => SetProperty(ref _selectedBrand, value); }
+    public ProductTypeLookupDto? SelectedProductType { get => _selectedProductType; set => SetProperty(ref _selectedProductType, value); }
 
     public string NewUomCode { get => _newUomCode; set { if (SetProperty(ref _newUomCode, value)) UpdateDirtyState(); } }
     public string NewUomName { get => _newUomName; set { if (SetProperty(ref _newUomName, value)) UpdateDirtyState(); } }
@@ -153,6 +158,8 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
     public AsyncRelayCommand SearchCustomersV3Command { get; }
     public AsyncRelayCommand SeedCustomerClassificationsCommand { get; }
     public AsyncRelayCommand CheckCustomerDuplicatesCommand { get; }
+    public AsyncRelayCommand SeedProductTypesCommand { get; }
+    public AsyncRelayCommand SearchProductsV3Command { get; }
 
     public override Task RefreshTabAsync() => RefreshAsync();
     public override Task PrimarySaveAsync() => CreateProductAsync();
@@ -267,6 +274,13 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
             {
                 CustomerChangeRequests.Clear();
                 foreach (var item in crTask.Result.Value) CustomerChangeRequests.Add(item);
+            }
+            var ptRes = await _api.ListProductTypesAsync();
+            if (ptRes.IsSuccess && ptRes.Value is not null)
+            {
+                ProductTypes.Clear();
+                foreach (var item in ptRes.Value) ProductTypes.Add(item);
+                SelectedProductType = ProductTypes.FirstOrDefault(x => x.Id == SelectedProductType?.Id) ?? ProductTypes.FirstOrDefault();
             }
 
             StatusMessage = errors.Count > 0
@@ -455,6 +469,33 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
         StatusMessage = DuplicateCandidates.Count == 0
             ? "Tidak ditemukan kandidat duplikat."
             : $"Peringatan: ditemukan {DuplicateCandidates.Count} kandidat duplikat.";
+        return true;
+    }
+
+    public async Task<bool> SeedProductTypesAsync()
+    {
+        if (!ProductTypes.Any(x => x.Code.Equals("STOCKED", StringComparison.OrdinalIgnoreCase)))
+            await _api.CreateProductTypeAsync("STOCKED", "Stocked Inventory Item", true, false);
+        if (!ProductTypes.Any(x => x.Code.Equals("SERVICE", StringComparison.OrdinalIgnoreCase)))
+            await _api.CreateProductTypeAsync("SERVICE", "Service / Jasa", false, false);
+        if (!ProductTypes.Any(x => x.Code.Equals("BUNDLE_KIT", StringComparison.OrdinalIgnoreCase)))
+            await _api.CreateProductTypeAsync("BUNDLE_KIT", "Bundle / Kit", true, true);
+        await RefreshAsync();
+        StatusMessage = $"Tipe Produk MDM siap: {ProductTypes.Count} tipe.";
+        return ProductTypes.Count > 0;
+    }
+
+    public async Task<bool> SearchProductsV3Async()
+    {
+        var res = await _api.SearchProductsV3Async(SearchQuery);
+        if (!res.IsSuccess || res.Value is null)
+        {
+            StatusMessage = res.Problem?.Detail ?? "Gagal mencari produk V3.";
+            return false;
+        }
+        Products.Clear();
+        foreach (var p in res.Value) Products.Add(p);
+        StatusMessage = $"Pencarian Produk V3: {Products.Count} hasil.";
         return true;
     }
 

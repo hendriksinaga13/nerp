@@ -10,7 +10,7 @@ namespace NERP.Persistence.Postgres;
 /// Direct relational EF Core 8 + Npgsql repository for all 10 masterdata.* tables
 /// (Wave DB-1 — zero JSONB document indirection, fail-closed RLS + Composite Tenant FKs).
 /// </summary>
-public sealed class PostgresMasterDataRepository(IDbContextFactory<NerpPostgresDbContext> factory) : IMasterDataRepository, ICustomerMdmRepository
+public sealed class PostgresMasterDataRepository(IDbContextFactory<NerpPostgresDbContext> factory) : IMasterDataRepository, ICustomerMdmRepository, IProductMdmRepository
 {
     public async Task<UnitOfMeasure?> GetUomByCodeAsync(Guid tenantId, string code, CancellationToken ct = default)
     {
@@ -553,5 +553,124 @@ public sealed class PostgresMasterDataRepository(IDbContextFactory<NerpPostgresD
         if (tenantId == Guid.Empty) return [];
         await using var db = await factory.CreateDbContextAsync(ct);
         return await db.CustomerImportRows.AsNoTracking().Where(x => x.TenantId == tenantId && x.ImportJobId == importJobId).OrderBy(x => x.RowNumber).ToListAsync(ct);
+    }
+
+    // =========================================================================
+    // Product MDM V3 (Waves PROD-1..PROD-4 — 13 Relational Tables)
+    // =========================================================================
+    public Task SaveProductTypeAsync(ProductTypeRecord rec, CancellationToken ct = default) => UpsertAsync(rec, d => d.ProductTypes, rec.TenantId, rec.Id, ct);
+    public async Task<ProductTypeRecord?> GetProductTypeByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return null;
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.ProductTypes.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Id == id, ct);
+    }
+    public async Task<IReadOnlyList<ProductTypeRecord>> ListProductTypesAsync(Guid tenantId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.ProductTypes.AsNoTracking().Where(x => x.TenantId == tenantId).OrderBy(x => x.SortOrder).ThenBy(x => x.Code).ToListAsync(ct);
+    }
+
+    public Task SaveProductUomAsync(ProductUomRecord rec, CancellationToken ct = default) => UpsertAsync(rec, d => d.ProductUoms, rec.TenantId, rec.Id, ct);
+    public async Task<IReadOnlyList<ProductUomRecord>> ListProductUomsAsync(Guid tenantId, Guid productId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.ProductUoms.AsNoTracking().Where(x => x.TenantId == tenantId && x.ProductId == productId).OrderByDescending(x => x.IsBase).ToListAsync(ct);
+    }
+
+    public Task SavePackagingAsync(ProductPackagingRecord rec, CancellationToken ct = default) => UpsertAsync(rec, d => d.ProductPackagings, rec.TenantId, rec.Id, ct);
+    public async Task<IReadOnlyList<ProductPackagingRecord>> ListPackagingAsync(Guid tenantId, Guid productId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.ProductPackagings.AsNoTracking().Where(x => x.TenantId == tenantId && x.ProductId == productId).ToListAsync(ct);
+    }
+
+    public Task SaveAttributeAsync(ProductAttributeRecord rec, CancellationToken ct = default) => UpsertAsync(rec, d => d.ProductAttributes, rec.TenantId, rec.Id, ct);
+    public async Task<IReadOnlyList<ProductAttributeRecord>> ListAttributesAsync(Guid tenantId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.ProductAttributes.AsNoTracking().Where(x => x.TenantId == tenantId).OrderBy(x => x.Code).ToListAsync(ct);
+    }
+
+    public Task SaveAttributeValueAsync(ProductAttributeValueRecord rec, CancellationToken ct = default) => UpsertAsync(rec, d => d.ProductAttributeValues, rec.TenantId, rec.Id, ct);
+    public async Task<IReadOnlyList<ProductAttributeValueRecord>> ListAttributeValuesAsync(Guid tenantId, Guid productId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.ProductAttributeValues.AsNoTracking().Where(x => x.TenantId == tenantId && x.ProductId == productId).ToListAsync(ct);
+    }
+
+    public Task SaveImageAsync(ProductImageRecord rec, CancellationToken ct = default) => UpsertAsync(rec, d => d.ProductImages, rec.TenantId, rec.Id, ct);
+    public async Task<IReadOnlyList<ProductImageRecord>> ListImagesAsync(Guid tenantId, Guid productId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.ProductImages.AsNoTracking().Where(x => x.TenantId == tenantId && x.ProductId == productId).OrderByDescending(x => x.IsPrimary).ThenBy(x => x.SortOrder).ToListAsync(ct);
+    }
+
+    public Task SaveDocumentAsync(ProductDocumentRecord rec, CancellationToken ct = default) => UpsertAsync(rec, d => d.ProductDocuments, rec.TenantId, rec.Id, ct);
+    async Task<IReadOnlyList<ProductDocumentRecord>> IProductMdmRepository.ListDocumentsAsync(Guid tenantId, Guid productId, CancellationToken ct)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.ProductDocuments.AsNoTracking().Where(x => x.TenantId == tenantId && x.ProductId == productId).ToListAsync(ct);
+    }
+
+    public Task SaveProductSupplierAsync(ProductSupplierRecord rec, CancellationToken ct = default) => UpsertAsync(rec, d => d.ProductSuppliers, rec.TenantId, rec.Id, ct);
+    public async Task<IReadOnlyList<ProductSupplierRecord>> ListProductSuppliersAsync(Guid tenantId, Guid productId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.ProductSuppliers.AsNoTracking().Where(x => x.TenantId == tenantId && x.ProductId == productId).OrderByDescending(x => x.IsPreferred).ToListAsync(ct);
+    }
+
+    public Task SaveWarehouseSettingAsync(ProductWarehouseSettingRecord rec, CancellationToken ct = default) => UpsertAsync(rec, d => d.ProductWarehouseSettings, rec.TenantId, rec.Id, ct);
+    public async Task<IReadOnlyList<ProductWarehouseSettingRecord>> ListWarehouseSettingsAsync(Guid tenantId, Guid productId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.ProductWarehouseSettings.AsNoTracking().Where(x => x.TenantId == tenantId && x.ProductId == productId).ToListAsync(ct);
+    }
+
+    public Task SaveStatusHistoryAsync(ProductStatusHistoryRecord rec, CancellationToken ct = default) => UpsertAsync(rec, d => d.ProductStatusHistories, rec.TenantId, rec.Id, ct);
+    async Task<IReadOnlyList<ProductStatusHistoryRecord>> IProductMdmRepository.ListStatusHistoryAsync(Guid tenantId, Guid productId, CancellationToken ct)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.ProductStatusHistories.AsNoTracking().Where(x => x.TenantId == tenantId && x.ProductId == productId).OrderByDescending(x => x.ChangedAtUtc).ToListAsync(ct);
+    }
+
+    public Task SaveChangeLogAsync(ProductChangeLogRecord rec, CancellationToken ct = default) => UpsertAsync(rec, d => d.ProductChangeLogs, rec.TenantId, rec.Id, ct);
+    public async Task<IReadOnlyList<ProductChangeLogRecord>> ListChangeLogsAsync(Guid tenantId, Guid productId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.ProductChangeLogs.AsNoTracking().Where(x => x.TenantId == tenantId && x.ProductId == productId).OrderByDescending(x => x.ChangedAtUtc).ToListAsync(ct);
+    }
+
+    public Task SaveImportJobAsync(ProductImportJobRecord rec, CancellationToken ct = default) => UpsertAsync(rec, d => d.ProductImportJobs, rec.TenantId, rec.Id, ct);
+    async Task<ProductImportJobRecord?> IProductMdmRepository.GetImportJobByIdAsync(Guid tenantId, Guid id, CancellationToken ct)
+    {
+        if (tenantId == Guid.Empty) return null;
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.ProductImportJobs.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Id == id, ct);
+    }
+    public async Task<ProductImportJobRecord?> GetImportJobByIdempotencyKeyAsync(Guid tenantId, string idempotencyKey, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return null;
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.ProductImportJobs.AsNoTracking().FirstOrDefaultAsync(x => x.TenantId == tenantId && x.IdempotencyKey == idempotencyKey, ct);
+    }
+
+    public Task SaveImportRowAsync(ProductImportRowRecord rec, CancellationToken ct = default) => UpsertAsync(rec, d => d.ProductImportRows, rec.TenantId, rec.Id, ct);
+    async Task<IReadOnlyList<ProductImportRowRecord>> IProductMdmRepository.ListImportRowsAsync(Guid tenantId, Guid importJobId, CancellationToken ct)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        return await db.ProductImportRows.AsNoTracking().Where(x => x.TenantId == tenantId && x.ImportJobId == importJobId).OrderBy(x => x.RowNumber).ToListAsync(ct);
     }
 }

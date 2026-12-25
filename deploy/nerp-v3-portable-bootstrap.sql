@@ -1,7 +1,7 @@
 -- =============================================================================
 -- NERP Enterprise V3 — 100% Portable, Idempotent PostgreSQL 16 Bootstrap SQL
 -- =============================================================================
--- Vendor-neutral standard PostgreSQL 16 DDL (13 Schemas, 26 Migrations, ZERO vendor lock-in):
+-- Vendor-neutral standard PostgreSQL 16 DDL (13 Schemas, 29 Migrations, ZERO vendor lock-in):
 --   Works identically on Supabase, AWS RDS, Neon, Railway, Render, VPS Linux,
 --   Docker, and Windows PostgreSQL — and is safe to re-run idempotently.
 --
@@ -4036,6 +4036,355 @@ BEGIN
     FOREACH tbl IN ARRAY ARRAY[
         'customer_status_history', 'customer_change_requests', 'customer_merge_history',
         'customer_import_jobs', 'customer_import_rows'
+    ]
+    LOOP
+        EXECUTE format('ALTER TABLE masterdata.%I ENABLE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('ALTER TABLE masterdata.%I FORCE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('DROP POLICY IF EXISTS rls_masterdata_%I_tenant ON masterdata.%I;', tbl, tbl);
+        EXECUTE format(
+            'CREATE POLICY rls_masterdata_%I_tenant ON masterdata.%I USING (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid);',
+            tbl, tbl
+        );
+    END LOOP;
+END $$;
+
+
+-- -----------------------------------------------------------------------------
+-- Source: src/NERP.Modules.MasterData/Persistence/Migrations/005_masterdata_product_types_uoms_packaging_barcodes_rls.sql
+-- -----------------------------------------------------------------------------
+-- NERP Enterprise V3 — Wave PROD-1 (NERP-MDM-PRODUCT-V3 / ADR-030):
+-- Non-Destructive Upgrade of masterdata.products, product_uom_conversions, product_barcodes
+-- + 3 New Relational Tables: product_types, product_uoms, product_packaging
+-- 100% Idempotent PostgreSQL 16 DDL with Composite Tenant FKs & Universal FORCE RLS
+
+DO $$
+BEGIN
+    ALTER TABLE masterdata.products ADD CONSTRAINT uq_mdm_products_tid_id UNIQUE (tenant_id, id);
+EXCEPTION WHEN duplicate_table OR duplicate_object THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+    ALTER TABLE masterdata.uoms ADD CONSTRAINT uq_mdm_uoms_tid_id UNIQUE (tenant_id, id);
+EXCEPTION WHEN duplicate_table OR duplicate_object THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+    ALTER TABLE masterdata.categories ADD CONSTRAINT uq_mdm_categories_tid_id UNIQUE (tenant_id, id);
+EXCEPTION WHEN duplicate_table OR duplicate_object THEN NULL;
+END $$;
+
+DO $$
+BEGIN
+    ALTER TABLE masterdata.brands ADD CONSTRAINT uq_mdm_brands_tid_id UNIQUE (tenant_id, id);
+EXCEPTION WHEN duplicate_table OR duplicate_object THEN NULL;
+END $$;
+
+CREATE TABLE IF NOT EXISTS masterdata.product_types (
+    id                     UUID PRIMARY KEY,
+    tenant_id              UUID NOT NULL,
+    code                   VARCHAR(40) NOT NULL,
+    name                   VARCHAR(120) NOT NULL,
+    is_stocked             BOOLEAN NOT NULL DEFAULT TRUE,
+    is_bundle              BOOLEAN NOT NULL DEFAULT FALSE,
+    is_returnable          BOOLEAN NOT NULL DEFAULT FALSE,
+    default_allow_fraction BOOLEAN NOT NULL DEFAULT FALSE,
+    is_active              BOOLEAN NOT NULL DEFAULT TRUE,
+    sort_order             INT NOT NULL DEFAULT 0,
+    created_at_utc         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at_utc         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_mdm_prod_types_tid_id UNIQUE (tenant_id, id),
+    CONSTRAINT uq_mdm_prod_types_code UNIQUE (tenant_id, code)
+);
+
+-- Non-destructive upgrade of masterdata.products (ZERO pricing/costing/stock columns per ADR-030)
+ALTER TABLE masterdata.products ADD COLUMN IF NOT EXISTS product_type_id        UUID;
+ALTER TABLE masterdata.products ADD COLUMN IF NOT EXISTS description            TEXT;
+ALTER TABLE masterdata.products ADD COLUMN IF NOT EXISTS status                 VARCHAR(20) NOT NULL DEFAULT 'Active';
+ALTER TABLE masterdata.products ADD COLUMN IF NOT EXISTS tracking_policy_locked BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE masterdata.products ADD COLUMN IF NOT EXISTS metadata               JSONB;
+
+DO $$
+BEGIN
+    ALTER TABLE masterdata.products ADD CONSTRAINT fk_mdm_prod_type FOREIGN KEY (tenant_id, product_type_id) REFERENCES masterdata.product_types(tenant_id, id);
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+CREATE TABLE IF NOT EXISTS masterdata.product_uoms (
+    id                UUID PRIMARY KEY,
+    tenant_id         UUID NOT NULL,
+    product_id        UUID NOT NULL,
+    uom_id            UUID NOT NULL,
+    is_base           BOOLEAN NOT NULL DEFAULT FALSE,
+    allow_fraction    BOOLEAN NOT NULL DEFAULT FALSE,
+    decimal_precision INT NOT NULL DEFAULT 0 CHECK (decimal_precision >= 0 AND decimal_precision <= 6),
+    is_purchase_uom   BOOLEAN NOT NULL DEFAULT TRUE,
+    is_sales_uom      BOOLEAN NOT NULL DEFAULT TRUE,
+    is_inventory_uom  BOOLEAN NOT NULL DEFAULT TRUE,
+    is_active         BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at_utc    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by        VARCHAR(128) NOT NULL,
+    CONSTRAINT uq_mdm_prod_uoms_unique UNIQUE (tenant_id, product_id, uom_id),
+    FOREIGN KEY (tenant_id, product_id) REFERENCES masterdata.products(tenant_id, id),
+    FOREIGN KEY (tenant_id, uom_id) REFERENCES masterdata.uoms(tenant_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS masterdata.product_packaging (
+    id               UUID PRIMARY KEY,
+    tenant_id        UUID NOT NULL,
+    product_id       UUID NOT NULL,
+    uom_id           UUID NOT NULL,
+    packaging_level  VARCHAR(40) NOT NULL DEFAULT 'UNIT',
+    length_cm        NUMERIC(18,4) CHECK (length_cm IS NULL OR length_cm >= 0),
+    width_cm         NUMERIC(18,4) CHECK (width_cm IS NULL OR width_cm >= 0),
+    height_cm        NUMERIC(18,4) CHECK (height_cm IS NULL OR height_cm >= 0),
+    gross_weight_kg  NUMERIC(18,4) CHECK (gross_weight_kg IS NULL OR gross_weight_kg >= 0),
+    net_weight_kg    NUMERIC(18,4) CHECK (net_weight_kg IS NULL OR net_weight_kg >= 0),
+    volume_cbm       NUMERIC(18,6) CHECK (volume_cbm IS NULL OR volume_cbm >= 0),
+    is_stackable     BOOLEAN NOT NULL DEFAULT TRUE,
+    max_stack_layers INT CHECK (max_stack_layers IS NULL OR max_stack_layers >= 1),
+    is_active        BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at_utc   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by       VARCHAR(128) NOT NULL,
+    CONSTRAINT uq_mdm_prod_pack_tid_id UNIQUE (tenant_id, id),
+    FOREIGN KEY (tenant_id, product_id) REFERENCES masterdata.products(tenant_id, id),
+    FOREIGN KEY (tenant_id, uom_id) REFERENCES masterdata.uoms(tenant_id, id)
+);
+
+-- Non-destructive upgrade of product_uom_conversions & product_barcodes
+ALTER TABLE masterdata.product_uom_conversions ADD COLUMN IF NOT EXISTS effective_from DATE;
+ALTER TABLE masterdata.product_uom_conversions ADD COLUMN IF NOT EXISTS effective_to   DATE;
+ALTER TABLE masterdata.product_uom_conversions ADD COLUMN IF NOT EXISTS status         VARCHAR(20) NOT NULL DEFAULT 'Active';
+ALTER TABLE masterdata.product_uom_conversions ADD COLUMN IF NOT EXISTS created_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW();
+ALTER TABLE masterdata.product_uom_conversions ADD COLUMN IF NOT EXISTS created_by     VARCHAR(128) NOT NULL DEFAULT 'system';
+
+ALTER TABLE masterdata.product_barcodes ADD COLUMN IF NOT EXISTS barcode_type   VARCHAR(30) NOT NULL DEFAULT 'EAN13';
+ALTER TABLE masterdata.product_barcodes ADD COLUMN IF NOT EXISTS packaging_id   UUID;
+ALTER TABLE masterdata.product_barcodes ADD COLUMN IF NOT EXISTS is_active      BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE masterdata.product_barcodes ADD COLUMN IF NOT EXISTS created_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW();
+ALTER TABLE masterdata.product_barcodes ADD COLUMN IF NOT EXISTS created_by     VARCHAR(128) NOT NULL DEFAULT 'system';
+
+CREATE INDEX IF NOT EXISTS idx_mdm_prod_status ON masterdata.products (tenant_id, status);
+CREATE INDEX IF NOT EXISTS idx_mdm_prod_uoms_lookup ON masterdata.product_uoms (tenant_id, product_id, is_active);
+
+DO $$
+DECLARE
+    tbl TEXT;
+BEGIN
+    FOREACH tbl IN ARRAY ARRAY['product_types', 'product_uoms', 'product_packaging']
+    LOOP
+        EXECUTE format('ALTER TABLE masterdata.%I ENABLE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('ALTER TABLE masterdata.%I FORCE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('DROP POLICY IF EXISTS rls_masterdata_%I_tenant ON masterdata.%I;', tbl, tbl);
+        EXECUTE format(
+            'CREATE POLICY rls_masterdata_%I_tenant ON masterdata.%I USING (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid);',
+            tbl, tbl
+        );
+    END LOOP;
+END $$;
+
+
+-- -----------------------------------------------------------------------------
+-- Source: src/NERP.Modules.MasterData/Persistence/Migrations/006_masterdata_product_attributes_media_suppliers_warehouse_rls.sql
+-- -----------------------------------------------------------------------------
+-- NERP Enterprise V3 — Wave PROD-2 (NERP-MDM-PRODUCT-V3 / ADR-030):
+-- 6 Relational Tables: product_attributes, product_attribute_values, product_images,
+-- product_documents, product_suppliers (NO purchase price), product_warehouse_settings (NO stock balance)
+-- 100% Idempotent PostgreSQL 16 DDL with Composite Tenant FKs & Universal FORCE RLS
+
+CREATE TABLE IF NOT EXISTS masterdata.product_attributes (
+    id          UUID PRIMARY KEY,
+    tenant_id   UUID NOT NULL,
+    code        VARCHAR(40) NOT NULL,
+    name        VARCHAR(120) NOT NULL,
+    data_type   VARCHAR(30) NOT NULL DEFAULT 'TEXT',
+    is_required BOOLEAN NOT NULL DEFAULT FALSE,
+    is_active   BOOLEAN NOT NULL DEFAULT TRUE,
+    CONSTRAINT uq_mdm_prod_attr_tid_id UNIQUE (tenant_id, id),
+    CONSTRAINT uq_mdm_prod_attr_code UNIQUE (tenant_id, code)
+);
+
+CREATE TABLE IF NOT EXISTS masterdata.product_attribute_values (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL,
+    product_id      UUID NOT NULL,
+    attribute_id    UUID NOT NULL,
+    attribute_value TEXT NOT NULL,
+    created_at_utc  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by      VARCHAR(128) NOT NULL,
+    CONSTRAINT uq_mdm_prod_attr_val UNIQUE (tenant_id, product_id, attribute_id),
+    FOREIGN KEY (tenant_id, product_id) REFERENCES masterdata.products(tenant_id, id),
+    FOREIGN KEY (tenant_id, attribute_id) REFERENCES masterdata.product_attributes(tenant_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS masterdata.product_images (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL,
+    product_id      UUID NOT NULL,
+    file_object_id  UUID NOT NULL,
+    file_name       VARCHAR(255) NOT NULL,
+    content_type    VARCHAR(100) NOT NULL,
+    file_size_bytes BIGINT NOT NULL CHECK (file_size_bytes > 0),
+    checksum_sha256 CHAR(64) NOT NULL,
+    is_primary      BOOLEAN NOT NULL DEFAULT FALSE,
+    sort_order      INT NOT NULL DEFAULT 0,
+    uploaded_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    uploaded_by     VARCHAR(128) NOT NULL,
+    FOREIGN KEY (tenant_id, product_id) REFERENCES masterdata.products(tenant_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS masterdata.product_documents (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL,
+    product_id      UUID NOT NULL,
+    document_type   VARCHAR(40) NOT NULL,
+    file_object_id  UUID NOT NULL,
+    file_name       VARCHAR(255) NOT NULL,
+    content_type    VARCHAR(100) NOT NULL,
+    file_size_bytes BIGINT NOT NULL CHECK (file_size_bytes > 0),
+    checksum_sha256 CHAR(64) NOT NULL,
+    issued_at       DATE,
+    expires_at      DATE,
+    uploaded_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    uploaded_by     VARCHAR(128) NOT NULL,
+    FOREIGN KEY (tenant_id, product_id) REFERENCES masterdata.products(tenant_id, id)
+);
+
+-- Supplier-product cross-reference (ZERO purchase price column per ADR-030)
+CREATE TABLE IF NOT EXISTS masterdata.product_suppliers (
+    id                    UUID PRIMARY KEY,
+    tenant_id             UUID NOT NULL,
+    product_id            UUID NOT NULL,
+    supplier_id           UUID NOT NULL,
+    supplier_product_code VARCHAR(80),
+    is_preferred          BOOLEAN NOT NULL DEFAULT FALSE,
+    min_order_qty         NUMERIC(18,4) NOT NULL DEFAULT 1 CHECK (min_order_qty > 0),
+    lead_time_days        INT NOT NULL DEFAULT 0 CHECK (lead_time_days >= 0),
+    purchase_uom_id       UUID,
+    status                VARCHAR(20) NOT NULL DEFAULT 'Active',
+    created_at_utc        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by            VARCHAR(128) NOT NULL,
+    CONSTRAINT uq_mdm_prod_supp UNIQUE (tenant_id, product_id, supplier_id),
+    FOREIGN KEY (tenant_id, product_id) REFERENCES masterdata.products(tenant_id, id)
+);
+
+-- Per-warehouse planning parameters (ZERO stock balance column per ADR-030)
+CREATE TABLE IF NOT EXISTS masterdata.product_warehouse_settings (
+    id                  UUID PRIMARY KEY,
+    tenant_id           UUID NOT NULL,
+    product_id          UUID NOT NULL,
+    warehouse_id        UUID NOT NULL,
+    min_stock_qty       NUMERIC(18,4) NOT NULL DEFAULT 0 CHECK (min_stock_qty >= 0),
+    max_stock_qty       NUMERIC(18,4) CHECK (max_stock_qty IS NULL OR max_stock_qty >= min_stock_qty),
+    reorder_point_qty   NUMERIC(18,4) NOT NULL DEFAULT 0 CHECK (reorder_point_qty >= 0),
+    putaway_preference  VARCHAR(60),
+    picking_preference  VARCHAR(60),
+    storage_constraints TEXT,
+    status              VARCHAR(20) NOT NULL DEFAULT 'Active',
+    updated_at_utc      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_by          VARCHAR(128) NOT NULL,
+    CONSTRAINT uq_mdm_prod_wh UNIQUE (tenant_id, product_id, warehouse_id),
+    FOREIGN KEY (tenant_id, product_id) REFERENCES masterdata.products(tenant_id, id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_mdm_prod_supp_lookup ON masterdata.product_suppliers (tenant_id, product_id, status);
+CREATE INDEX IF NOT EXISTS idx_mdm_prod_wh_lookup ON masterdata.product_warehouse_settings (tenant_id, product_id, warehouse_id);
+
+DO $$
+DECLARE
+    tbl TEXT;
+BEGIN
+    FOREACH tbl IN ARRAY ARRAY[
+        'product_attributes', 'product_attribute_values', 'product_images',
+        'product_documents', 'product_suppliers', 'product_warehouse_settings'
+    ]
+    LOOP
+        EXECUTE format('ALTER TABLE masterdata.%I ENABLE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('ALTER TABLE masterdata.%I FORCE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('DROP POLICY IF EXISTS rls_masterdata_%I_tenant ON masterdata.%I;', tbl, tbl);
+        EXECUTE format(
+            'CREATE POLICY rls_masterdata_%I_tenant ON masterdata.%I USING (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid);',
+            tbl, tbl
+        );
+    END LOOP;
+END $$;
+
+
+-- -----------------------------------------------------------------------------
+-- Source: src/NERP.Modules.MasterData/Persistence/Migrations/007_masterdata_product_governance_logs_import_rls.sql
+-- -----------------------------------------------------------------------------
+-- NERP Enterprise V3 — Wave PROD-3 (NERP-MDM-PRODUCT-V3 / ADR-030):
+-- 4 Relational Tables: product_status_history, product_change_logs,
+-- product_import_jobs (idempotency_key), product_import_rows
+-- 100% Idempotent PostgreSQL 16 DDL with Composite Tenant FKs & Universal FORCE RLS
+
+CREATE TABLE IF NOT EXISTS masterdata.product_status_history (
+    id             UUID PRIMARY KEY,
+    tenant_id      UUID NOT NULL,
+    product_id     UUID NOT NULL,
+    old_status     VARCHAR(20),
+    new_status     VARCHAR(20) NOT NULL,
+    reason_code    VARCHAR(40),
+    reason         TEXT,
+    changed_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    changed_by     VARCHAR(128) NOT NULL,
+    FOREIGN KEY (tenant_id, product_id) REFERENCES masterdata.products(tenant_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS masterdata.product_change_logs (
+    id             UUID PRIMARY KEY,
+    tenant_id      UUID NOT NULL,
+    product_id     UUID NOT NULL,
+    action         VARCHAR(60) NOT NULL,
+    correlation_id VARCHAR(128),
+    before_json    JSONB,
+    after_json     JSONB,
+    changed_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    changed_by     VARCHAR(128) NOT NULL,
+    FOREIGN KEY (tenant_id, product_id) REFERENCES masterdata.products(tenant_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS masterdata.product_import_jobs (
+    id               UUID PRIMARY KEY,
+    tenant_id        UUID NOT NULL,
+    idempotency_key  VARCHAR(128) NOT NULL,
+    file_name        VARCHAR(255) NOT NULL,
+    status           VARCHAR(20) NOT NULL DEFAULT 'Validated',
+    total_rows       INT NOT NULL DEFAULT 0,
+    valid_rows       INT NOT NULL DEFAULT 0,
+    error_rows       INT NOT NULL DEFAULT 0,
+    created_by       VARCHAR(128) NOT NULL,
+    created_at_utc   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    committed_at_utc TIMESTAMPTZ,
+    CONSTRAINT uq_mdm_prod_imp_tid_id UNIQUE (tenant_id, id),
+    CONSTRAINT uq_mdm_prod_imp_idem UNIQUE (tenant_id, idempotency_key)
+);
+
+CREATE TABLE IF NOT EXISTS masterdata.product_import_rows (
+    id                UUID PRIMARY KEY,
+    tenant_id         UUID NOT NULL,
+    import_job_id     UUID NOT NULL,
+    row_number        INT NOT NULL,
+    raw_sku           VARCHAR(64),
+    raw_name          VARCHAR(240),
+    raw_base_uom_code VARCHAR(32),
+    validation_status VARCHAR(20) NOT NULL DEFAULT 'Pending',
+    error_message     TEXT,
+    FOREIGN KEY (tenant_id, import_job_id) REFERENCES masterdata.product_import_jobs(tenant_id, id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_mdm_psh_prod ON masterdata.product_status_history (tenant_id, product_id, changed_at_utc DESC);
+CREATE INDEX IF NOT EXISTS idx_mdm_pcl_prod ON masterdata.product_change_logs (tenant_id, product_id, changed_at_utc DESC);
+CREATE INDEX IF NOT EXISTS idx_mdm_prod_imp_rows ON masterdata.product_import_rows (tenant_id, import_job_id, row_number);
+
+DO $$
+DECLARE
+    tbl TEXT;
+BEGIN
+    FOREACH tbl IN ARRAY ARRAY[
+        'product_status_history', 'product_change_logs',
+        'product_import_jobs', 'product_import_rows'
     ]
     LOOP
         EXECUTE format('ALTER TABLE masterdata.%I ENABLE ROW LEVEL SECURITY;', tbl);
