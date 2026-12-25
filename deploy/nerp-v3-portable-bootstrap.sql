@@ -1,7 +1,7 @@
 -- =============================================================================
 -- NERP Enterprise V3 — 100% Portable, Idempotent PostgreSQL 16 Bootstrap SQL
 -- =============================================================================
--- Vendor-neutral standard PostgreSQL 16 DDL (13 Schemas, 20 Migrations, ZERO vendor lock-in):
+-- Vendor-neutral standard PostgreSQL 16 DDL (13 Schemas, 23 Migrations, ZERO vendor lock-in):
 --   Works identically on Supabase, AWS RDS, Neon, Railway, Render, VPS Linux,
 --   Docker, and Windows PostgreSQL — and is safe to re-run idempotently.
 --
@@ -3255,6 +3255,329 @@ BEGIN
         GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA hr TO nerp_app;
         REVOKE UPDATE, DELETE ON hr.payroll_items FROM nerp_app;
     END IF;
+END $$;
+
+
+-- -----------------------------------------------------------------------------
+-- Source: src/NERP.Modules.Finance/Persistence/Migrations/002_finance_fx_aging_rls.sql
+-- -----------------------------------------------------------------------------
+-- NERP Enterprise V3 — Wave FIN-1: Multi-Currency Exchange Rates, FX Revaluation (PSAK 10) & AR/AP Due Date
+-- 100% Idempotent PostgreSQL 16 DDL with Composite Tenant FKs, NUMERIC(18,8)/(18,4) & Universal FORCE RLS
+
+ALTER TABLE finance.subledger_documents ADD COLUMN IF NOT EXISTS due_date DATE;
+
+-- Ensure composite tenant-scoped UNIQUE(tenant_id, id) on parent finance tables for composite FKs
+DO $$
+DECLARE
+    tbl TEXT;
+BEGIN
+    FOREACH tbl IN ARRAY ARRAY['accounts', 'cost_centers', 'fiscal_periods', 'journal_entries', 'journal_lines', 'cash_bank_accounts']
+    LOOP
+        BEGIN
+            EXECUTE format('ALTER TABLE finance.%I ADD CONSTRAINT uq_fin_%I_tid_id UNIQUE (tenant_id, id);', tbl, tbl);
+        EXCEPTION WHEN duplicate_table OR duplicate_object THEN NULL;
+        END;
+    END LOOP;
+END $$;
+
+CREATE TABLE IF NOT EXISTS finance.exchange_rates (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL,
+    from_currency   CHAR(3) NOT NULL,
+    to_currency     CHAR(3) NOT NULL,
+    rate_type       VARCHAR(16) NOT NULL,
+    effective_date  DATE NOT NULL,
+    rate            NUMERIC(18,8) NOT NULL CHECK (rate > 0),
+    created_at_utc  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_fin_fx_rate UNIQUE (tenant_id, from_currency, to_currency, rate_type, effective_date),
+    CONSTRAINT ck_fin_fx_diff_currency CHECK (from_currency <> to_currency)
+);
+
+CREATE TABLE IF NOT EXISTS finance.fx_revaluation_runs (
+    id                          UUID PRIMARY KEY,
+    tenant_id                   UUID NOT NULL,
+    legal_entity_id             UUID NOT NULL,
+    fiscal_period_id            UUID NOT NULL,
+    target_currency             CHAR(3) NOT NULL,
+    closing_rate                NUMERIC(18,8) NOT NULL CHECK (closing_rate > 0),
+    total_unrealized_gain_loss  NUMERIC(18,4) NOT NULL,
+    journal_entry_id            UUID,
+    executed_by                 VARCHAR(128) NOT NULL,
+    executed_at_utc             TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_fin_fx_reval_tid_id UNIQUE (tenant_id, id),
+    CONSTRAINT uq_fin_fx_reval_period UNIQUE (tenant_id, legal_entity_id, fiscal_period_id, target_currency),
+    FOREIGN KEY (tenant_id, fiscal_period_id) REFERENCES finance.fiscal_periods(tenant_id, id),
+    FOREIGN KEY (tenant_id, journal_entry_id) REFERENCES finance.journal_entries(tenant_id, id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_fin_fx_rates_lookup ON finance.exchange_rates (tenant_id, from_currency, to_currency, rate_type, effective_date DESC);
+CREATE INDEX IF NOT EXISTS idx_fin_fx_reval_le ON finance.fx_revaluation_runs (tenant_id, legal_entity_id, fiscal_period_id);
+
+DO $$
+DECLARE
+    tbl TEXT;
+BEGIN
+    FOREACH tbl IN ARRAY ARRAY['exchange_rates', 'fx_revaluation_runs']
+    LOOP
+        EXECUTE format('ALTER TABLE finance.%I ENABLE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('ALTER TABLE finance.%I FORCE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('DROP POLICY IF EXISTS rls_finance_%I_tenant ON finance.%I;', tbl, tbl);
+        EXECUTE format(
+            'CREATE POLICY rls_finance_%I_tenant ON finance.%I USING (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid);',
+            tbl, tbl
+        );
+    END LOOP;
+END $$;
+
+
+-- -----------------------------------------------------------------------------
+-- Source: src/NERP.Modules.Finance/Persistence/Migrations/003_finance_treasury_recon_petty_cash_rls.sql
+-- -----------------------------------------------------------------------------
+-- NERP Enterprise V3 — Wave FIN-2: Treasury — Bank Statements, 1-to-1 Bank Reconciliation, Cash Transfers & Petty Cash SoD
+-- 100% Idempotent PostgreSQL 16 DDL with Composite Tenant FKs, NUMERIC(18,4)/(18,8) & Universal FORCE RLS
+
+CREATE TABLE IF NOT EXISTS finance.bank_statements (
+    id                   UUID PRIMARY KEY,
+    tenant_id            UUID NOT NULL,
+    legal_entity_id      UUID NOT NULL,
+    cash_bank_account_id UUID NOT NULL,
+    statement_no         VARCHAR(64) NOT NULL,
+    period_start         DATE NOT NULL,
+    period_end           DATE NOT NULL,
+    opening_balance      NUMERIC(18,4) NOT NULL,
+    closing_balance      NUMERIC(18,4) NOT NULL,
+    status               VARCHAR(16) NOT NULL DEFAULT 'Imported',
+    imported_at_utc      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_fin_bank_stmt_tid_id UNIQUE (tenant_id, id),
+    CONSTRAINT uq_fin_bank_stmt_no UNIQUE (tenant_id, legal_entity_id, statement_no),
+    CONSTRAINT ck_fin_bank_stmt_dates CHECK (period_end >= period_start),
+    FOREIGN KEY (tenant_id, cash_bank_account_id) REFERENCES finance.cash_bank_accounts(tenant_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS finance.bank_statement_lines (
+    id                      UUID PRIMARY KEY,
+    tenant_id               UUID NOT NULL,
+    bank_statement_id       UUID NOT NULL,
+    value_date              DATE NOT NULL,
+    reference_no            VARCHAR(128) NOT NULL,
+    description             TEXT NOT NULL,
+    amount                  NUMERIC(18,4) NOT NULL,
+    match_status            VARCHAR(16) NOT NULL DEFAULT 'Unmatched',
+    matched_journal_line_id UUID,
+    FOREIGN KEY (tenant_id, bank_statement_id) REFERENCES finance.bank_statements(tenant_id, id),
+    FOREIGN KEY (tenant_id, matched_journal_line_id) REFERENCES finance.journal_lines(tenant_id, id)
+);
+
+-- Strict 1-to-1 bank reconciliation guard: 1 GL journal line cannot match 2 bank statement lines
+CREATE UNIQUE INDEX IF NOT EXISTS uq_fin_bsl_matched_jl
+    ON finance.bank_statement_lines (tenant_id, matched_journal_line_id)
+    WHERE matched_journal_line_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS finance.cash_transfers (
+    id                UUID PRIMARY KEY,
+    tenant_id         UUID NOT NULL,
+    legal_entity_id   UUID NOT NULL,
+    transfer_no       VARCHAR(64) NOT NULL,
+    from_cash_bank_id UUID NOT NULL,
+    to_cash_bank_id   UUID NOT NULL,
+    source_amount     NUMERIC(18,4) NOT NULL CHECK (source_amount > 0),
+    target_amount     NUMERIC(18,4) NOT NULL CHECK (target_amount > 0),
+    fx_rate           NUMERIC(18,8) NOT NULL CHECK (fx_rate > 0),
+    journal_entry_id  UUID NOT NULL,
+    status            VARCHAR(16) NOT NULL DEFAULT 'Posted',
+    idempotency_key   VARCHAR(128) NOT NULL,
+    created_by        VARCHAR(128) NOT NULL,
+    created_at_utc    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_fin_cash_xfer_tid_id UNIQUE (tenant_id, id),
+    CONSTRAINT uq_fin_cash_xfer_no UNIQUE (tenant_id, legal_entity_id, transfer_no),
+    CONSTRAINT uq_fin_cash_xfer_idem UNIQUE (tenant_id, idempotency_key),
+    CONSTRAINT ck_fin_cash_xfer_diff CHECK (from_cash_bank_id <> to_cash_bank_id),
+    FOREIGN KEY (tenant_id, from_cash_bank_id) REFERENCES finance.cash_bank_accounts(tenant_id, id),
+    FOREIGN KEY (tenant_id, to_cash_bank_id) REFERENCES finance.cash_bank_accounts(tenant_id, id),
+    FOREIGN KEY (tenant_id, journal_entry_id) REFERENCES finance.journal_entries(tenant_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS finance.petty_cash_vouchers (
+    id                   UUID PRIMARY KEY,
+    tenant_id            UUID NOT NULL,
+    legal_entity_id      UUID NOT NULL,
+    cash_bank_account_id UUID NOT NULL,
+    expense_account_id   UUID NOT NULL,
+    cost_center_id       UUID,
+    voucher_no           VARCHAR(64) NOT NULL,
+    voucher_date         DATE NOT NULL,
+    amount               NUMERIC(18,4) NOT NULL CHECK (amount > 0),
+    description          TEXT NOT NULL,
+    status               VARCHAR(16) NOT NULL DEFAULT 'Draft',
+    journal_entry_id     UUID,
+    requested_by         VARCHAR(128) NOT NULL,
+    approved_by          VARCHAR(128),
+    created_at_utc       TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_fin_petty_tid_id UNIQUE (tenant_id, id),
+    CONSTRAINT uq_fin_petty_no UNIQUE (tenant_id, legal_entity_id, voucher_no),
+    CONSTRAINT ck_fin_petty_sod CHECK (approved_by IS NULL OR approved_by <> requested_by),
+    FOREIGN KEY (tenant_id, cash_bank_account_id) REFERENCES finance.cash_bank_accounts(tenant_id, id),
+    FOREIGN KEY (tenant_id, expense_account_id) REFERENCES finance.accounts(tenant_id, id),
+    FOREIGN KEY (tenant_id, cost_center_id) REFERENCES finance.cost_centers(tenant_id, id),
+    FOREIGN KEY (tenant_id, journal_entry_id) REFERENCES finance.journal_entries(tenant_id, id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_fin_bs_le ON finance.bank_statements (tenant_id, legal_entity_id, cash_bank_account_id);
+CREATE INDEX IF NOT EXISTS idx_fin_bsl_stmt ON finance.bank_statement_lines (tenant_id, bank_statement_id);
+CREATE INDEX IF NOT EXISTS idx_fin_petty_le ON finance.petty_cash_vouchers (tenant_id, legal_entity_id, status);
+
+DO $$
+DECLARE
+    tbl TEXT;
+BEGIN
+    FOREACH tbl IN ARRAY ARRAY['bank_statements', 'bank_statement_lines', 'cash_transfers', 'petty_cash_vouchers']
+    LOOP
+        EXECUTE format('ALTER TABLE finance.%I ENABLE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('ALTER TABLE finance.%I FORCE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('DROP POLICY IF EXISTS rls_finance_%I_tenant ON finance.%I;', tbl, tbl);
+        EXECUTE format(
+            'CREATE POLICY rls_finance_%I_tenant ON finance.%I USING (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid);',
+            tbl, tbl
+        );
+    END LOOP;
+END $$;
+
+
+-- -----------------------------------------------------------------------------
+-- Source: src/NERP.Modules.Finance/Persistence/Migrations/004_finance_fixed_assets_budget_closing_rls.sql
+-- -----------------------------------------------------------------------------
+-- NERP Enterprise V3 — Wave FIN-3: Fixed Assets (PSAK 16), Monthly Depreciation, Budgeting & Period/Year-End Closing
+-- 100% Idempotent PostgreSQL 16 DDL with Composite Tenant FKs, NUMERIC(18,4) & Universal FORCE RLS
+
+CREATE TABLE IF NOT EXISTS finance.asset_categories (
+    id                      UUID PRIMARY KEY,
+    tenant_id               UUID NOT NULL,
+    legal_entity_id         UUID NOT NULL,
+    code                    VARCHAR(32) NOT NULL,
+    name                    VARCHAR(160) NOT NULL,
+    depreciation_method     VARCHAR(24) NOT NULL DEFAULT 'StraightLine',
+    useful_life_months      INT NOT NULL CHECK (useful_life_months > 0),
+    asset_account_id        UUID NOT NULL,
+    accum_depr_account_id   UUID NOT NULL,
+    depr_expense_account_id UUID NOT NULL,
+    CONSTRAINT uq_fin_asset_cat_tid_id UNIQUE (tenant_id, id),
+    CONSTRAINT uq_fin_asset_cat_code UNIQUE (tenant_id, legal_entity_id, code),
+    FOREIGN KEY (tenant_id, asset_account_id) REFERENCES finance.accounts(tenant_id, id),
+    FOREIGN KEY (tenant_id, accum_depr_account_id) REFERENCES finance.accounts(tenant_id, id),
+    FOREIGN KEY (tenant_id, depr_expense_account_id) REFERENCES finance.accounts(tenant_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS finance.fixed_assets (
+    id                       UUID PRIMARY KEY,
+    tenant_id                UUID NOT NULL,
+    legal_entity_id          UUID NOT NULL,
+    category_id              UUID NOT NULL,
+    branch_id                UUID,
+    cost_center_id           UUID,
+    asset_code               VARCHAR(64) NOT NULL,
+    name                     VARCHAR(200) NOT NULL,
+    acquisition_date         DATE NOT NULL,
+    acquisition_cost         NUMERIC(18,4) NOT NULL CHECK (acquisition_cost > 0),
+    salvage_value            NUMERIC(18,4) NOT NULL DEFAULT 0 CHECK (salvage_value >= 0),
+    accumulated_depreciation NUMERIC(18,4) NOT NULL DEFAULT 0 CHECK (accumulated_depreciation >= 0),
+    status                   VARCHAR(24) NOT NULL DEFAULT 'Active',
+    version                  BIGINT NOT NULL DEFAULT 0,
+    CONSTRAINT uq_fin_fa_tid_id UNIQUE (tenant_id, id),
+    CONSTRAINT uq_fin_fa_code UNIQUE (tenant_id, legal_entity_id, asset_code),
+    CONSTRAINT ck_fin_fa_salvage CHECK (salvage_value <= acquisition_cost),
+    FOREIGN KEY (tenant_id, category_id) REFERENCES finance.asset_categories(tenant_id, id),
+    FOREIGN KEY (tenant_id, cost_center_id) REFERENCES finance.cost_centers(tenant_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS finance.asset_depreciation_schedules (
+    id                   UUID PRIMARY KEY,
+    tenant_id            UUID NOT NULL,
+    fixed_asset_id       UUID NOT NULL,
+    fiscal_period_id     UUID NOT NULL,
+    depreciation_amount  NUMERIC(18,4) NOT NULL CHECK (depreciation_amount >= 0),
+    ending_book_value    NUMERIC(18,4) NOT NULL CHECK (ending_book_value >= 0),
+    status               VARCHAR(16) NOT NULL DEFAULT 'Posted',
+    journal_entry_id     UUID,
+    posted_at_utc        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_fin_fa_depr_period UNIQUE (tenant_id, fixed_asset_id, fiscal_period_id),
+    FOREIGN KEY (tenant_id, fixed_asset_id) REFERENCES finance.fixed_assets(tenant_id, id),
+    FOREIGN KEY (tenant_id, fiscal_period_id) REFERENCES finance.fiscal_periods(tenant_id, id),
+    FOREIGN KEY (tenant_id, journal_entry_id) REFERENCES finance.journal_entries(tenant_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS finance.budgets (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL,
+    legal_entity_id UUID NOT NULL,
+    fiscal_year     INT NOT NULL,
+    code            VARCHAR(64) NOT NULL,
+    name            VARCHAR(200) NOT NULL,
+    status          VARCHAR(16) NOT NULL DEFAULT 'Draft',
+    created_by      VARCHAR(128) NOT NULL,
+    approved_by     VARCHAR(128),
+    created_at_utc  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_fin_budget_tid_id UNIQUE (tenant_id, id),
+    CONSTRAINT uq_fin_budget_code UNIQUE (tenant_id, legal_entity_id, fiscal_year, code),
+    CONSTRAINT ck_fin_budget_sod CHECK (approved_by IS NULL OR approved_by <> created_by)
+);
+
+CREATE TABLE IF NOT EXISTS finance.budget_lines (
+    id                UUID PRIMARY KEY,
+    tenant_id         UUID NOT NULL,
+    budget_id         UUID NOT NULL,
+    account_id        UUID NOT NULL,
+    cost_center_id    UUID,
+    fiscal_period_id  UUID NOT NULL,
+    branch_id         UUID,
+    budget_amount     NUMERIC(18,4) NOT NULL CHECK (budget_amount >= 0),
+    encumbered_amount NUMERIC(18,4) NOT NULL DEFAULT 0 CHECK (encumbered_amount >= 0),
+    actual_amount     NUMERIC(18,4) NOT NULL DEFAULT 0 CHECK (actual_amount >= 0),
+    FOREIGN KEY (tenant_id, budget_id) REFERENCES finance.budgets(tenant_id, id),
+    FOREIGN KEY (tenant_id, account_id) REFERENCES finance.accounts(tenant_id, id),
+    FOREIGN KEY (tenant_id, cost_center_id) REFERENCES finance.cost_centers(tenant_id, id),
+    FOREIGN KEY (tenant_id, fiscal_period_id) REFERENCES finance.fiscal_periods(tenant_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS finance.period_closing_checklists (
+    id                         UUID PRIMARY KEY,
+    tenant_id                  UUID NOT NULL,
+    legal_entity_id            UUID NOT NULL,
+    fiscal_period_id           UUID NOT NULL,
+    subledger_reconciled       BOOLEAN NOT NULL DEFAULT FALSE,
+    bank_reconciled            BOOLEAN NOT NULL DEFAULT FALSE,
+    depreciation_posted        BOOLEAN NOT NULL DEFAULT FALSE,
+    fx_revalued                BOOLEAN NOT NULL DEFAULT FALSE,
+    closing_journal_entry_id   UUID,
+    financial_statement_sha256 CHAR(64) NOT NULL,
+    closed_by                  VARCHAR(128) NOT NULL,
+    closed_at_utc              TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_fin_closing_tid_id UNIQUE (tenant_id, id),
+    CONSTRAINT uq_fin_closing_period UNIQUE (tenant_id, legal_entity_id, fiscal_period_id),
+    FOREIGN KEY (tenant_id, fiscal_period_id) REFERENCES finance.fiscal_periods(tenant_id, id),
+    FOREIGN KEY (tenant_id, closing_journal_entry_id) REFERENCES finance.journal_entries(tenant_id, id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_fin_fa_le ON finance.fixed_assets (tenant_id, legal_entity_id, status);
+CREATE INDEX IF NOT EXISTS idx_fin_budget_lines_lookup ON finance.budget_lines (tenant_id, budget_id, account_id, fiscal_period_id);
+CREATE INDEX IF NOT EXISTS idx_fin_closing_le ON finance.period_closing_checklists (tenant_id, legal_entity_id, fiscal_period_id);
+
+DO $$
+DECLARE
+    tbl TEXT;
+BEGIN
+    FOREACH tbl IN ARRAY ARRAY[
+        'asset_categories', 'fixed_assets', 'asset_depreciation_schedules',
+        'budgets', 'budget_lines', 'period_closing_checklists'
+    ]
+    LOOP
+        EXECUTE format('ALTER TABLE finance.%I ENABLE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('ALTER TABLE finance.%I FORCE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('DROP POLICY IF EXISTS rls_finance_%I_tenant ON finance.%I;', tbl, tbl);
+        EXECUTE format(
+            'CREATE POLICY rls_finance_%I_tenant ON finance.%I USING (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid);',
+            tbl, tbl
+        );
+    END LOOP;
 END $$;
 
 COMMIT;

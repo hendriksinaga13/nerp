@@ -158,6 +158,18 @@ public sealed class NerpPostgresDbContext : DbContext
     public DbSet<CashBankAccountRecord> FinanceCashBankAccounts => Set<CashBankAccountRecord>();
     public DbSet<SubledgerDocumentRecord> FinanceSubledgerDocuments => Set<SubledgerDocumentRecord>();
     public DbSet<SubledgerSettlementRecord> FinanceSubledgerSettlements => Set<SubledgerSettlementRecord>();
+    public DbSet<ExchangeRateRecord> FinanceExchangeRates => Set<ExchangeRateRecord>();
+    public DbSet<FxRevaluationRunRecord> FinanceFxRevaluationRuns => Set<FxRevaluationRunRecord>();
+    public DbSet<BankStatementRecord> FinanceBankStatements => Set<BankStatementRecord>();
+    public DbSet<BankStatementLineRecord> FinanceBankStatementLines => Set<BankStatementLineRecord>();
+    public DbSet<CashTransferRecord> FinanceCashTransfers => Set<CashTransferRecord>();
+    public DbSet<PettyCashVoucherRecord> FinancePettyCashVouchers => Set<PettyCashVoucherRecord>();
+    public DbSet<AssetCategoryRecord> FinanceAssetCategories => Set<AssetCategoryRecord>();
+    public DbSet<FixedAssetRecord> FinanceFixedAssets => Set<FixedAssetRecord>();
+    public DbSet<AssetDepreciationScheduleRecord> FinanceAssetDepreciationSchedules => Set<AssetDepreciationScheduleRecord>();
+    public DbSet<BudgetRecord> FinanceBudgets => Set<BudgetRecord>();
+    public DbSet<BudgetLineRecord> FinanceBudgetLines => Set<BudgetLineRecord>();
+    public DbSet<PeriodClosingChecklistRecord> FinancePeriodClosingChecklists => Set<PeriodClosingChecklistRecord>();
 
     // WMS (Direct Relational Tables — Wave DB-2)
     public DbSet<WarehouseBin> WmsBins => Set<WarehouseBin>();

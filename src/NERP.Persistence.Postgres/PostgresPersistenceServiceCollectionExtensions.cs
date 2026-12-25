@@ -99,6 +99,7 @@ public static class PostgresPersistenceServiceCollectionExtensions
         services.Replace(ServiceDescriptor.Singleton<IProcurementRepository, PostgresProcurementRepository>());
         services.Replace(ServiceDescriptor.Singleton<ISalesRepository, PostgresSalesRepository>());
         services.Replace(ServiceDescriptor.Singleton<IFinanceRepository, PostgresFinanceRepository>());
+        services.Replace(ServiceDescriptor.Singleton<IFinanceEnterpriseRepository, PostgresFinanceRepository>());
         services.Replace(ServiceDescriptor.Singleton<IWarehouseRepository, PostgresWarehouseRepository>());
         services.Replace(ServiceDescriptor.Singleton<IDistributionRepository, PostgresDistributionRepository>());
         services.Replace(ServiceDescriptor.Singleton<ISfaSyncRepository, PostgresSfaSyncRepository>());

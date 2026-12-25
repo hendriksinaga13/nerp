@@ -1233,6 +1233,8 @@ public sealed class FinanceGlTabViewModel : WorkspaceTabViewModel
         ReopenSelectedPeriodCommand = new RelayCommand(
             () => { if (SelectedFiscalPeriod is not null) RequestPeriodReopen(SelectedFiscalPeriod.Id); },
             () => CanReopenPeriod && SelectedFiscalPeriod is not null);
+        SaveUsdRateCommand = new AsyncRelayCommand(SaveUsdRateAsync);
+        RunDepreciationCommand = new AsyncRelayCommand(RunMonthlyDepreciationAsync);
     }
 
     public bool CanReopenPeriod { get; }
@@ -1240,6 +1242,17 @@ public sealed class FinanceGlTabViewModel : WorkspaceTabViewModel
     public ObservableCollection<LookupItemDto> LegalEntityLookups { get; } = [];
     public ObservableCollection<LookupItemDto> AccountLookups { get; } = [];
     public ObservableCollection<FiscalPeriodDto> FiscalPeriods { get; } = [];
+    public ObservableCollection<FinExchangeRateDto> ExchangeRates { get; } = [];
+    public ObservableCollection<FinBankStatementDto> BankStatements { get; } = [];
+    public ObservableCollection<FinPettyCashDto> PettyCashVouchers { get; } = [];
+    public ObservableCollection<FinFixedAssetDto> FixedAssets { get; } = [];
+    public ObservableCollection<FinBudgetDto> Budgets { get; } = [];
+    public ObservableCollection<FinClosingChecklistDto> ClosingChecklists { get; } = [];
+
+    private decimal _newUsdRate = 16_250m;
+    private string _cashFlowSummaryText = "Arus Kas (PSAK 2): Tekan F5 untuk memuat ringkasan Operating / Investing / Financing.";
+    public decimal NewUsdRate { get => _newUsdRate; set => SetProperty(ref _newUsdRate, value); }
+    public string CashFlowSummaryText { get => _cashFlowSummaryText; private set => SetProperty(ref _cashFlowSummaryText, value); }
 
     public Guid LegalEntityId { get => _legalEntityId; set => SetProperty(ref _legalEntityId, value); }
     public Guid DebitAccountId { get => _debitAccountId; set => SetProperty(ref _debitAccountId, value); }
@@ -1292,6 +1305,8 @@ public sealed class FinanceGlTabViewModel : WorkspaceTabViewModel
     public AsyncRelayCommand PostJournalCommand { get; }
     public AsyncRelayCommand LoadTrialBalanceCommand { get; }
     public RelayCommand ReopenSelectedPeriodCommand { get; }
+    public AsyncRelayCommand SaveUsdRateCommand { get; }
+    public AsyncRelayCommand RunDepreciationCommand { get; }
 
     public override void ApplyOrganizationContext(Guid? legalEntityId, Guid? branchId, Guid? warehouseId)
     {
@@ -1307,6 +1322,7 @@ public sealed class FinanceGlTabViewModel : WorkspaceTabViewModel
     {
         await LoadLookupsAsync();
         await LoadTrialBalanceAsync();
+        await RefreshEnterpriseFinanceAsync();
     }
 
     public override Task PrimarySaveAsync() => PostJournalAsync();
@@ -1454,6 +1470,61 @@ public sealed class FinanceGlTabViewModel : WorkspaceTabViewModel
             await _api.ReopenFiscalPeriodAsync(periodId, reason);
             await LoadAccountsAndPeriodsAsync();
         });
+    }
+
+    public async Task RefreshEnterpriseFinanceAsync()
+    {
+        var fxRes = await _api.ListFinanceExchangeRatesAsync();
+        if (fxRes.IsSuccess && fxRes.Value is not null)
+        {
+            ExchangeRates.Clear();
+            foreach (var r in fxRes.Value) ExchangeRates.Add(r);
+        }
+
+        if (LegalEntityId == Guid.Empty) return;
+
+        var cfRes = await _api.GetFinanceCashFlowAsync(LegalEntityId);
+        if (cfRes.IsSuccess && cfRes.Value is not null)
+        {
+            var cf = cfRes.Value;
+            CashFlowSummaryText = $"Arus Kas (PSAK 2) — Operating: {cf.OperatingCashFlow:N0} | Investing: {cf.InvestingCashFlow:N0} | Financing: {cf.FinancingCashFlow:N0} | Ending Cash: {cf.EndingCashBalance:N0}";
+        }
+
+        var bsRes = await _api.ListFinanceBankStatementsAsync(LegalEntityId);
+        if (bsRes.IsSuccess && bsRes.Value is not null) { BankStatements.Clear(); foreach (var s in bsRes.Value) BankStatements.Add(s); }
+
+        var pcRes = await _api.ListFinancePettyCashAsync(LegalEntityId);
+        if (pcRes.IsSuccess && pcRes.Value is not null) { PettyCashVouchers.Clear(); foreach (var v in pcRes.Value) PettyCashVouchers.Add(v); }
+
+        var faRes = await _api.ListFinanceFixedAssetsAsync(LegalEntityId);
+        if (faRes.IsSuccess && faRes.Value is not null) { FixedAssets.Clear(); foreach (var a in faRes.Value) FixedAssets.Add(a); }
+
+        var bgRes = await _api.ListFinanceBudgetsAsync(LegalEntityId);
+        if (bgRes.IsSuccess && bgRes.Value is not null) { Budgets.Clear(); foreach (var b in bgRes.Value) Budgets.Add(b); }
+
+        var clRes = await _api.ListFinancePeriodClosingsAsync(LegalEntityId);
+        if (clRes.IsSuccess && clRes.Value is not null) { ClosingChecklists.Clear(); foreach (var c in clRes.Value) ClosingChecklists.Add(c); }
+    }
+
+    public async Task SaveUsdRateAsync()
+    {
+        var res = await _api.UpsertFinanceExchangeRateAsync("USD", "IDR", 1, DateOnly.FromDateTime(DateTime.UtcNow), NewUsdRate);
+        if (!res.IsSuccess) { StatusMessage = res.Problem?.Detail ?? "Gagal menyimpan kurs USD/IDR."; return; }
+        await RefreshEnterpriseFinanceAsync();
+        StatusMessage = $"Kurs BI USD -> IDR ({NewUsdRate:N2}) berhasil disimpan.";
+    }
+
+    public async Task RunMonthlyDepreciationAsync()
+    {
+        if (LegalEntityId == Guid.Empty || SelectedFiscalPeriod is null)
+        {
+            StatusMessage = "Pilih Perusahaan dan Periode Fiskal terlebih dahulu.";
+            return;
+        }
+        var res = await _api.RunFinanceMonthlyDepreciationAsync(LegalEntityId, SelectedFiscalPeriod.Id);
+        if (!res.IsSuccess) { StatusMessage = res.Problem?.Detail ?? "Gagal menjalankan penyusutan bulanan."; return; }
+        await RefreshTabAsync();
+        StatusMessage = $"Penyusutan bulanan (PSAK 16) untuk periode '{SelectedFiscalPeriod.Code}' selesai diposting ke GL.";
     }
 }
 

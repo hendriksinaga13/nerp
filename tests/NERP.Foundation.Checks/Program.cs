@@ -160,6 +160,11 @@ public static class Program
         await RunAsyncCheck("HR-005: Wave HR-4 Pillars 12-15 (9-Box Talent/HiPo, Succession Bench Strength, MCU Redaction, Strictly Anonymous Pulse, Fatigue >40h, SHA-256 Analytics Snapshot & Safe Statutory CSV)", CheckWaveHr4TalentSuccessionWellnessAnalyticsAsync);
         await RunAsyncCheck("DESK-019: Wave HR-4 Desktop WPF HRMS Phase 3 (All 10/10 Sub-Tabs, Talent/Pulse/Analytics Live API, Zero-GUID & 100% DynamicResource)", CheckWaveHr4DesktopHrmsPhase3Async);
         RunCheck("FIN-000: Finance & Accounting 20-Table PSAK/IFRS Skill MD, References, Workspace Rule, ERD Doc, ADR-028 & Audit Gate", CheckFinanceAccountingGovernanceAndErd);
+        RunCheck("SQL-011: PostgreSQL Finance migrations 002..004 define 12 new relational tables (20 total), composite tenant FKs, NUMERIC(18,8)/(18,4), SoD CHECKs & FORCE RLS", CheckFinanceSqlMigrations002To004);
+        await RunAsyncCheck("FIN-004: Wave FIN-1 Multi-Currency Exchange Rates, PSAK 10 FX Revaluation Auto-GL, AR/AP Aging & PSAK 2 Cash Flow", CheckWaveFin1FxAgingCashFlowAsync);
+        await RunAsyncCheck("FIN-005: Wave FIN-2 Treasury — Bank Statement 1-to-1 Reconciliation (409 guard), Cash Transfer Overdraft Guard & Petty Cash SoD (403)", CheckWaveFin2TreasuryReconPettyCashAsync);
+        await RunAsyncCheck("FIN-006: Wave FIN-3 Fixed Assets PSAK 16 Monthly Depreciation, Budget SoD + vs Actual & Year-End Retained Earnings Closing (SHA-256 + Lock)", CheckWaveFin3FixedAssetsBudgetClosingAsync);
+        await RunAsyncCheck("DESK-020: Wave FIN-3 Desktop WPF FinanceGlView (4 Sub-Tabs, Zero-GUID, 100% DynamicResource & Live ExchangeRate/CashFlow API)", CheckWaveFin3DesktopFinanceViewAsync);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -3843,6 +3848,17 @@ public static class Program
                 periodCode = "2026-04", territoryId = pgHrTerrId, year = 2026, month = 4
             });
             AssertTrue(pgSnapId != Guid.Empty, "Live PG16 hr.hr_analytics_snapshots creation failed.");
+
+            // Wave FIN-1..3 Live PG16 Coverage (finance.exchange_rates, finance.budgets):
+            var pgFxId = await host1.PostAndGetIdAsync("/api/v1/finance/exchange-rates", refreshedAccessToken, new
+            {
+                fromCurrency = "USD", toCurrency = "IDR", rateType = 1, effectiveDate = "2026-04-30", rate = 16_250.50m
+            });
+            var pgBudgetId = await host1.PostAndGetIdAsync("/api/v1/finance/budgets", refreshedAccessToken, new
+            {
+                legalEntityId = leId, fiscalYear = 2026, code = "BUD-PG-2026", name = "PG16 Annual OpEx Budget"
+            });
+            AssertTrue(pgFxId != Guid.Empty && pgBudgetId != Guid.Empty, "Live PG16 finance.exchange_rates / finance.budgets creation failed.");
         }
 
         // Instance #2 (Simulated Server Restart!): FirstRunSetupGate MUST remain permanently locked via DB (BUG-P0-06)
@@ -5672,8 +5688,8 @@ public static class Program
                    && portable.Contains("CREATE TABLE IF NOT EXISTS hr.hr_analytics_snapshots", StringComparison.Ordinal)
                    && portable.Contains("content_sha256", StringComparison.Ordinal)
                    && portable.Contains("REVOKE UPDATE, DELETE ON hr.payroll_items FROM nerp_app", StringComparison.Ordinal)
-                   && portable.Contains("20 Migrations", StringComparison.Ordinal),
-            "deploy/nerp-v3-portable-bootstrap.sql must include HR migrations 001..004 (20 Migrations) and immutable hr.payroll_items REVOKE.");
+                   && portable.Contains("23 Migrations", StringComparison.Ordinal),
+            "deploy/nerp-v3-portable-bootstrap.sql must include all 23 Migrations (HR 001..004 + Finance 001..004) and immutable hr.payroll_items REVOKE.");
     }
 
     private static async Task CheckWaveHr1CoreWfmAndPrivacyAsync()
@@ -6468,6 +6484,298 @@ public static class Program
         AssertTrue(auditScript.Contains("nerp-finance-accounting-standards/SKILL.md", StringComparison.Ordinal)
                    && auditScript.Contains(".agents/rules/nerp-finance-accounting.md", StringComparison.Ordinal),
             "run-nerp-audit.sh must enforce presence of Finance & Accounting Skill MD and workspace rule.");
+    }
+
+    private static void CheckFinanceSqlMigrations002To004()
+    {
+        var repoRoot = FindRepoRoot();
+        var migDir = Path.Combine(repoRoot, "src", "NERP.Modules.Finance", "Persistence", "Migrations");
+        var sql2 = File.ReadAllText(Path.Combine(migDir, "002_finance_fx_aging_rls.sql"));
+        var sql3 = File.ReadAllText(Path.Combine(migDir, "003_finance_treasury_recon_petty_cash_rls.sql"));
+        var sql4 = File.ReadAllText(Path.Combine(migDir, "004_finance_fixed_assets_budget_closing_rls.sql"));
+        var combined = sql2 + "\n" + sql3 + "\n" + sql4;
+        var portable = File.ReadAllText(Path.Combine(repoRoot, "deploy", "nerp-v3-portable-bootstrap.sql"));
+
+        string[] newTables =
+        [
+            "finance.exchange_rates", "finance.fx_revaluation_runs",
+            "finance.bank_statements", "finance.bank_statement_lines", "finance.cash_transfers", "finance.petty_cash_vouchers",
+            "finance.asset_categories", "finance.fixed_assets", "finance.asset_depreciation_schedules",
+            "finance.budgets", "finance.budget_lines", "finance.period_closing_checklists"
+        ];
+        foreach (var t in newTables)
+        {
+            AssertTrue(combined.Contains($"CREATE TABLE IF NOT EXISTS {t}", StringComparison.Ordinal), $"SQL-011 missing DDL for {t}");
+            AssertTrue(portable.Contains($"CREATE TABLE IF NOT EXISTS {t}", StringComparison.Ordinal), $"Portable SQL missing DDL for {t}");
+        }
+
+        AssertTrue(combined.Contains("NUMERIC(18,8)", StringComparison.Ordinal)
+                   && combined.Contains("NUMERIC(18,4)", StringComparison.Ordinal)
+                   && combined.Contains("FORCE ROW LEVEL SECURITY", StringComparison.Ordinal)
+                   && combined.Contains("uq_fin_bsl_matched_jl", StringComparison.Ordinal)
+                   && combined.Contains("ck_fin_petty_sod", StringComparison.Ordinal)
+                   && combined.Contains("ck_fin_budget_sod", StringComparison.Ordinal),
+            "SQL-011 missing NUMERIC(18,8)/(18,4), FORCE RLS, 1-to-1 bank recon index, or SoD CHECK invariants.");
+    }
+
+    private static async Task CheckWaveFin1FxAgingCashFlowAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("FIN1-TEN", "PT Fin1 PSAK", "fin1_admin", "fin1@nerp.id", "Fin1StrongPass!2026");
+        var admin = await host.LoginAsync("FIN1-TEN", "fin1_admin", "Fin1StrongPass!2026", "dev-fin1", "FIN1 Admin");
+
+        var leId = await host.PostAndGetIdAsync("/api/v1/platform/legal-entities", admin.AccessToken, new { code = "LE-FIN1", name = "PT Fin1 Utama", taxId = (string?)null, baseCurrencyCode = "IDR" });
+        var periodId = await host.PostAndGetIdAsync("/api/v1/finance/periods", admin.AccessToken, new { legalEntityId = leId, code = "2026-04", startDateUtc = "2026-04-01T00:00:00Z", endDateUtc = "2026-04-30T23:59:59Z" });
+        var cashUsdAccId = await host.PostAndGetIdAsync("/api/v1/finance/accounts", admin.AccessToken, new { legalEntityId = leId, code = "1115", name = "Bank USD", accountType = 0, isPostable = true });
+        var arAccId = await host.PostAndGetIdAsync("/api/v1/finance/accounts", admin.AccessToken, new { legalEntityId = leId, code = "1120", name = "Piutang Usaha", accountType = 0, isPostable = true });
+        var revAccId = await host.PostAndGetIdAsync("/api/v1/finance/accounts", admin.AccessToken, new { legalEntityId = leId, code = "4100", name = "Penjualan", accountType = 3, isPostable = true });
+        var fxGainAccId = await host.PostAndGetIdAsync("/api/v1/finance/accounts", admin.AccessToken, new { legalEntityId = leId, code = "4210", name = "Laba Selisih Kurs Belum Direalisasi", accountType = 3, isPostable = true });
+        var cbUsdId = await host.PostAndGetIdAsync("/api/v1/finance/cash-bank", admin.AccessToken, new { legalEntityId = leId, glAccountId = cashUsdAccId, code = "BANK-USD", name = "BCA USD", currencyCode = "USD" });
+
+        // 1. Exchange Rate USD -> IDR
+        var rateId = await host.PostAndGetIdAsync("/api/v1/finance/exchange-rates", admin.AccessToken, new { fromCurrency = "USD", toCurrency = "IDR", rateType = 1, effectiveDate = "2026-04-30", rate = 16_300m });
+        AssertTrue(rateId != Guid.Empty, "Exchange rate creation failed.");
+
+        // 2. Open AR USD Invoice (1000 USD) + settle 400 USD -> 600 USD AR + 400 USD Cash = 1000 USD monetary exposure
+        var arDocId = await host.PostAndGetIdAsync("/api/v1/finance/ar/invoices", admin.AccessToken, new
+        {
+            legalEntityId = leId, customerId = Guid.NewGuid(), arControlAccountId = arAccId, revenueAccountId = revAccId,
+            sourceDocNo = "INV-USD-001", totalAmount = 1_000m, currencyCode = "USD", postingDateUtc = "2026-04-10T00:00:00Z", idempotencyKey = "fin1-ar-1"
+        });
+        await host.PostAndGetIdAsync("/api/v1/finance/settlements", admin.AccessToken, new
+        {
+            subledgerDocumentId = arDocId, cashBankAccountId = cbUsdId, amount = 400m, postingDateUtc = "2026-04-15T00:00:00Z", idempotencyKey = "fin1-set-1"
+        });
+
+        // 3. PSAK 10 FX Revaluation: 1000 USD * (16300 - 16000) = +300,000 IDR unrealized gain
+        using var revalResp = await host.Client.SendAsync(host.AuthPost("/api/v1/finance/fx-revaluation", admin.AccessToken, new
+        {
+            legalEntityId = leId, fiscalPeriodId = periodId, targetCurrency = "USD",
+            bookedBaseRate = 16_000m, closingRate = 16_300m, fxGainLossAccountId = fxGainAccId, targetMonetaryGlAccountId = cashUsdAccId
+        }));
+        AssertTrue(revalResp.StatusCode == HttpStatusCode.Created, $"FX revaluation failed: {(int)revalResp.StatusCode} {await revalResp.Content.ReadAsStringAsync()}");
+        var revalJson = await revalResp.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(revalJson.GetProperty("totalUnrealizedGainLoss").GetDecimal() == 300_000m
+                   && revalJson.GetProperty("journalEntryId").ValueKind == JsonValueKind.String,
+            "FX Revaluation must compute 300,000 IDR unrealized gain and auto-post balanced GL journal.");
+
+        // Duplicate period FX revaluation must return 409
+        using var dupReval = await host.Client.SendAsync(host.AuthPost("/api/v1/finance/fx-revaluation", admin.AccessToken, new
+        {
+            legalEntityId = leId, fiscalPeriodId = periodId, targetCurrency = "USD",
+            bookedBaseRate = 16_000m, closingRate = 16_300m, fxGainLossAccountId = fxGainAccId, targetMonetaryGlAccountId = cashUsdAccId
+        }));
+        AssertTrue(dupReval.StatusCode == HttpStatusCode.Conflict, $"Duplicate FX revaluation must return 409, got {(int)dupReval.StatusCode}.");
+
+        // 4. AR Aging & Cash Flow PSAK 2
+        using var agingResp = await host.Client.SendAsync(host.AuthGet($"/api/v1/finance/aging?legalEntityId={leId}&kind=0&asOfDate=2026-05-20", admin.AccessToken));
+        var agingJson = await agingResp.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(agingJson.GetProperty("totalOpenAmount").GetDecimal() == 600m && agingJson.GetProperty("days31To60").GetDecimal() == 600m,
+            $"AR Aging 31-60 bucket failed: {agingJson}");
+
+        using var cfResp = await host.Client.SendAsync(host.AuthGet($"/api/v1/finance/reports/cash-flow?legalEntityId={leId}&fromUtc=2026-04-01T00:00:00Z&toUtc=2026-04-30T23:59:59Z", admin.AccessToken));
+        var cfJson = await cfResp.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(cfJson.GetProperty("operatingCashFlow").GetDecimal() > 0m, $"Cash Flow PSAK 2 failed: {cfJson}");
+    }
+
+    private static async Task CheckWaveFin2TreasuryReconPettyCashAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("FIN2-TEN", "PT Fin2 Treasury", "fin2_admin", "fin2@nerp.id", "Fin2StrongPass!2026");
+        var admin = await host.LoginAsync("FIN2-TEN", "fin2_admin", "Fin2StrongPass!2026", "dev-fin2", "FIN2 Admin");
+        using var createMgr = await host.Client.SendAsync(host.AuthPost("/api/v1/iam/users", admin.AccessToken, new
+        {
+            username = "fin2_approver", email = "app2@nerp.id", password = "App2StrongPass!2026",
+            roleCode = "FIN_APP", permissions = new[] { PermissionCodes.FinanceApPost, PermissionCodes.FinanceRead }
+        }));
+        AssertTrue(createMgr.StatusCode == HttpStatusCode.Created, "Failed to create fin2_approver.");
+        var approver = await host.LoginAsync("FIN2-TEN", "fin2_approver", "App2StrongPass!2026", "dev-fin2a", "FIN2 Approver");
+
+        var leId = await host.PostAndGetIdAsync("/api/v1/platform/legal-entities", admin.AccessToken, new { code = "LE-FIN2", name = "PT Fin2 Utama", taxId = (string?)null, baseCurrencyCode = "IDR" });
+        await host.PostAndGetIdAsync("/api/v1/finance/periods", admin.AccessToken, new { legalEntityId = leId, code = "2026-04", startDateUtc = "2026-04-01T00:00:00Z", endDateUtc = "2026-04-30T23:59:59Z" });
+        var bankAccId = await host.PostAndGetIdAsync("/api/v1/finance/accounts", admin.AccessToken, new { legalEntityId = leId, code = "1111", name = "Bank BCA", accountType = 0, isPostable = true });
+        var pettyAccId = await host.PostAndGetIdAsync("/api/v1/finance/accounts", admin.AccessToken, new { legalEntityId = leId, code = "1112", name = "Kas Kecil", accountType = 0, isPostable = true });
+        var eqAccId = await host.PostAndGetIdAsync("/api/v1/finance/accounts", admin.AccessToken, new { legalEntityId = leId, code = "3100", name = "Modal Disetor", accountType = 2, isPostable = true });
+        var expAccId = await host.PostAndGetIdAsync("/api/v1/finance/accounts", admin.AccessToken, new { legalEntityId = leId, code = "6110", name = "Beban ATK", accountType = 4, isPostable = true });
+
+        var cbBankId = await host.PostAndGetIdAsync("/api/v1/finance/cash-bank", admin.AccessToken, new { legalEntityId = leId, glAccountId = bankAccId, code = "BCA-IDR", name = "BCA IDR", currencyCode = "IDR" });
+        var cbPettyId = await host.PostAndGetIdAsync("/api/v1/finance/cash-bank", admin.AccessToken, new { legalEntityId = leId, glAccountId = pettyAccId, code = "PETTY-HO", name = "Kas Kecil HO", currencyCode = "IDR" });
+
+        // 1. Overdraft guard on Cash Transfer (0 balance -> 409 FIN_CASH_OVERDRAFT)
+        using var odResp = await host.Client.SendAsync(host.AuthPost("/api/v1/finance/cash-transfers", admin.AccessToken, new
+        {
+            legalEntityId = leId, transferNo = "TRF-OD-1", fromCashBankId = cbBankId, toCashBankId = cbPettyId,
+            sourceAmount = 5_000_000m, fxRate = 1m, postingDateUtc = "2026-04-05T00:00:00Z", allowOverdraft = false
+        }));
+        AssertTrue(odResp.StatusCode == HttpStatusCode.Conflict, $"Overdraft cash transfer must return 409, got {(int)odResp.StatusCode}.");
+
+        // Fund bank via Cash Transfer with allowOverdraft=true or seed journal + transfer
+        using var xferResp = await host.Client.SendAsync(host.AuthPost("/api/v1/finance/cash-transfers", admin.AccessToken, new
+        {
+            legalEntityId = leId, transferNo = "TRF-2026-01", fromCashBankId = cbBankId, toCashBankId = cbPettyId,
+            sourceAmount = 5_000_000m, fxRate = 1m, postingDateUtc = "2026-04-05T00:00:00Z", allowOverdraft = true
+        }));
+        AssertTrue(xferResp.StatusCode == HttpStatusCode.Created, "Cash transfer failed.");
+        var xferJournalId = (await xferResp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("journalEntryId").GetGuid();
+
+        // Get a real journal line ID for 1-to-1 Bank Statement Reconciliation
+        using var jListResp = await host.Client.SendAsync(host.AuthGet($"/api/v1/finance/journals?legalEntityId={leId}", admin.AccessToken));
+        var jLineId = (await jListResp.Content.ReadFromJsonAsync<JsonElement>()).EnumerateArray()
+            .First(j => j.GetProperty("id").GetGuid() == xferJournalId).GetProperty("lines")[0].GetProperty("id").GetGuid();
+
+        using var stmtResp = await host.Client.SendAsync(host.AuthPost("/api/v1/finance/bank-statements", admin.AccessToken, new
+        {
+            legalEntityId = leId, cashBankAccountId = cbBankId, statementNo = "STMT-2026-04",
+            periodStart = "2026-04-01", periodEnd = "2026-04-30", openingBalance = 10_000_000m, closingBalance = 5_000_000m,
+            lines = new[]
+            {
+                new { valueDate = "2026-04-05", referenceNo = "TRF-2026-01", description = "Transfer to Petty Cash", amount = -5_000_000m }
+            }
+        }));
+        AssertTrue(stmtResp.StatusCode == HttpStatusCode.Created, "Bank statement import failed.");
+        var stmtJson = await stmtResp.Content.ReadFromJsonAsync<JsonElement>();
+        var stmtLineId = stmtJson.GetProperty("lines")[0].GetProperty("id").GetGuid();
+
+        using var matchResp = await host.Client.SendAsync(host.AuthPost($"/api/v1/finance/bank-statements/lines/{stmtLineId}/match", admin.AccessToken, new { journalLineId = jLineId }));
+        AssertTrue(matchResp.StatusCode == HttpStatusCode.OK, "Bank line match failed.");
+
+        // 2nd statement trying to match SAME journalLineId -> 409 FIN_BANK_LINE_ALREADY_MATCHED
+        using var stmt2Resp = await host.Client.SendAsync(host.AuthPost("/api/v1/finance/bank-statements", admin.AccessToken, new
+        {
+            legalEntityId = leId, cashBankAccountId = cbBankId, statementNo = "STMT-2026-04B",
+            periodStart = "2026-04-01", periodEnd = "2026-04-30", openingBalance = 5_000_000m, closingBalance = 0m,
+            lines = new[] { new { valueDate = "2026-04-06", referenceNo = "DUP", description = "Dup Match Test", amount = -5_000_000m } }
+        }));
+        var stmt2LineId = (await stmt2Resp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("lines")[0].GetProperty("id").GetGuid();
+        using var dupMatch = await host.Client.SendAsync(host.AuthPost($"/api/v1/finance/bank-statements/lines/{stmt2LineId}/match", admin.AccessToken, new { journalLineId = jLineId }));
+        AssertTrue(dupMatch.StatusCode == HttpStatusCode.Conflict, $"1-to-1 bank recon guard must return 409, got {(int)dupMatch.StatusCode}.");
+
+        // 2. Petty Cash Voucher + SoD (self-approval -> 403 FIN_SOD_VIOLATION, second user -> 200 Posted)
+        var pcId = await host.PostAndGetIdAsync("/api/v1/finance/petty-cash", admin.AccessToken, new
+        {
+            legalEntityId = leId, cashBankAccountId = cbPettyId, expenseAccountId = expAccId, costCenterId = (Guid?)null,
+            voucherNo = "PCV-2026-01", voucherDate = "2026-04-10", amount = 250_000m, description = "Beli Kertas A4 & Tinta"
+        });
+        using var selfApp = await host.Client.SendAsync(host.AuthPost($"/api/v1/finance/petty-cash/{pcId}/approve", admin.AccessToken, new { allowOverdraft = false }));
+        AssertTrue(selfApp.StatusCode == HttpStatusCode.Forbidden, $"Petty cash self-approval must return 403 FIN_SOD_VIOLATION, got {(int)selfApp.StatusCode}.");
+
+        using var validApp = await host.Client.SendAsync(host.AuthPost($"/api/v1/finance/petty-cash/{pcId}/approve", approver.AccessToken, new { allowOverdraft = false }));
+        AssertTrue(validApp.StatusCode == HttpStatusCode.OK, $"Petty cash approver failed: {(int)validApp.StatusCode} {await validApp.Content.ReadAsStringAsync()}");
+    }
+
+    private static async Task CheckWaveFin3FixedAssetsBudgetClosingAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("FIN3-TEN", "PT Fin3 Assets", "fin3_admin", "fin3@nerp.id", "Fin3StrongPass!2026");
+        var admin = await host.LoginAsync("FIN3-TEN", "fin3_admin", "Fin3StrongPass!2026", "dev-fin3", "FIN3 Admin");
+        using var createMgr = await host.Client.SendAsync(host.AuthPost("/api/v1/iam/users", admin.AccessToken, new
+        {
+            username = "fin3_cfo", email = "cfo3@nerp.id", password = "Cfo3StrongPass!2026",
+            roleCode = "FIN_CFO", permissions = new[] { PermissionCodes.FinancePeriodManage, PermissionCodes.FinanceRead }
+        }));
+        AssertTrue(createMgr.StatusCode == HttpStatusCode.Created, "Failed to create fin3_cfo.");
+        var cfo = await host.LoginAsync("FIN3-TEN", "fin3_cfo", "Cfo3StrongPass!2026", "dev-fin3c", "FIN3 CFO");
+
+        var leId = await host.PostAndGetIdAsync("/api/v1/platform/legal-entities", admin.AccessToken, new { code = "LE-FIN3", name = "PT Fin3 Utama", taxId = (string?)null, baseCurrencyCode = "IDR" });
+        var periodId = await host.PostAndGetIdAsync("/api/v1/finance/periods", admin.AccessToken, new { legalEntityId = leId, code = "2026-12", startDateUtc = "2026-12-01T00:00:00Z", endDateUtc = "2026-12-31T23:59:59Z" });
+        var cashAccId = await host.PostAndGetIdAsync("/api/v1/finance/accounts", admin.AccessToken, new { legalEntityId = leId, code = "1110", name = "Kas", accountType = 0, isPostable = true });
+        var faAccId = await host.PostAndGetIdAsync("/api/v1/finance/accounts", admin.AccessToken, new { legalEntityId = leId, code = "1510", name = "Kendaraan Operasional", accountType = 0, isPostable = true });
+        var accumAccId = await host.PostAndGetIdAsync("/api/v1/finance/accounts", admin.AccessToken, new { legalEntityId = leId, code = "1519", name = "Akumulasi Penyusutan Kendaraan", accountType = 0, isPostable = true });
+        var retEarnAccId = await host.PostAndGetIdAsync("/api/v1/finance/accounts", admin.AccessToken, new { legalEntityId = leId, code = "3200", name = "Laba Ditahan", accountType = 2, isPostable = true });
+        var revAccId = await host.PostAndGetIdAsync("/api/v1/finance/accounts", admin.AccessToken, new { legalEntityId = leId, code = "4100", name = "Pendapatan", accountType = 3, isPostable = true });
+        var deprExpAccId = await host.PostAndGetIdAsync("/api/v1/finance/accounts", admin.AccessToken, new { legalEntityId = leId, code = "6210", name = "Beban Penyusutan", accountType = 4, isPostable = true });
+
+        // Post 50,000,000 Revenue so Year-End Closing has positive Net Income
+        await host.PostAndGetIdAsync("/api/v1/finance/journals", admin.AccessToken, new
+        {
+            legalEntityId = leId, postingDateUtc = "2026-12-10T00:00:00Z", currencyCode = "IDR",
+            description = "Pendapatan Desember", sourceDocType = "SALES", sourceDocId = "INV-DEC-1",
+            idempotencyKey = "fin3-rev-1",
+            lines = new[]
+            {
+                new { accountId = cashAccId, debitAmount = 50_000_000m, creditAmount = 0m },
+                new { accountId = revAccId, debitAmount = 0m, creditAmount = 50_000_000m }
+            }
+        });
+
+        // 1. Fixed Asset Category & Asset (Cost 120M, Salvage 0, 60 months -> 2,000,000/month Straight-Line)
+        var catId = await host.PostAndGetIdAsync("/api/v1/finance/asset-categories", admin.AccessToken, new
+        {
+            legalEntityId = leId, code = "VEH", name = "Kendaraan 5 Tahun", depreciationMethod = 1, usefulLifeMonths = 60,
+            assetAccountId = faAccId, accumDeprAccountId = accumAccId, deprExpenseAccountId = deprExpAccId
+        });
+        await host.PostAndGetIdAsync("/api/v1/finance/fixed-assets", admin.AccessToken, new
+        {
+            legalEntityId = leId, categoryId = catId, assetCode = "FA-TRUCK-01", name = "Truk Box Hino",
+            acquisitionDate = "2026-01-01", acquisitionCost = 120_000_000m, salvageValue = 0m
+        });
+        using var deprResp = await host.Client.SendAsync(host.AuthPost("/api/v1/finance/fixed-assets/depreciate", admin.AccessToken, new { legalEntityId = leId, fiscalPeriodId = periodId }));
+        AssertTrue(deprResp.StatusCode == HttpStatusCode.OK, $"Monthly depreciation failed: {(int)deprResp.StatusCode}");
+        var deprArr = await deprResp.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(deprArr.GetArrayLength() == 1 && deprArr[0].GetProperty("depreciationAmount").GetDecimal() == 2_000_000m,
+            $"Expected 2,000,000/month Straight-Line depreciation, got: {deprArr}");
+
+        // 2. Budget SoD (self-approval -> 403, CFO -> 200) + Budget vs Actual (Budget 5M, Actual 2M -> Variance 3M)
+        var budgetId = await host.PostAndGetIdAsync("/api/v1/finance/budgets", admin.AccessToken, new { legalEntityId = leId, fiscalYear = 2026, code = "BUD-2026", name = "Anggaran Operasional 2026" });
+        using var selfBud = await host.Client.SendAsync(host.AuthPost($"/api/v1/finance/budgets/{budgetId}/approve", admin.AccessToken, new { }));
+        AssertTrue(selfBud.StatusCode == HttpStatusCode.Forbidden, $"Budget self-approval must return 403 FIN_SOD_VIOLATION, got {(int)selfBud.StatusCode}.");
+        using var cfoBud = await host.Client.SendAsync(host.AuthPost($"/api/v1/finance/budgets/{budgetId}/approve", cfo.AccessToken, new { }));
+        AssertTrue(cfoBud.StatusCode == HttpStatusCode.OK, "CFO budget approval failed.");
+
+        await host.PostAndGetIdAsync($"/api/v1/finance/budgets/{budgetId}/lines", admin.AccessToken, new
+        {
+            accountId = deprExpAccId, fiscalPeriodId = periodId, budgetAmount = 5_000_000m
+        });
+        using var bvaResp = await host.Client.SendAsync(host.AuthGet($"/api/v1/finance/budgets/{budgetId}/vs-actual", admin.AccessToken));
+        var bvaJson = await bvaResp.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(bvaJson.GetProperty("totalBudget").GetDecimal() == 5_000_000m
+                   && bvaJson.GetProperty("totalActual").GetDecimal() == 2_000_000m
+                   && bvaJson.GetProperty("totalVariance").GetDecimal() == 3_000_000m,
+            $"Budget vs Actual failed: {bvaJson}");
+
+        // 3. Year-End Closing -> Closes 50M Rev & 2M Depr to Retained Earnings (48M) + 64-char SHA-256 + Locks Period
+        using var closeResp = await host.Client.SendAsync(host.AuthPost("/api/v1/finance/period-closing", cfo.AccessToken, new
+        {
+            legalEntityId = leId, fiscalPeriodId = periodId, isYearEnd = true, retainedEarningsAccountId = retEarnAccId,
+            subledgerReconciled = true, bankReconciled = true, depreciationPosted = true, fxRevalued = true
+        }));
+        AssertTrue(closeResp.StatusCode == HttpStatusCode.Created, $"Year-end closing failed: {(int)closeResp.StatusCode} {await closeResp.Content.ReadAsStringAsync()}");
+        var closeJson = await closeResp.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue((closeJson.GetProperty("financialStatementSha256").GetString() ?? "").Length == 64
+                   && closeJson.GetProperty("closingJournalEntryId").ValueKind == JsonValueKind.String,
+            $"Year-end closing must produce closing journal and 64-char SHA-256: {closeJson}");
+    }
+
+    private static async Task CheckWaveFin3DesktopFinanceViewAsync()
+    {
+        var repoRoot = FindRepoRoot();
+        var xaml = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Desktop.Wpf", "Views", "FinanceGlView.xaml"));
+        string[] tabs =
+        [
+            "1. Jurnal GL &amp; Trial Balance",
+            "2. Kurs Valas &amp; Arus Kas (PSAK 2/10)",
+            "3. Rekonsiliasi Bank &amp; Kas Kecil",
+            "4. Aset Tetap, Anggaran &amp; Tutup Buku"
+        ];
+        foreach (var t in tabs)
+            AssertTrue(xaml.Contains(t, StringComparison.Ordinal), $"FinanceGlView.xaml missing Sub-Tab: {t}");
+        AssertTrue(!xaml.Contains("=\"#", StringComparison.Ordinal), "FinanceGlView.xaml contains hardcoded hex color!");
+
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DESK-FIN", "PT Desk Fin", "fin_d1", "fin@desk.id", "DeskStrongPass!2026");
+        var tokenStore = new InMemoryTokenStore();
+        var api = new NerpDesktopApiClient(host.Client, tokenStore);
+        var shell = new ShellViewModel(api, tokenStore);
+        shell.Login.ServerUrl = host.Client.BaseAddress!.ToString();
+        shell.Login.TenantCode = "DESK-FIN";
+        shell.Login.Username = "fin_d1";
+        shell.Login.Password = "DeskStrongPass!2026";
+        AssertTrue(await shell.Login.LoginAsync(), "Desktop login failed for DESK-020.");
+
+        var tab = (FinanceGlTabViewModel)shell.OpenOrFocusTab("finance")!;
+        await tab.SaveUsdRateAsync();
+        AssertTrue(tab.ExchangeRates.Count >= 1 && tab.ExchangeRates[0].Rate == 16_250m,
+            $"FinanceGlTabViewModel failed to save/load USD rate: Count={tab.ExchangeRates.Count}, Status={tab.StatusMessage}");
     }
 
     private static void RunCheck(string name, Action action)

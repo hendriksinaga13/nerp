@@ -117,7 +117,9 @@ public static class Program
         builder.Services.AddSingleton<SalesService>();
 
         builder.Services.AddSingleton<IFinanceRepository, InMemoryFinanceRepository>();
+        builder.Services.AddSingleton<IFinanceEnterpriseRepository, InMemoryFinanceEnterpriseRepository>();
         builder.Services.AddSingleton<FinanceService>();
+        builder.Services.AddSingleton<FinanceEnterpriseService>();
 
         builder.Services.AddSingleton<IWarehouseRepository, InMemoryWarehouseRepository>();
         builder.Services.AddSingleton<WarehouseService>();
@@ -332,6 +334,7 @@ public static class Program
         v1.MapPhase5ProcurementEndpoints();
         v1.MapPhase6SalesEndpoints();
         v1.MapPhase7FinanceEndpoints();
+        v1.MapFinanceEnterpriseEndpoints();
         v1.MapPhase8WmsDistributionEndpoints();
         v1.MapPhase9SfaSyncEndpoints();
         v1.MapPhase10Endpoints();
