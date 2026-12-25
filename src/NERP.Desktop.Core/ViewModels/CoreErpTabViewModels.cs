@@ -1172,6 +1172,7 @@ public sealed class SalesO2cTabViewModel : WorkspaceTabViewModel
     private bool _isLoading;
     private string _statusMessage = "Siap membuat Sales Order.";
     private string _lastPrintPreview = string.Empty;
+    private string _commercialEvalSummary = "Orkestrasi V3: Pilih Perusahaan, Cabang, Produk, & Qty lalu klik Evaluasi Harga+Promo+PPN V3.";
 
     public SalesO2cTabViewModel(NerpDesktopApiClient api, bool canOverrideCredit, SensitiveActionModalState reasonModal)
         : base("sales", "Sales (O2C)")
@@ -1180,6 +1181,7 @@ public sealed class SalesO2cTabViewModel : WorkspaceTabViewModel
         _reasonModal = reasonModal;
         CanOverrideCredit = canOverrideCredit;
         CreateOrderCommand = new AsyncRelayCommand(() => CreateOrderAsync());
+        EvaluateCommercialCartCommand = new AsyncRelayCommand(() => EvaluateCommercialCartV3Async());
         RefreshCommand = new AsyncRelayCommand(RefreshTabAsync);
         PreviewSelectedInvoiceCommand = new RelayCommand(PreviewSelectedOrderInvoice, () => SelectedOrder is not null);
         ReleaseCreditHoldCommand = new RelayCommand(() => { if (SelectedOrder is not null) RequestCreditOverride(SelectedOrder.Id); }, () => CanOverrideCredit && SelectedOrder is not null);
@@ -1238,6 +1240,7 @@ public sealed class SalesO2cTabViewModel : WorkspaceTabViewModel
     public bool IsLoading { get => _isLoading; private set => SetProperty(ref _isLoading, value); }
     public string StatusMessage { get => _statusMessage; private set => SetProperty(ref _statusMessage, value); }
     public string LastPrintPreview { get => _lastPrintPreview; private set => SetProperty(ref _lastPrintPreview, value); }
+    public string CommercialEvalSummary { get => _commercialEvalSummary; private set => SetProperty(ref _commercialEvalSummary, value); }
 
     public SalesOrderSummaryDto? SelectedOrder
     {
@@ -1253,9 +1256,46 @@ public sealed class SalesO2cTabViewModel : WorkspaceTabViewModel
     }
 
     public AsyncRelayCommand CreateOrderCommand { get; }
+    public AsyncRelayCommand EvaluateCommercialCartCommand { get; }
     public AsyncRelayCommand RefreshCommand { get; }
     public RelayCommand PreviewSelectedInvoiceCommand { get; }
     public RelayCommand ReleaseCreditHoldCommand { get; }
+
+    public async Task<bool> EvaluateCommercialCartV3Async()
+    {
+        if (LegalEntityId == Guid.Empty || BranchId == Guid.Empty || ProductId == Guid.Empty || Quantity <= 0m)
+        {
+            CommercialEvalSummary = "Validasi: Pilih Perusahaan, Cabang, Produk, dan Qty (>0) untuk evaluasi V3.";
+            return false;
+        }
+
+        var prodRes = await _api.ListProductsAsync();
+        var prod = prodRes.IsSuccess ? prodRes.Value?.FirstOrDefault(p => p.Id == ProductId) : null;
+        var uomId = prod?.BaseUomId ?? Guid.Empty;
+        if (uomId == Guid.Empty)
+        {
+            var uomsRes = await _api.ListUomsAsync();
+            uomId = uomsRes.IsSuccess ? uomsRes.Value?.FirstOrDefault()?.Id ?? Guid.Empty : Guid.Empty;
+        }
+        if (uomId == Guid.Empty)
+        {
+            CommercialEvalSummary = "Satuan (UOM) produk belum tersedia.";
+            return false;
+        }
+
+        var eval = await _api.EvaluateSalesCartV3Async(LegalEntityId, BranchId, CustomerId == Guid.Empty ? null : CustomerId, ProductId, uomId, Quantity);
+        if (!eval.IsSuccess || eval.Value is null)
+        {
+            CommercialEvalSummary = eval.Problem?.Detail ?? "Evaluasi Harga+Promo+PPN V3 gagal.";
+            StatusMessage = CommercialEvalSummary;
+            return false;
+        }
+
+        var r = eval.Value;
+        CommercialEvalSummary = $"[SPI-V3 Rev {r.CartRevision}] Gross: {r.CurrencyCode} {r.GrossSubtotal:N0} | Promo: -{r.TotalDiscount:N0} | DPP: {r.TaxableBase:N0} | PPN: +{r.TotalTax:N0} | Net Payable: {r.CurrencyCode} {r.NetPayable:N0} | Bonus: {r.TotalBonusQty:N0}";
+        StatusMessage = CommercialEvalSummary;
+        return true;
+    }
 
     public override void ApplyOrganizationContext(Guid? legalEntityId, Guid? branchId, Guid? warehouseId)
     {

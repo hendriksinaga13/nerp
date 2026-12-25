@@ -12,6 +12,9 @@ public sealed record AddSalesCartLineApiRequest(Guid ProductId, Guid UomId, deci
 public sealed record UpdateSalesCartLineQtyApiRequest(decimal Quantity);
 public sealed record SubmitSalesCartApiRequest(int ExpectedRevision, string IdempotencyKey, string DocumentType = "SALES_ORDER", Guid? DocumentId = null);
 public sealed record LockSalesSnapshotApiRequest(string TargetStatus = "Confirmed");
+public sealed record RequestSalesOverrideApiRequest(int LineNo, string OverrideType, decimal RequestedAmount, string ReasonCode, string? Comment = null);
+public sealed record ReviewSalesOverrideApiRequest(bool Approve);
+public sealed record CreateSalesReturnLinkApiRequest(Guid OriginalSnapshotId, int OriginalLineNo, Guid? ReturnDocumentId, decimal ReturnedQty);
 
 public static class SalesCommercialEndpoints
 {
@@ -84,6 +87,39 @@ public static class SalesCommercialEndpoints
                 await AuditAsync(http, p, platform, "sales.commercial_snapshot.locked", "SalesCommercialSnapshot", snapshotId.ToString(), new { snapshotId, res.Value!.DocumentStatus, res.Value.LockedAtUtc }, ct);
                 return Results.Ok(res.Value);
             }));
+
+        // Wave SPI-5: Governed Override (Maker-Checker SoD + Mandatory Recalculation) & Return Lineage
+        snaps.MapPost("/{snapshotId:guid}/overrides", async (HttpContext http, Guid snapshotId, RequestSalesOverrideApiRequest req, SalesCommercialOrchestrationService svc, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.SalesOrderWrite, async p =>
+            {
+                var res = await svc.RequestCommercialOverrideAsync(p.TenantId, snapshotId, req.LineNo, req.OverrideType, req.RequestedAmount, req.ReasonCode, req.Comment, p.Username, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "sales.commercial_override.requested", "SalesCommercialOverride", res.Value!.Id.ToString(), res.Value, ct);
+                return Results.Created($"/api/v1/sales/commercial-overrides/{res.Value.Id}", res.Value);
+            }));
+
+        v1.MapPost("/sales/commercial-overrides/{overrideId:guid}/review", async (HttpContext http, Guid overrideId, ReviewSalesOverrideApiRequest req, SalesCommercialOrchestrationService svc, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.SalesDiscountApprove, async p =>
+            {
+                var res = await svc.ReviewCommercialOverrideAsync(p.TenantId, overrideId, req.Approve, p.Username, http.TraceIdentifier, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, req.Approve ? "sales.commercial_override.approved" : "sales.commercial_override.rejected", "SalesCommercialOverride", overrideId.ToString(), res.Value.Override, ct);
+                return Results.Ok(new { overrideRecord = res.Value.Override, updatedSnapshot = res.Value.UpdatedSnapshot });
+            }));
+
+        v1.MapPost("/sales/commercial-returns", async (HttpContext http, CreateSalesReturnLinkApiRequest req, SalesCommercialOrchestrationService svc, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.SalesReturnPost, async p =>
+            {
+                var retDocId = req.ReturnDocumentId ?? Guid.NewGuid();
+                var res = await svc.CreateCommercialReturnLinkAsync(p.TenantId, req.OriginalSnapshotId, req.OriginalLineNo, retDocId, req.ReturnedQty, p.Username, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "sales.commercial_return.linked", "SalesReturnCommercialLink", res.Value!.Id.ToString(), res.Value, ct);
+                return Results.Created($"/api/v1/sales/commercial-snapshots/{req.OriginalSnapshotId}/returns/{res.Value.Id}", res.Value);
+            }));
+
+        snaps.MapGet("/{snapshotId:guid}/returns", async (HttpContext http, Guid snapshotId, SalesCommercialOrchestrationService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.SalesRead, async p =>
+                Results.Ok(await svc.ListReturnLinksAsync(p.TenantId, snapshotId, ct))));
     }
 
     private static async Task<IResult> WithAuthAsync(HttpContext http, string permission, Func<AuthenticatedPrincipal, Task<IResult>> action)
