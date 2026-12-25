@@ -293,6 +293,22 @@ public sealed class NerpPostgresDbContext : DbContext
     public DbSet<NERP.Modules.Pricing.Domain.OfflinePackageAssignmentRecord> PricingOfflinePackageAssignments => Set<NERP.Modules.Pricing.Domain.OfflinePackageAssignmentRecord>();
     public DbSet<NERP.Modules.Pricing.Domain.PricingRuleCompatibilityRecord> PricingRuleCompatibilities => Set<NERP.Modules.Pricing.Domain.PricingRuleCompatibilityRecord>();
 
+    // Discount & Promotion Engine V3 (Dedicated Schema promotion.* — 14 Relational Tables — ADR-032)
+    public DbSet<NERP.Modules.Promotion.Domain.PromotionCampaignRecord> PromoCampaigns => Set<NERP.Modules.Promotion.Domain.PromotionCampaignRecord>();
+    public DbSet<NERP.Modules.Promotion.Domain.PromotionHeaderRecord> PromoHeaders => Set<NERP.Modules.Promotion.Domain.PromotionHeaderRecord>();
+    public DbSet<NERP.Modules.Promotion.Domain.PromotionVersionRecord> PromoVersions => Set<NERP.Modules.Promotion.Domain.PromotionVersionRecord>();
+    public DbSet<NERP.Modules.Promotion.Domain.PromotionRuleRecord> PromoRules => Set<NERP.Modules.Promotion.Domain.PromotionRuleRecord>();
+    public DbSet<NERP.Modules.Promotion.Domain.PromotionTargetRecord> PromoTargets => Set<NERP.Modules.Promotion.Domain.PromotionTargetRecord>();
+    public DbSet<NERP.Modules.Promotion.Domain.PromotionBenefitRecord> PromoBenefits => Set<NERP.Modules.Promotion.Domain.PromotionBenefitRecord>();
+    public DbSet<NERP.Modules.Promotion.Domain.PromotionApprovalRecord> PromoApprovals => Set<NERP.Modules.Promotion.Domain.PromotionApprovalRecord>();
+    public DbSet<NERP.Modules.Promotion.Domain.PromotionBudgetRecord> PromoBudgets => Set<NERP.Modules.Promotion.Domain.PromotionBudgetRecord>();
+    public DbSet<NERP.Modules.Promotion.Domain.PromotionUsageReservationRecord> PromoUsageReservations => Set<NERP.Modules.Promotion.Domain.PromotionUsageReservationRecord>();
+    public DbSet<NERP.Modules.Promotion.Domain.PromotionEvaluationRecord> PromoEvaluations => Set<NERP.Modules.Promotion.Domain.PromotionEvaluationRecord>();
+    public DbSet<NERP.Modules.Promotion.Domain.PromotionAllocationRecord> PromoAllocations => Set<NERP.Modules.Promotion.Domain.PromotionAllocationRecord>();
+    public DbSet<NERP.Modules.Promotion.Domain.PromotionOfflinePackageRecord> PromoOfflinePackages => Set<NERP.Modules.Promotion.Domain.PromotionOfflinePackageRecord>();
+    public DbSet<NERP.Modules.Promotion.Domain.PromotionOfflineAssignmentRecord> PromoOfflineAssignments => Set<NERP.Modules.Promotion.Domain.PromotionOfflineAssignmentRecord>();
+    public DbSet<NERP.Modules.Promotion.Domain.PromotionRuleCompatibilityRecord> PromoRuleCompatibilities => Set<NERP.Modules.Promotion.Domain.PromotionRuleCompatibilityRecord>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(NerpPostgresDbContext).Assembly);

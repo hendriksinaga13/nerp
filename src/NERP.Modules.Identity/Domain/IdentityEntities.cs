@@ -111,6 +111,15 @@ public static class PermissionCodes
     public const string PricingOverrideRequest = "pricing:override:request";
     public const string PricingOverrideApprove = "pricing:override:approve";
     public const string PricingOfflineManage = "pricing:offline:manage";
+    public const string PromoRead = "promo:read";
+    public const string PromoWrite = "promo:write";
+    public const string PromoApprove = "promo:approve";
+    public const string PromoPublish = "promo:publish";
+    public const string PromoSuspend = "promo:suspend";
+    public const string PromoEmergencyPublish = "promo:emergency_publish";
+    public const string PromoSimulate = "promo:simulate";
+    public const string PromoBudgetManage = "promo:budget:manage";
+    public const string PromoOfflineManage = "promo:offline:manage";
 
     public static readonly IReadOnlyList<string> TenantAdminDefaults =
     [
@@ -217,7 +226,16 @@ public static class PermissionCodes
         PricingContractRead,
         PricingOverrideRequest,
         PricingOverrideApprove,
-        PricingOfflineManage
+        PricingOfflineManage,
+        PromoRead,
+        PromoWrite,
+        PromoApprove,
+        PromoPublish,
+        PromoSuspend,
+        PromoEmergencyPublish,
+        PromoSimulate,
+        PromoBudgetManage,
+        PromoOfflineManage
     ];
 }
 

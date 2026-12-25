@@ -156,6 +156,10 @@ public static class Program
         builder.Services.AddSingleton<NERP.Modules.Pricing.Domain.IPricingPromoTaxPort, NERP.Api.Adapters.PricingPromoTaxPortAdapter>();
         builder.Services.AddSingleton<NERP.Modules.Pricing.Application.PricingEngineService>();
 
+        builder.Services.AddSingleton<NERP.Modules.Promotion.Application.IPromotionRepository, NERP.Modules.Promotion.Application.InMemoryPromotionRepository>();
+        builder.Services.AddSingleton<NERP.Modules.Promotion.Domain.IPromotionMasterDataPort, NERP.Api.Adapters.PromotionMasterDataPortAdapter>();
+        builder.Services.AddSingleton<NERP.Modules.Promotion.Application.PromotionEngineService>();
+
         var pgConnectionString = builder.Configuration["Nerp:Database:ConnectionString"]
             ?? builder.Configuration["NERP_DB_CONNECTION_STRING"];
         var postgresActive = false;
@@ -351,6 +355,7 @@ public static class Program
         v1.MapPhase10Endpoints();
         v1.MapHrEndpoints();
         v1.MapPricingEngineEndpoints();
+        v1.MapPromotionEngineEndpoints();
         v1.MapFirstRunSetupEndpoints();
 
         app.MapGet("/openapi/v1.json", (EndpointDataSource endpointDataSource, RuntimePersistenceInfo persistence) =>

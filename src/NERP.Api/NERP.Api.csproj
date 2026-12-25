@@ -24,5 +24,6 @@
     <ProjectReference Include="..\NERP.Modules.Hr\NERP.Modules.Hr.csproj" />
     <ProjectReference Include="..\NERP.Persistence.Postgres\NERP.Persistence.Postgres.csproj" Condition="'$(UsePostgresPersistence)' == 'true'" />
     <ProjectReference Include="..\NERP.Modules.Pricing\NERP.Modules.Pricing.csproj" />
+    <ProjectReference Include="..\NERP.Modules.Promotion\NERP.Modules.Promotion.csproj" />
   </ItemGroup>
 </Project>

@@ -189,6 +189,11 @@ public static class Program
         await RunAsyncCheck("PE-006: Wave PE-9 Rule Compatibility ONLINE_ONLY Guard (409), HMAC-SHA256 Signed Offline Rule Package & Revalidation (Accepted / Expired / Drift)", CheckWavePe6SignedOfflinePackagesAndRevalidationAsync);
         await RunAsyncCheck("DESK-023: Wave PE-10 Desktop WPF MasterDataView Pricing Engine V3 Simulator (Zero-GUID, 100% DynamicResource & Live Simulation)", CheckWavePe10DesktopPricingSimulatorViewAsync);
         RunCheck("DPE-000: Wave DPE-0 Discount & Promotion Engine V3 (NERP-DPE-V3) BRS, 14-Table ERD, DPE-OD-001..032 Skill MD, Rule, ADR-032 & Audit Gate", CheckDiscountPromotionEngineGovernanceAndErd);
+        RunCheck("SQL-015: PostgreSQL Promotion migrations 001..003 define 14 relational tables in promotion.*, NUMERIC(18,4)/(18,6), idempotency unique & FORCE RLS", CheckPromotionEngineSqlMigrations001To003);
+        await RunAsyncCheck("DPE-001: Waves DPE-1..2 Campaign & Promotion Lifecycle, Maker-Checker SoD (403 Self -> 200 Peer), SHA-256 Publish, Immutability (409) & Suspend", CheckWaveDpe1LifecycleSodImmutabilityAsync);
+        await RunAsyncCheck("DPE-002: Waves DPE-3..4 Deterministic Cart Evaluator (Percentage+Cap, Base-UOM Qty Tier, Buy-X-Get-Y Different Reward Product & Target Exclusions)", CheckWaveDpe2CartEvaluatorBuyXGetYExclusionsAsync);
+        await RunAsyncCheck("DPE-003: Wave DPE-4 Priority/Exclusivity/Stacking Policy & Equal-Priority Tie Conflict Guard (409 PROMOTION_CONFLICT)", CheckWaveDpe3ConflictStackingPolicyAsync);
+        await RunAsyncCheck("DPE-004: Wave DPE-5 Eligible-Only Deterministic Pro-Rata Cart Allocation (Exact Residual Rounding) & Cross-Tenant Isolation", CheckWaveDpe4ProRataAllocationAndTenantIsolationAsync);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -3962,6 +3967,36 @@ public static class Program
                 scopeType = "BRANCH", scopeId = pgBranchId
             }));
             AssertTrue(pgPkgAssignResp.StatusCode == HttpStatusCode.Created, $"Live PG16 offline_package_assignments failed: {(int)pgPkgAssignResp.StatusCode}");
+
+            // Waves DPE-1..5 Live PG16 Coverage (promotion.campaigns, promotions, promotion_versions, promotion_benefits, promotion_approvals, promotion_evaluations):
+            var pgCampId = await host1.PostAndGetIdAsync("/api/v1/campaigns", refreshedAccessToken, new
+            {
+                code = "CAMP-PG16", name = "PG16 Trade Campaign", ownerName = "admin"
+            });
+            using var pgPromoResp = await host1.Client.SendAsync(host1.AuthPost("/api/v1/promo-engine/promotions", refreshedAccessToken, new
+            {
+                campaignId = pgCampId, code = "PROMO-PG16", name = "PG16 5% Off", promotionType = "PERCENTAGE", priority = 1
+            }));
+            AssertTrue(pgPromoResp.StatusCode == HttpStatusCode.Created, $"Live PG16 promotion.promotions failed: {(int)pgPromoResp.StatusCode}");
+            var pgPromoJson = await pgPromoResp.Content.ReadFromJsonAsync<JsonElement>();
+            var pgPromoId = pgPromoJson.GetProperty("id").GetGuid();
+            var pgPromoVerId = pgPromoJson.GetProperty("initialVersion").GetProperty("id").GetGuid();
+            await host1.PostAndGetIdAsync($"/api/v1/promo-engine/versions/{pgPromoVerId}/benefits", refreshedAccessToken, new
+            {
+                benefitType = "PERCENTAGE", discountPercent = 5m
+            });
+            using var pgPromoPub = await host1.Client.SendAsync(host1.AuthPost($"/api/v1/promo-engine/promotions/{pgPromoId}/publish", refreshedAccessToken, new
+            {
+                versionId = pgPromoVerId, isEmergency = true, emergencyReason = "PG16 live RLS verification"
+            }));
+            AssertTrue(pgPromoPub.StatusCode == HttpStatusCode.OK, $"Live PG16 promotion emergency publish failed: {(int)pgPromoPub.StatusCode}");
+            using var pgPromoEval = await host1.Client.SendAsync(host1.AuthPost("/api/v1/promo-engine/evaluate-cart", refreshedAccessToken, new
+            {
+                legalEntityId = leId, branchId = pgBranchId, salesChannel = "DESKTOP", currencyCode = "IDR", transactionAt = DateTimeOffset.UtcNow,
+                lines = new[] { new { lineNo = 1, productId = pgMdmProdId, uomId, quantity = 2m, unitPrice = 10_000m } }
+            }));
+            AssertTrue(pgPromoEval.StatusCode == HttpStatusCode.OK && (await pgPromoEval.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("totalDiscount").GetDecimal() == 1_000m,
+                "Live PG16 promo-engine/evaluate-cart failed.");
         }
 
         // Instance #2 (Simulated Server Restart!): FirstRunSetupGate MUST remain permanently locked via DB (BUG-P0-06)
@@ -7957,6 +7992,236 @@ public static class Program
         ];
         foreach (var tbl in requiredTables)
             AssertTrue(erd.Contains(tbl, StringComparison.Ordinal), $"DPE-000 PROMOTION_ENGINE_ERD.md missing table '{tbl}'.");
+    }
+
+    private static void CheckPromotionEngineSqlMigrations001To003()
+    {
+        var repoRoot = FindRepoRoot();
+        var migDir = Path.Combine(repoRoot, "src", "NERP.Modules.Promotion", "Persistence", "Migrations");
+        string[] files =
+        [
+            "001_promotion_campaigns_versions_rules_targets_benefits_approvals_rls.sql",
+            "002_promotion_budgets_usage_evaluations_allocations_rls.sql",
+            "003_promotion_offline_packages_compatibility_rls.sql"
+        ];
+        var combined = string.Join("\n", files.Select(f => File.ReadAllText(Path.Combine(migDir, f))));
+        var bootstrap = File.ReadAllText(Path.Combine(repoRoot, "deploy", "nerp-v3-portable-bootstrap.sql"));
+
+        string[] tables =
+        [
+            "promotion.campaigns", "promotion.promotions", "promotion.promotion_versions",
+            "promotion.promotion_rules", "promotion.promotion_targets", "promotion.promotion_benefits",
+            "promotion.promotion_approvals", "promotion.promotion_budgets", "promotion.promotion_usage_reservations",
+            "promotion.promotion_evaluations", "promotion.promotion_allocations", "promotion.promotion_offline_packages",
+            "promotion.promotion_offline_assignments", "promotion.promotion_rule_compatibility"
+        ];
+        foreach (var tbl in tables)
+        {
+            AssertTrue(combined.Contains(tbl, StringComparison.Ordinal), $"SQL-015 missing table {tbl} in migrations.");
+            AssertTrue(bootstrap.Contains(tbl, StringComparison.Ordinal), $"SQL-015 missing table {tbl} in portable bootstrap SQL.");
+        }
+        AssertTrue(combined.Contains("NUMERIC(18,4)", StringComparison.Ordinal)
+                   && combined.Contains("NUMERIC(18,6)", StringComparison.Ordinal)
+                   && combined.Contains("FORCE ROW LEVEL SECURITY", StringComparison.Ordinal)
+                   && combined.Contains("uq_promo_res_idem", StringComparison.Ordinal),
+            "SQL-015 missing NUMERIC(18,4)/(18,6), FORCE RLS, or idempotency constraint.");
+    }
+
+    private static async Task CheckWaveDpe1LifecycleSodImmutabilityAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DPE-001", "PT Promo Lifecycle", "dpe1_maker", "maker@nerp.id", "PromoStrongPass!2026");
+        var makerTok = (await host.LoginAsync("DPE-001", "dpe1_maker", "PromoStrongPass!2026", "dev-dpe1", "DPE1")).AccessToken;
+
+        var campId = await host.PostAndGetIdAsync("/api/v1/campaigns", makerTok, new { code = "CAMP-Q4", name = "Year End Campaign", ownerName = "TradeMkt" });
+        using var prResp = await host.Client.SendAsync(host.AuthPost("/api/v1/promo-engine/promotions", makerTok, new { campaignId = campId, code = "YE-10", name = "Year End 10%", promotionType = "PERCENTAGE", priority = 1 }));
+        AssertTrue(prResp.StatusCode == HttpStatusCode.Created, "DPE-001 create draft failed.");
+        var prJson = await prResp.Content.ReadFromJsonAsync<JsonElement>();
+        var promoId = prJson.GetProperty("id").GetGuid();
+        var v1Id = prJson.GetProperty("initialVersion").GetProperty("id").GetGuid();
+
+        await host.PostAndGetIdAsync($"/api/v1/promo-engine/versions/{v1Id}/benefits", makerTok, new { benefitType = "PERCENTAGE", discountPercent = 10m });
+        using var subResp = await host.Client.SendAsync(host.AuthPost($"/api/v1/promo-engine/versions/{v1Id}/submit", makerTok, new { reason = "Ready for review" }));
+        AssertTrue(subResp.StatusCode == HttpStatusCode.OK, "DPE-001 submit failed.");
+
+        // SoD: Maker CANNOT approve own promotion -> 403 PROMO_SOD_VIOLATION
+        using var selfRev = await host.Client.SendAsync(host.AuthPost($"/api/v1/promo-engine/versions/{v1Id}/review", makerTok, new { approve = true, reason = "Self approve" }));
+        AssertTrue(selfRev.StatusCode == HttpStatusCode.Forbidden && (await selfRev.Content.ReadAsStringAsync()).Contains("PROMO_SOD_VIOLATION"),
+            $"DPE-001 Expected 403 PROMO_SOD_VIOLATION, got {(int)selfRev.StatusCode}");
+
+        // Peer Checker approves -> Publish -> 64-char SHA-256 contentHash
+        using var checkerResp = await host.Client.SendAsync(host.AuthPost("/api/v1/iam/users", makerTok, new
+        {
+            username = "dpe1_checker", email = "checker@nerp.id", password = "CheckStrongPass!2026",
+            roleCode = "PROMO_APPROVER", permissions = new[] { "promo:read", "promo:approve", "promo:publish" }
+        }));
+        AssertTrue(checkerResp.StatusCode == HttpStatusCode.Created, "DPE-001 create peer checker failed.");
+        var checkerTok = (await host.LoginAsync("DPE-001", "dpe1_checker", "CheckStrongPass!2026", "dev-chk", "CHK")).AccessToken;
+
+        using var peerRev = await host.Client.SendAsync(host.AuthPost($"/api/v1/promo-engine/versions/{v1Id}/review", checkerTok, new { approve = true, reason = "Approved by manager" }));
+        AssertTrue(peerRev.StatusCode == HttpStatusCode.OK, "DPE-001 peer approval failed.");
+
+        using var pubResp = await host.Client.SendAsync(host.AuthPost($"/api/v1/promo-engine/promotions/{promoId}/publish", checkerTok, new { versionId = v1Id }));
+        AssertTrue(pubResp.StatusCode == HttpStatusCode.OK, "DPE-001 publish failed.");
+        var pubJson = await pubResp.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue((pubJson.GetProperty("contentHash").GetString() ?? "").Length == 64, "DPE-001 publish missing 64-char SHA-256 contentHash.");
+
+        // Immutability: In-place edit on published version MUST fail with 409 PROMOTION_IMMUTABLE
+        using var immutResp = await host.Client.SendAsync(host.AuthPost($"/api/v1/promo-engine/versions/{v1Id}/benefits", makerTok, new { benefitType = "FIXED_AMOUNT", discountAmount = 5000m }));
+        AssertTrue(immutResp.StatusCode == HttpStatusCode.Conflict && (await immutResp.Content.ReadAsStringAsync()).Contains("PROMOTION_IMMUTABLE"),
+            $"DPE-001 Expected 409 PROMOTION_IMMUTABLE, got {(int)immutResp.StatusCode}");
+
+        // Suspend
+        using var suspResp = await host.Client.SendAsync(host.AuthPost($"/api/v1/promo-engine/promotions/{promoId}/suspend", makerTok, new { }));
+        AssertTrue(suspResp.StatusCode == HttpStatusCode.OK && (await suspResp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("status").GetString() == "Suspended",
+            "DPE-001 suspend failed.");
+    }
+
+    private static async Task CheckWaveDpe2CartEvaluatorBuyXGetYExclusionsAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DPE-002", "PT Promo BuyXGetY", "dpe2_admin", "dpe2@nerp.id", "PromoStrongPass!2026");
+        var tok = (await host.LoginAsync("DPE-002", "dpe2_admin", "PromoStrongPass!2026", "dev-dpe2", "DPE2")).AccessToken;
+
+        var leId = await host.PostAndGetIdAsync("/api/v1/platform/legal-entities", tok, new { code = "LE-D2", name = "PT D2" });
+        var brId = await host.PostAndGetIdAsync("/api/v1/platform/branches", tok, new { legalEntityId = leId, code = "BR-D2", name = "Br D2" });
+        var pcsId = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", tok, new { code = "PCS", name = "Pieces" });
+        var dusId = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", tok, new { code = "DUS", name = "Dus" });
+        var catId = await host.PostAndGetIdAsync("/api/v1/masterdata/categories", tok, new { code = "CAT", name = "Cat" });
+        var brdId = await host.PostAndGetIdAsync("/api/v1/masterdata/brands", tok, new { code = "BRD", name = "Brd" });
+        var prodA = await host.PostAndGetIdAsync("/api/v1/products", tok, new { sku = "SKU-A", name = "Prod A", categoryId = catId, brandId = brdId, baseUomId = pcsId });
+        var prodBonus = await host.PostAndGetIdAsync("/api/v1/products", tok, new { sku = "SKU-B", name = "Bonus Gift B", categoryId = catId, brandId = brdId, baseUomId = pcsId });
+        var prodExcl = await host.PostAndGetIdAsync("/api/v1/products", tok, new { sku = "SKU-X", name = "Excluded Item", categoryId = catId, brandId = brdId, baseUomId = pcsId });
+        // 1 DUS = 12 PCS
+        await host.PostAndGetIdAsync($"/api/v1/products/{prodA}/conversions", tok, new { fromUomId = dusId, toUomId = pcsId, factor = 12m });
+
+        var campId = await host.PostAndGetIdAsync("/api/v1/campaigns", tok, new { code = "CAMP-BXGY", name = "BXGY Campaign" });
+        using var prResp = await host.Client.SendAsync(host.AuthPost("/api/v1/promo-engine/promotions", tok, new { campaignId = campId, code = "BXGY-10-1", name = "Buy 10 PCS Get 1 Bonus B + 10% Cap 25k", promotionType = "BUY_X_GET_Y", priority = 1 }));
+        var prJson = await prResp.Content.ReadFromJsonAsync<JsonElement>();
+        var promoId = prJson.GetProperty("id").GetGuid();
+        var vId = prJson.GetProperty("initialVersion").GetProperty("id").GetGuid();
+
+        await host.PostAndGetIdAsync($"/api/v1/promo-engine/versions/{vId}/targets", tok, new { targetType = "PRODUCT", targetId = prodExcl, isExclusion = true });
+        await host.PostAndGetIdAsync($"/api/v1/promo-engine/versions/{vId}/benefits", tok, new { benefitType = "PERCENTAGE", discountPercent = 10m, maxDiscountCap = 25_000m });
+        await host.PostAndGetIdAsync($"/api/v1/promo-engine/versions/{vId}/benefits", tok, new { benefitType = "BUY_X_GET_Y", buyQty = 10, freeQty = 1, rewardProductId = prodBonus, rewardUomId = pcsId });
+        await host.Client.SendAsync(host.AuthPost($"/api/v1/promo-engine/promotions/{promoId}/publish", tok, new { versionId = vId, isEmergency = true, emergencyReason = "Test" }));
+
+        // Buy 2 DUS of prodA (= 24 PCS base -> floor(24/10)*1 = 2 bonus of prodBonus) @ 200,000 = 400,000 -> 10% = 40,000 capped at 25,000!
+        // Plus prodExcl line (100,000) MUST receive 0 discount!
+        using var simResp = await host.Client.SendAsync(host.AuthPost("/api/v1/promo-engine/simulate-cart", tok, new
+        {
+            legalEntityId = leId, branchId = brId, salesChannel = "DESKTOP", currencyCode = "IDR", transactionAt = DateTimeOffset.UtcNow,
+            lines = new object[]
+            {
+                new { lineNo = 1, productId = prodA, uomId = dusId, quantity = 2m, unitPrice = 200_000m },
+                new { lineNo = 2, productId = prodExcl, uomId = pcsId, quantity = 1m, unitPrice = 100_000m }
+            }
+        }));
+        AssertTrue(simResp.StatusCode == HttpStatusCode.OK, "DPE-002 simulate-cart failed.");
+        var simJson = await simResp.Content.ReadFromJsonAsync<JsonElement>();
+        var allocs = simJson.GetProperty("lineAllocations");
+        var bonuses = simJson.GetProperty("bonusInstructions");
+        AssertTrue(simJson.GetProperty("totalDiscount").GetDecimal() == 25_000m
+                   && allocs[0].GetProperty("allocatedDiscount").GetDecimal() == 25_000m
+                   && allocs[1].GetProperty("allocatedDiscount").GetDecimal() == 0m
+                   && bonuses.GetArrayLength() == 1
+                   && bonuses[0].GetProperty("rewardProductId").GetGuid() == prodBonus
+                   && bonuses[0].GetProperty("bonusQty").GetDecimal() == 2m,
+            $"DPE-002 Unexpected evaluation outcome: {simJson}");
+    }
+
+    private static async Task CheckWaveDpe3ConflictStackingPolicyAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DPE-003", "PT Promo Conflict", "dpe3_admin", "dpe3@nerp.id", "PromoStrongPass!2026");
+        var tok = (await host.LoginAsync("DPE-003", "dpe3_admin", "PromoStrongPass!2026", "dev-dpe3", "DPE3")).AccessToken;
+
+        var leId = await host.PostAndGetIdAsync("/api/v1/platform/legal-entities", tok, new { code = "LE-D3", name = "PT D3" });
+        var brId = await host.PostAndGetIdAsync("/api/v1/platform/branches", tok, new { legalEntityId = leId, code = "BR-D3", name = "Br D3" });
+        var pcsId = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", tok, new { code = "PCS", name = "Pieces" });
+        var catId = await host.PostAndGetIdAsync("/api/v1/masterdata/categories", tok, new { code = "CAT", name = "Cat" });
+        var brdId = await host.PostAndGetIdAsync("/api/v1/masterdata/brands", tok, new { code = "BRD", name = "Brd" });
+        var prodId = await host.PostAndGetIdAsync("/api/v1/products", tok, new { sku = "CNF-1", name = "Conflict Item", categoryId = catId, brandId = brdId, baseUomId = pcsId });
+        var campId = await host.PostAndGetIdAsync("/api/v1/campaigns", tok, new { code = "CAMP-CNF", name = "Conflict Campaign" });
+
+        // Create 2 equal-priority (priority=1) non-stackable promotions in same exclusivity group "GRP-A"
+        async Task<Guid> CreateAndPublish(string code, int prio, bool stackable, decimal pct)
+        {
+            using var r = await host.Client.SendAsync(host.AuthPost("/api/v1/promo-engine/promotions", tok, new { campaignId = campId, code, name = code, promotionType = "PERCENTAGE", priority = prio, exclusivityGroup = "GRP-A", isStackable = stackable }));
+            var j = await r.Content.ReadFromJsonAsync<JsonElement>();
+            var id = j.GetProperty("id").GetGuid();
+            var vid = j.GetProperty("initialVersion").GetProperty("id").GetGuid();
+            await host.PostAndGetIdAsync($"/api/v1/promo-engine/versions/{vid}/benefits", tok, new { benefitType = "PERCENTAGE", discountPercent = pct });
+            await host.Client.SendAsync(host.AuthPost($"/api/v1/promo-engine/promotions/{id}/publish", tok, new { versionId = vid, isEmergency = true, emergencyReason = "Test" }));
+            return id;
+        }
+
+        await CreateAndPublish("TIE-A", 1, false, 10m);
+        var tieBId = await CreateAndPublish("TIE-B", 1, false, 15m);
+
+        var cart = new
+        {
+            legalEntityId = leId, branchId = brId, salesChannel = "DESKTOP", currencyCode = "IDR", transactionAt = DateTimeOffset.UtcNow,
+            lines = new[] { new { lineNo = 1, productId = prodId, uomId = pcsId, quantity = 1m, unitPrice = 100_000m } }
+        };
+
+        // Must fail explicitly with 409 PROMOTION_CONFLICT
+        using var cnfResp = await host.Client.SendAsync(host.AuthPost("/api/v1/promo-engine/evaluate-cart", tok, cart));
+        AssertTrue(cnfResp.StatusCode == HttpStatusCode.Conflict && (await cnfResp.Content.ReadAsStringAsync()).Contains("PROMOTION_CONFLICT"),
+            $"DPE-003 Expected 409 PROMOTION_CONFLICT, got {(int)cnfResp.StatusCode}");
+
+        // Suspend TIE-B, add a stackable promo (priority=5, 5% stackable) -> TIE-A (10%) + STACK-C (5%) = 15,000!
+        await host.Client.SendAsync(host.AuthPost($"/api/v1/promo-engine/promotions/{tieBId}/suspend", tok, new { }));
+        await CreateAndPublish("STACK-C", 5, true, 5m);
+        using var okResp = await host.Client.SendAsync(host.AuthPost("/api/v1/promo-engine/evaluate-cart", tok, cart));
+        AssertTrue(okResp.StatusCode == HttpStatusCode.OK && (await okResp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("totalDiscount").GetDecimal() == 15_000m,
+            "DPE-003 Stackable promotion combination failed.");
+    }
+
+    private static async Task CheckWaveDpe4ProRataAllocationAndTenantIsolationAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DPE-TA", "PT Promo A", "dpe_ta", "ta@nerp.id", "PromoStrongPass!2026");
+        await host.ProvisionTenantAsync("DPE-TB", "PT Promo B", "dpe_tb", "tb@nerp.id", "PromoStrongPass!2026");
+        var tokA = (await host.LoginAsync("DPE-TA", "dpe_ta", "PromoStrongPass!2026", "dev-ta", "TA")).AccessToken;
+        var tokB = (await host.LoginAsync("DPE-TB", "dpe_tb", "PromoStrongPass!2026", "dev-tb", "TB")).AccessToken;
+
+        var leA = await host.PostAndGetIdAsync("/api/v1/platform/legal-entities", tokA, new { code = "LE-A", name = "PT A" });
+        var brA = await host.PostAndGetIdAsync("/api/v1/platform/branches", tokA, new { legalEntityId = leA, code = "BR-A", name = "Br A" });
+        var pcsA = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", tokA, new { code = "PCS", name = "Pieces" });
+        var catA = await host.PostAndGetIdAsync("/api/v1/masterdata/categories", tokA, new { code = "CAT", name = "Cat" });
+        var brdA = await host.PostAndGetIdAsync("/api/v1/masterdata/brands", tokA, new { code = "BRD", name = "Brd" });
+        var p1 = await host.PostAndGetIdAsync("/api/v1/products", tokA, new { sku = "PR-1", name = "Item 1", categoryId = catA, brandId = brdA, baseUomId = pcsA });
+        var p2 = await host.PostAndGetIdAsync("/api/v1/products", tokA, new { sku = "PR-2", name = "Item 2", categoryId = catA, brandId = brdA, baseUomId = pcsA });
+        var p3 = await host.PostAndGetIdAsync("/api/v1/products", tokA, new { sku = "PR-3", name = "Item 3", categoryId = catA, brandId = brdA, baseUomId = pcsA });
+
+        // Cart threshold: Spend >= 300,000 get Rp 100,000 off across 3 equal lines -> 33,333 + 33,333 + 33,334 = 100,000 EXACT!
+        var campId = await host.PostAndGetIdAsync("/api/v1/campaigns", tokA, new { code = "CAMP-CART", name = "Cart ProRata" });
+        using var prResp = await host.Client.SendAsync(host.AuthPost("/api/v1/promo-engine/promotions", tokA, new { campaignId = campId, code = "CART-100K", name = "Cart 100k Off", promotionType = "CART_THRESHOLD", priority = 1 }));
+        var prJson = await prResp.Content.ReadFromJsonAsync<JsonElement>();
+        var promoId = prJson.GetProperty("id").GetGuid();
+        var vId = prJson.GetProperty("initialVersion").GetProperty("id").GetGuid();
+        await host.PostAndGetIdAsync($"/api/v1/promo-engine/versions/{vId}/benefits", tokA, new { benefitType = "CART_THRESHOLD", minAmount = 300_000m, discountAmount = 100_000m });
+        await host.Client.SendAsync(host.AuthPost($"/api/v1/promo-engine/promotions/{promoId}/publish", tokA, new { versionId = vId, isEmergency = true, emergencyReason = "Test" }));
+
+        using var evalResp = await host.Client.SendAsync(host.AuthPost("/api/v1/promo-engine/evaluate-cart", tokA, new
+        {
+            legalEntityId = leA, branchId = brA, salesChannel = "DESKTOP", currencyCode = "IDR", transactionAt = DateTimeOffset.UtcNow,
+            lines = new[]
+            {
+                new { lineNo = 1, productId = p1, uomId = pcsA, quantity = 1m, unitPrice = 100_000m },
+                new { lineNo = 2, productId = p2, uomId = pcsA, quantity = 1m, unitPrice = 100_000m },
+                new { lineNo = 3, productId = p3, uomId = pcsA, quantity = 1m, unitPrice = 100_000m }
+            }
+        }));
+        var evalJson = await evalResp.Content.ReadFromJsonAsync<JsonElement>();
+        var allocs = evalJson.GetProperty("lineAllocations").EnumerateArray().Select(a => a.GetProperty("allocatedDiscount").GetDecimal()).ToList();
+        AssertTrue(evalJson.GetProperty("totalDiscount").GetDecimal() == 100_000m && allocs.Sum() == 100_000m && allocs.All(x => x is 33_333m or 33_334m),
+            $"DPE-004 Pro-rata residual rounding failed: [{string.Join(", ", allocs)}]");
+
+        // Cross-tenant isolation: Tenant B cannot see Tenant A's campaigns
+        using var listB = await host.Client.SendAsync(host.AuthGet("/api/v1/campaigns", tokB));
+        AssertTrue((await listB.Content.ReadFromJsonAsync<JsonElement>()).GetArrayLength() == 0, "DPE-004 Cross-tenant leakage!");
     }
 
     private static void RunCheck(string name, Action action)
