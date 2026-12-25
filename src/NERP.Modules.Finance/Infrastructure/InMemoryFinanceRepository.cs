@@ -78,6 +78,9 @@ public sealed class InMemoryFinanceRepository : IFinanceRepository
 
     public Task SaveCashBankAsync(CashBankAccountRecord account, CancellationToken ct = default) { _cashBanks[account.Id] = account; return Task.CompletedTask; }
 
+    public Task<IReadOnlyList<CashBankAccountRecord>> ListCashBankAccountsInternalAsync(Guid tenantId, Guid legalEntityId) =>
+        Task.FromResult<IReadOnlyList<CashBankAccountRecord>>(tenantId == Guid.Empty ? [] : _cashBanks.Values.Where(c => c.TenantId == tenantId && c.LegalEntityId == legalEntityId).OrderBy(c => c.Code).ToList());
+
     public Task<SubledgerDocumentRecord?> GetSubledgerDocByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default) =>
         Task.FromResult(tenantId != Guid.Empty && _subledgerDocs.TryGetValue(id, out var d) && d.TenantId == tenantId ? d : null);
 

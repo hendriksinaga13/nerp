@@ -170,6 +170,7 @@ public sealed class SubledgerDocumentRecordConfiguration : IEntityTypeConfigurat
         b.Property(x => x.JournalEntryId).HasColumnName("journal_entry_id");
         b.Property(x => x.PostedAtUtc).HasColumnName("posted_at_utc");
         b.Property(x => x.Version).HasColumnName("version").IsConcurrencyToken();
+        b.Property(x => x.DueDate).HasColumnName("due_date");
     }
 }
 

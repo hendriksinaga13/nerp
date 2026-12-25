@@ -106,7 +106,8 @@ public sealed record SubledgerDocumentRecord(
     decimal SettledAmount,
     Guid JournalEntryId,
     DateTimeOffset PostedAtUtc,
-    long Version) : ITenantScoped, IOptimisticConcurrency
+    long Version,
+    DateOnly? DueDate = null) : ITenantScoped, IOptimisticConcurrency
 {
     public decimal OpenAmount => TotalAmount - SettledAmount;
 }
