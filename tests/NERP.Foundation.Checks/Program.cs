@@ -159,6 +159,7 @@ public static class Program
         await RunAsyncCheck("DESK-018: Wave HR-3 Desktop WPF HRMS Phase 2 (Sub-Tabs 5-7 ATS/Lifecycle/LMS, Zero-GUID & 100% DynamicResource)", CheckWaveHr3DesktopHrmsPhase2Async);
         await RunAsyncCheck("HR-005: Wave HR-4 Pillars 12-15 (9-Box Talent/HiPo, Succession Bench Strength, MCU Redaction, Strictly Anonymous Pulse, Fatigue >40h, SHA-256 Analytics Snapshot & Safe Statutory CSV)", CheckWaveHr4TalentSuccessionWellnessAnalyticsAsync);
         await RunAsyncCheck("DESK-019: Wave HR-4 Desktop WPF HRMS Phase 3 (All 10/10 Sub-Tabs, Talent/Pulse/Analytics Live API, Zero-GUID & 100% DynamicResource)", CheckWaveHr4DesktopHrmsPhase3Async);
+        RunCheck("FIN-000: Finance & Accounting 20-Table PSAK/IFRS Skill MD, References, Workspace Rule, ERD Doc, ADR-028 & Audit Gate", CheckFinanceAccountingGovernanceAndErd);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -6431,6 +6432,42 @@ public static class Program
                    && tab.AnalyticsSnapshots.Count >= 1
                    && tab.AnalyticsSnapshots[0].ContentSha256.Length == 64,
             $"HrmsTabViewModel Phase 3 failed: Talent={tab.TalentProfiles.Count}, Snapshots={tab.AnalyticsSnapshots.Count}, Status={tab.StatusMessage}");
+    }
+
+    private static void CheckFinanceAccountingGovernanceAndErd()
+    {
+        var repoRoot = FindRepoRoot();
+        var skillPath = Path.Combine(repoRoot, ".agents", "skills", "nerp-finance-accounting-standards", "SKILL.md");
+        var erdRefPath = Path.Combine(repoRoot, ".agents", "skills", "nerp-finance-accounting-standards", "references", "finance-20-table-schema-and-erd.md");
+        var invRefPath = Path.Combine(repoRoot, ".agents", "skills", "nerp-finance-accounting-standards", "references", "psak-ifrs-accounting-invariants.md");
+        var rulePath = Path.Combine(repoRoot, ".agents", "rules", "nerp-finance-accounting.md");
+        var archErdPath = Path.Combine(repoRoot, "docs", "architecture", "FINANCE_ACCOUNTING_ERD.md");
+        var adrPath = Path.Combine(repoRoot, "docs", "adr", "ADR-028-finance-accounting-20-table-psak-ifrs-architecture.md");
+        var auditScriptPath = Path.Combine(repoRoot, ".agents", "skills", "nerp-enterprise-v3-application-audit", "scripts", "run-nerp-audit.sh");
+
+        foreach (var path in new[] { skillPath, erdRefPath, invRefPath, rulePath, archErdPath, adrPath })
+            AssertTrue(File.Exists(path), $"FIN-000 missing mandatory Finance governance doc: {path}");
+
+        var skill = File.ReadAllText(skillPath);
+        AssertTrue(skill.Contains("ADR-028", StringComparison.Ordinal)
+                   && skill.Contains("NUMERIC(18,4)", StringComparison.Ordinal)
+                   && skill.Contains("NUMERIC(18,8)", StringComparison.Ordinal)
+                   && skill.Contains("FORCE ROW LEVEL SECURITY", StringComparison.Ordinal)
+                   && skill.Contains("FIN_SOD_VIOLATION", StringComparison.Ordinal),
+            "nerp-finance-accounting-standards SKILL.md missing core 20-table / PSAK / RLS / SoD invariants.");
+
+        var erdDoc = File.ReadAllText(archErdPath);
+        AssertTrue(erdDoc.Contains("erDiagram", StringComparison.Ordinal)
+                   && erdDoc.Contains("EXCHANGE_RATES", StringComparison.Ordinal)
+                   && erdDoc.Contains("BANK_STATEMENT_LINES", StringComparison.Ordinal)
+                   && erdDoc.Contains("ASSET_DEPRECIATION_SCHEDULES", StringComparison.Ordinal)
+                   && erdDoc.Contains("PERIOD_CLOSING_CHECKLISTS", StringComparison.Ordinal),
+            "FINANCE_ACCOUNTING_ERD.md missing Mermaid erDiagram or required enterprise tables.");
+
+        var auditScript = File.ReadAllText(auditScriptPath);
+        AssertTrue(auditScript.Contains("nerp-finance-accounting-standards/SKILL.md", StringComparison.Ordinal)
+                   && auditScript.Contains(".agents/rules/nerp-finance-accounting.md", StringComparison.Ordinal),
+            "run-nerp-audit.sh must enforce presence of Finance & Accounting Skill MD and workspace rule.");
     }
 
     private static void RunCheck(string name, Action action)
