@@ -309,6 +309,14 @@ public sealed class NerpPostgresDbContext : DbContext
     public DbSet<NERP.Modules.Promotion.Domain.PromotionOfflineAssignmentRecord> PromoOfflineAssignments => Set<NERP.Modules.Promotion.Domain.PromotionOfflineAssignmentRecord>();
     public DbSet<NERP.Modules.Promotion.Domain.PromotionRuleCompatibilityRecord> PromoRuleCompatibilities => Set<NERP.Modules.Promotion.Domain.PromotionRuleCompatibilityRecord>();
 
+    // Sales Pricing Integration V3 (Schema sales.* — 6 Commercial Orchestration Tables — ADR-033)
+    public DbSet<NERP.Modules.Sales.Domain.SalesCartRecord> SalesCarts => Set<NERP.Modules.Sales.Domain.SalesCartRecord>();
+    public DbSet<NERP.Modules.Sales.Domain.SalesCartLineRecord> SalesCartLines => Set<NERP.Modules.Sales.Domain.SalesCartLineRecord>();
+    public DbSet<NERP.Modules.Sales.Domain.SalesCommercialSnapshotRecord> SalesCommercialSnapshots => Set<NERP.Modules.Sales.Domain.SalesCommercialSnapshotRecord>();
+    public DbSet<NERP.Modules.Sales.Domain.SalesCommercialSnapshotLineRecord> SalesCommercialSnapshotLines => Set<NERP.Modules.Sales.Domain.SalesCommercialSnapshotLineRecord>();
+    public DbSet<NERP.Modules.Sales.Domain.SalesCommercialOverrideRecord> SalesCommercialOverrides => Set<NERP.Modules.Sales.Domain.SalesCommercialOverrideRecord>();
+    public DbSet<NERP.Modules.Sales.Domain.SalesReturnCommercialLinkRecord> SalesReturnCommercialLinks => Set<NERP.Modules.Sales.Domain.SalesReturnCommercialLinkRecord>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(NerpPostgresDbContext).Assembly);
