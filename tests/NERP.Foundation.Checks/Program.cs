@@ -179,6 +179,7 @@ public static class Program
         await RunAsyncCheck("PROD-003: Wave PROD-3 Supplier Cross-Ref (No Price), Warehouse Params (No Stock), Tracking Policy Lock (409) & Idempotent Two-Phase Validate/Commit Import", CheckWaveProd3SuppliersWarehouseTrackingLockImportAsync);
         await RunAsyncCheck("PROD-004: Wave PROD-4 SFA Edge Catalog Provisioning (Active Permitted Sales UOMs + Conversion Snapshot + Barcodes + 64-char SHA-256, Zero Inactive Leak)", CheckWaveProd4SfaCatalogProvisionAsync);
         await RunAsyncCheck("DESK-022: Wave PROD-4 Desktop WPF MasterDataView Product MDM (ProductTypes, SearchProductsV3, Zero-GUID & 100% DynamicResource)", CheckWaveProd4DesktopProductMdmViewAsync);
+        RunCheck("PE-000: Wave PE-0 Pricing Engine V3 (NERP-PRICING-ENGINE-V3) 14-Table Skill MD, ERD, PE-001..PE-024, Rule, ADR-031 & Audit Gate", CheckPricingEngineGovernanceAndErd);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -7379,6 +7380,38 @@ public static class Program
         AssertTrue(await tab.CreateProductAsync(), "DESK-022 CreateProductAsync failed.");
         tab.SearchQuery = "Desktop V3";
         AssertTrue(await tab.SearchProductsV3Async() && tab.Products.Count == 1, "DESK-022 SearchProductsV3Async failed.");
+    }
+
+    private static void CheckPricingEngineGovernanceAndErd()
+    {
+        var repoRoot = FindRepoRoot();
+        var skillPath = Path.Combine(repoRoot, ".agents", "skills", "nerp-pricing-engine-standards", "SKILL.md");
+        var erdRefPath = Path.Combine(repoRoot, ".agents", "skills", "nerp-pricing-engine-standards", "references", "pricing-engine-14-table-erd-and-dictionary.md");
+        var decRefPath = Path.Combine(repoRoot, ".agents", "skills", "nerp-pricing-engine-standards", "references", "pricing-engine-decision-register-pe001-to-pe024.md");
+        var rulePath = Path.Combine(repoRoot, ".agents", "rules", "nerp-pricing-engine.md");
+        var archErdPath = Path.Combine(repoRoot, "docs", "architecture", "PRICING_ENGINE_ERD.md");
+        var adrPath = Path.Combine(repoRoot, "docs", "adr", "ADR-031-pricing-engine-v3-deterministic-evaluator.md");
+        var auditScriptPath = Path.Combine(repoRoot, ".agents", "skills", "nerp-enterprise-v3-application-audit", "scripts", "run-nerp-audit.sh");
+
+        foreach (var path in new[] { skillPath, erdRefPath, decRefPath, rulePath, archErdPath, adrPath })
+            AssertTrue(File.Exists(path), $"PE-000 missing mandatory Pricing Engine governance doc: {path}");
+
+        var skill = File.ReadAllText(skillPath);
+        AssertTrue(skill.Contains("ADR-031", StringComparison.Ordinal)
+                   && skill.Contains("NERP-PRICING-ENGINE-V3", StringComparison.Ordinal)
+                   && skill.Contains("AMBIGUOUS_PRICE_CONFIGURATION", StringComparison.Ordinal)
+                   && skill.Contains("NO_ELIGIBLE_PRICE", StringComparison.Ordinal)
+                   && skill.Contains("FORCE ROW LEVEL SECURITY", StringComparison.Ordinal),
+            "nerp-pricing-engine-standards SKILL.md missing core ADR-031/Ambiguity/NoPrice/RLS invariants.");
+
+        var decDoc = File.ReadAllText(decRefPath);
+        for (var i = 1; i <= 24; i++)
+            AssertTrue(decDoc.Contains($"PE-{i:D3}", StringComparison.Ordinal), $"Missing PE-{i:D3} in decision register.");
+
+        var auditScript = File.ReadAllText(auditScriptPath);
+        AssertTrue(auditScript.Contains("nerp-pricing-engine-standards/SKILL.md", StringComparison.Ordinal)
+                   && auditScript.Contains(".agents/rules/nerp-pricing-engine.md", StringComparison.Ordinal),
+            "run-nerp-audit.sh must enforce presence of Pricing Engine Skill MD and workspace rule.");
     }
 
     private static void RunCheck(string name, Action action)
