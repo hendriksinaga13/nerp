@@ -104,9 +104,9 @@ jobs:
           psql -h 127.0.0.1 -U nerp_admin -d nerp_v3_ci -v ON_ERROR_STOP=1 -f deploy/nerp-v3-portable-bootstrap.sql
           psql -h 127.0.0.1 -U nerp_admin -d nerp_v3_ci -v ON_ERROR_STOP=1 <<'SQL'
           CREATE ROLE nerp_app LOGIN PASSWORD 'ci_app_password_2026' NOSUPERUSER NOBYPASSRLS;
-          GRANT USAGE ON SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi, hr TO nerp_app;
-          GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi, hr TO nerp_app;
-          GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi, hr TO nerp_app;
+          GRANT USAGE ON SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi, hr, pricing TO nerp_app;
+          GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi, hr, pricing TO nerp_app;
+          GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi, hr, pricing TO nerp_app;
           REVOKE UPDATE, DELETE ON platform.audit_logs, inventory.stock_ledger_entries, finance.journal_entries, finance.journal_lines, hr.payroll_items FROM nerp_app;
           SQL
       - name: Build & Run Live PostgreSQL 16 Integration Check (PG-001 — All 13 Relational Schemas)

@@ -43,7 +43,10 @@ else
     "NERP.Modules.MasterData/Persistence/Migrations/004_masterdata_customer_governance_merge_import_rls.sql" \
     "NERP.Modules.MasterData/Persistence/Migrations/005_masterdata_product_types_uoms_packaging_barcodes_rls.sql" \
     "NERP.Modules.MasterData/Persistence/Migrations/006_masterdata_product_attributes_media_suppliers_warehouse_rls.sql" \
-    "NERP.Modules.MasterData/Persistence/Migrations/007_masterdata_product_governance_logs_import_rls.sql"
+    "NERP.Modules.MasterData/Persistence/Migrations/007_masterdata_product_governance_logs_import_rls.sql" \
+    "NERP.Modules.Pricing/Persistence/Migrations/001_pricing_price_lists_versions_lines_assignments_rls.sql" \
+    "NERP.Modules.Pricing/Persistence/Migrations/002_pricing_policies_rounding_publications_rls.sql" \
+    "NERP.Modules.Pricing/Persistence/Migrations/003_pricing_evaluations_candidates_offline_packages_rls.sql"
   do
     echo "  -> $rel"
     psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" < "${MIG_ROOT}/${rel}" >/dev/null
@@ -52,10 +55,10 @@ fi
 
 echo "[NERP-INIT] Granting least-privilege schema & append-only table access to '${APP_USER}'..."
 psql -v ON_ERROR_STOP=1 -v app_user="$APP_USER" --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<'SQL'
-GRANT USAGE ON SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi, hr TO :"app_user";
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi, hr TO :"app_user";
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi, hr TO :"app_user";
+GRANT USAGE ON SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi, hr, pricing TO :"app_user";
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi, hr, pricing TO :"app_user";
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi, hr, pricing TO :"app_user";
 REVOKE UPDATE, DELETE ON platform.audit_logs, inventory.stock_ledger_entries, finance.journal_entries, finance.journal_lines, hr.payroll_items FROM :"app_user";
 SQL
 
-echo "[NERP-INIT] Zero-touch PostgreSQL 16 bootstrap complete (20 migrations, 13 schemas, append-only grants enforced)."
+echo "[NERP-INIT] Zero-touch PostgreSQL 16 bootstrap complete (32 migrations, 14 schemas, append-only grants enforced)."

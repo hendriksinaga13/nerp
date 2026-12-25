@@ -277,6 +277,22 @@ public sealed class NerpPostgresDbContext : DbContext
     public DbSet<NERP.Modules.Hr.Domain.WellnessPulseResponseRecord> HrWellnessPulseResponses => Set<NERP.Modules.Hr.Domain.WellnessPulseResponseRecord>();
     public DbSet<NERP.Modules.Hr.Domain.HrAnalyticsSnapshotRecord> HrAnalyticsSnapshots => Set<NERP.Modules.Hr.Domain.HrAnalyticsSnapshotRecord>();
 
+    // Pricing Engine V3 (Dedicated Schema pricing.* — 14 Relational Tables — ADR-031)
+    public DbSet<NERP.Modules.Pricing.Domain.PricingPriceListRecord> PricingPriceLists => Set<NERP.Modules.Pricing.Domain.PricingPriceListRecord>();
+    public DbSet<NERP.Modules.Pricing.Domain.PricingPriceListVersionRecord> PricingPriceListVersions => Set<NERP.Modules.Pricing.Domain.PricingPriceListVersionRecord>();
+    public DbSet<NERP.Modules.Pricing.Domain.PricingPriceListLineRecord> PricingPriceListLines => Set<NERP.Modules.Pricing.Domain.PricingPriceListLineRecord>();
+    public DbSet<NERP.Modules.Pricing.Domain.PricingAssignmentRecord> PricingAssignments => Set<NERP.Modules.Pricing.Domain.PricingAssignmentRecord>();
+    public DbSet<NERP.Modules.Pricing.Domain.CustomerContractPriceRecord> PricingContractPrices => Set<NERP.Modules.Pricing.Domain.CustomerContractPriceRecord>();
+    public DbSet<NERP.Modules.Pricing.Domain.PricingPolicyRecord> PricingPolicies => Set<NERP.Modules.Pricing.Domain.PricingPolicyRecord>();
+    public DbSet<NERP.Modules.Pricing.Domain.PricingPolicyRuleRecord> PricingPolicyRules => Set<NERP.Modules.Pricing.Domain.PricingPolicyRuleRecord>();
+    public DbSet<NERP.Modules.Pricing.Domain.RoundingPolicyRecord> PricingRoundingPolicies => Set<NERP.Modules.Pricing.Domain.RoundingPolicyRecord>();
+    public DbSet<NERP.Modules.Pricing.Domain.PricingPublicationRecord> PricingPublications => Set<NERP.Modules.Pricing.Domain.PricingPublicationRecord>();
+    public DbSet<NERP.Modules.Pricing.Domain.PricingEvaluationRecord> PricingEvaluations => Set<NERP.Modules.Pricing.Domain.PricingEvaluationRecord>();
+    public DbSet<NERP.Modules.Pricing.Domain.PricingEvaluationCandidateRecord> PricingEvaluationCandidates => Set<NERP.Modules.Pricing.Domain.PricingEvaluationCandidateRecord>();
+    public DbSet<NERP.Modules.Pricing.Domain.OfflineRulePackageRecord> PricingOfflinePackages => Set<NERP.Modules.Pricing.Domain.OfflineRulePackageRecord>();
+    public DbSet<NERP.Modules.Pricing.Domain.OfflinePackageAssignmentRecord> PricingOfflinePackageAssignments => Set<NERP.Modules.Pricing.Domain.OfflinePackageAssignmentRecord>();
+    public DbSet<NERP.Modules.Pricing.Domain.PricingRuleCompatibilityRecord> PricingRuleCompatibilities => Set<NERP.Modules.Pricing.Domain.PricingRuleCompatibilityRecord>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(NerpPostgresDbContext).Assembly);

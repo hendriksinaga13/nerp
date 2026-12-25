@@ -26,4 +26,7 @@
     <ProjectReference Include="..\..\src\NERP.Api\NERP.Api.csproj" />
     <ProjectReference Include="..\..\src\NERP.Worker\NERP.Worker.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\NERP.Modules.Pricing\NERP.Modules.Pricing.csproj" />
+  </ItemGroup>
 </Project>
