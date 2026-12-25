@@ -50,6 +50,11 @@ public sealed class HrmsTabViewModel : WorkspaceTabViewModel
     private HrPayrollPolicyDto? _selectedPayrollPolicy;
     private HrPayrollRunDto? _selectedPayrollRun;
     private HrPayrollItemDto? _selectedPayrollItem;
+    private HrLifecycleCaseDto? _selectedLifecycleCase;
+    private string _newReqCode = "REQ-2026-01";
+    private string _newReqTitle = "Logistics Specialist";
+    private string _newCourseCode = "K3-2026";
+    private string _newCourseTitle = "Pelatihan K3 & SOP Gudang";
 
     public HrmsTabViewModel(
         NerpDesktopApiClient api,
@@ -76,6 +81,10 @@ public sealed class HrmsTabViewModel : WorkspaceTabViewModel
         CalculatePayrollCommand = new AsyncRelayCommand(CalculatePayrollRunAsync);
         ApproveAndPostPayrollCommand = new AsyncRelayCommand(ApproveAndPostSelectedRunAsync);
         PreviewPayslipCommand = new RelayCommand(GeneratePayslipPreview);
+        CreateRequisitionCommand = new AsyncRelayCommand(CreateRequisitionAsync);
+        StartOffboardingCommand = new AsyncRelayCommand(StartOffboardingAsync);
+        CompleteLifecycleCaseCommand = new AsyncRelayCommand(CompleteSelectedLifecycleCaseAsync);
+        CreateCourseCommand = new AsyncRelayCommand(CreateCourseAsync);
     }
 
     public bool CanRunPayroll { get; }
@@ -90,6 +99,9 @@ public sealed class HrmsTabViewModel : WorkspaceTabViewModel
     public ObservableCollection<HrPayrollPolicyDto> PayrollPolicies { get; } = [];
     public ObservableCollection<HrPayrollRunDto> PayrollRuns { get; } = [];
     public ObservableCollection<HrPayrollItemDto> PayrollItems { get; } = [];
+    public ObservableCollection<HrJobRequisitionDto> JobRequisitions { get; } = [];
+    public ObservableCollection<HrLifecycleCaseDto> LifecycleCases { get; } = [];
+    public ObservableCollection<HrTrainingCourseDto> TrainingCourses { get; } = [];
 
     public AsyncRelayCommand RefreshCommand { get; }
     public AsyncRelayCommand CreateTerritoryCommand { get; }
@@ -104,6 +116,16 @@ public sealed class HrmsTabViewModel : WorkspaceTabViewModel
     public AsyncRelayCommand CalculatePayrollCommand { get; }
     public AsyncRelayCommand ApproveAndPostPayrollCommand { get; }
     public RelayCommand PreviewPayslipCommand { get; }
+    public AsyncRelayCommand CreateRequisitionCommand { get; }
+    public AsyncRelayCommand StartOffboardingCommand { get; }
+    public AsyncRelayCommand CompleteLifecycleCaseCommand { get; }
+    public AsyncRelayCommand CreateCourseCommand { get; }
+
+    public string NewReqCode { get => _newReqCode; set => SetProperty(ref _newReqCode, value); }
+    public string NewReqTitle { get => _newReqTitle; set => SetProperty(ref _newReqTitle, value); }
+    public string NewCourseCode { get => _newCourseCode; set => SetProperty(ref _newCourseCode, value); }
+    public string NewCourseTitle { get => _newCourseTitle; set => SetProperty(ref _newCourseTitle, value); }
+    public HrLifecycleCaseDto? SelectedLifecycleCase { get => _selectedLifecycleCase; set => SetProperty(ref _selectedLifecycleCase, value); }
 
     public string StatusMessage { get => _statusMessage; private set => SetProperty(ref _statusMessage, value); }
     public string NewTerritoryCode { get => _newTerritoryCode; set => SetProperty(ref _newTerritoryCode, value); }
@@ -217,7 +239,29 @@ public sealed class HrmsTabViewModel : WorkspaceTabViewModel
             SelectedPayrollRun ??= PayrollRuns.FirstOrDefault();
         }
 
-        StatusMessage = $"HRMS dimuat: {Territories.Count} wilayah, {Employees.Count} karyawan, {BenefitPlans.Count} paket benefit, {PayrollRuns.Count} payroll run.";
+        var reqRes = await _api.ListHrRequisitionsAsync();
+        if (reqRes.IsSuccess && reqRes.Value is not null)
+        {
+            JobRequisitions.Clear();
+            foreach (var item in reqRes.Value) JobRequisitions.Add(item);
+        }
+
+        var lcRes = await _api.ListHrLifecycleCasesAsync();
+        if (lcRes.IsSuccess && lcRes.Value is not null)
+        {
+            LifecycleCases.Clear();
+            foreach (var item in lcRes.Value) LifecycleCases.Add(item);
+            SelectedLifecycleCase ??= LifecycleCases.FirstOrDefault();
+        }
+
+        var crsRes = await _api.ListHrCoursesAsync();
+        if (crsRes.IsSuccess && crsRes.Value is not null)
+        {
+            TrainingCourses.Clear();
+            foreach (var item in crsRes.Value) TrainingCourses.Add(item);
+        }
+
+        StatusMessage = $"HRMS dimuat: {Territories.Count} wilayah, {Employees.Count} karyawan, {PayrollRuns.Count} payroll run, {JobRequisitions.Count} lowongan, {TrainingCourses.Count} kursus LMS.";
     }
 
     public async Task CreateTerritoryAsync()
@@ -365,5 +409,44 @@ public sealed class HrmsTabViewModel : WorkspaceTabViewModel
             SelectedPayrollItem.NetTakeHomePay);
         PayslipPreviewText = A4DocumentBuilder.RenderPlainPreview(doc);
         StatusMessage = $"Preview Slip Gaji A4 dibuat untuk {SelectedPayrollItem.EmployeeCode} — {SelectedPayrollItem.EmployeeName}.";
+    }
+
+    public async Task CreateRequisitionAsync()
+    {
+        if (SelectedDepartment is null || SelectedTerritory is null || SelectedPosition is null)
+        {
+            StatusMessage = "Pilih Wilayah, Departemen, dan Jabatan terlebih dahulu.";
+            return;
+        }
+        var res = await _api.CreateHrRequisitionAsync(SelectedDepartment.Id, SelectedTerritory.Id, SelectedPosition.Id, DateTime.UtcNow.Year, NewReqCode, NewReqTitle, 1);
+        if (!res.IsSuccess) { StatusMessage = res.Problem?.Detail ?? "Gagal membuka lowongan."; return; }
+        await RefreshTabAsync();
+        StatusMessage = $"Lowongan '{NewReqCode}' berhasil dibuka.";
+    }
+
+    public async Task StartOffboardingAsync()
+    {
+        if (SelectedEmployee is null) { StatusMessage = "Pilih karyawan terlebih dahulu."; return; }
+        var res = await _api.CreateHrLifecycleCaseAsync(SelectedEmployee.Id, 2, DateOnly.FromDateTime(DateTime.UtcNow), "Offboarding via Desktop WPF");
+        if (!res.IsSuccess) { StatusMessage = res.Problem?.Detail ?? "Gagal membuat case offboarding."; return; }
+        await RefreshTabAsync();
+        StatusMessage = $"Case offboarding (PP 35/2021) dibuat untuk {SelectedEmployee.EmployeeCode}.";
+    }
+
+    public async Task CompleteSelectedLifecycleCaseAsync()
+    {
+        if (SelectedLifecycleCase is null) { StatusMessage = "Pilih lifecycle case terlebih dahulu."; return; }
+        var res = await _api.CompleteHrLifecycleCaseAsync(SelectedLifecycleCase.Id);
+        if (!res.IsSuccess) { StatusMessage = res.Problem?.Detail ?? "Gagal menyelesaikan lifecycle case."; return; }
+        await RefreshTabAsync();
+        StatusMessage = "Lifecycle case selesai (akses IAM otomatis dicabut jika offboarding).";
+    }
+
+    public async Task CreateCourseAsync()
+    {
+        var res = await _api.CreateHrCourseAsync(NewCourseCode, NewCourseTitle, "COMPLIANCE", true, 4m);
+        if (!res.IsSuccess) { StatusMessage = res.Problem?.Detail ?? "Gagal membuat kursus LMS."; return; }
+        await RefreshTabAsync();
+        StatusMessage = $"Kursus LMS '{NewCourseCode}' berhasil ditambahkan.";
     }
 }

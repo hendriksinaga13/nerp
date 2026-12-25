@@ -96,7 +96,7 @@ jobs:
           dotnet-version: "8.0.x"
       - name: Install PostgreSQL Client
         run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
-      - name: Bootstrap 18 Migrations (13/13 Relational incl. HRMS hr.* Payroll) + Idempotent Re-Run + Least-Privilege nerp_app Role
+      - name: Bootstrap 19 Migrations (13/13 Relational incl. HRMS hr.* Pillars 1-11) + Idempotent Re-Run + Least-Privilege nerp_app Role
         env:
           PGPASSWORD: ci_admin_password_2026
         run: |

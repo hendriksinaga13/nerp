@@ -381,6 +381,168 @@ public sealed class InMemoryHrRepository : IHrRepository
         return Task.CompletedTask;
     }
 
+    // Pillar 8-11 InMemory Stores
+    private readonly ConcurrentDictionary<(Guid TenantId, Guid Id), JobRequisitionRecord> _jobReqs = new();
+    private readonly ConcurrentDictionary<(Guid TenantId, Guid Id), CandidateRecord> _candidates = new();
+    private readonly ConcurrentDictionary<(Guid TenantId, Guid Id), JobApplicationRecord> _applications = new();
+    private readonly ConcurrentDictionary<(Guid TenantId, Guid Id), LifecycleTemplateRecord> _lifecycleTemplates = new();
+    private readonly ConcurrentDictionary<(Guid TenantId, Guid Id), LifecycleCaseRecord> _lifecycleCases = new();
+    private readonly ConcurrentDictionary<(Guid TenantId, Guid Id), LifecycleTaskRecord> _lifecycleTasks = new();
+    private readonly ConcurrentDictionary<(Guid TenantId, Guid Id), PerformanceCycleRecord> _perfCycles = new();
+    private readonly ConcurrentDictionary<(Guid TenantId, Guid Id), PerformanceReviewRecord> _perfReviews = new();
+    private readonly ConcurrentDictionary<(Guid TenantId, Guid Id), TrainingCourseRecord> _courses = new();
+    private readonly ConcurrentDictionary<(Guid TenantId, Guid Id), TrainingEnrollmentRecord> _courseEnrollments = new();
+
+    public Task<JobRequisitionRecord?> GetJobRequisitionByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default)
+        => Task.FromResult(_jobReqs.TryGetValue((tenantId, id), out var v) ? v : null);
+
+    public Task<JobRequisitionRecord?> GetJobRequisitionByCodeAsync(Guid tenantId, string code, CancellationToken ct = default)
+        => Task.FromResult(_jobReqs.Values.FirstOrDefault(x => x.TenantId == tenantId && x.Code.Equals(code, StringComparison.OrdinalIgnoreCase)));
+
+    public Task<IReadOnlyList<JobRequisitionRecord>> ListJobRequisitionsAsync(Guid tenantId, Guid? departmentId, RequisitionStatus? status, CancellationToken ct = default)
+    {
+        var q = _jobReqs.Values.Where(x => x.TenantId == tenantId);
+        if (departmentId.HasValue) q = q.Where(x => x.DepartmentId == departmentId.Value);
+        if (status.HasValue) q = q.Where(x => x.Status == status.Value);
+        return Task.FromResult<IReadOnlyList<JobRequisitionRecord>>(q.OrderByDescending(x => x.CreatedAtUtc).ToList());
+    }
+
+    public Task SaveJobRequisitionAsync(JobRequisitionRecord req, CancellationToken ct = default)
+    {
+        _jobReqs[(req.TenantId, req.Id)] = req;
+        return Task.CompletedTask;
+    }
+
+    public Task<CandidateRecord?> GetCandidateByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default)
+        => Task.FromResult(_candidates.TryGetValue((tenantId, id), out var v) ? v : null);
+
+    public Task<IReadOnlyList<CandidateRecord>> ListCandidatesAsync(Guid tenantId, CancellationToken ct = default)
+        => Task.FromResult<IReadOnlyList<CandidateRecord>>(_candidates.Values.Where(x => x.TenantId == tenantId).OrderByDescending(x => x.CreatedAtUtc).ToList());
+
+    public Task SaveCandidateAsync(CandidateRecord candidate, CancellationToken ct = default)
+    {
+        _candidates[(candidate.TenantId, candidate.Id)] = candidate;
+        return Task.CompletedTask;
+    }
+
+    public Task<JobApplicationRecord?> GetJobApplicationByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default)
+        => Task.FromResult(_applications.TryGetValue((tenantId, id), out var v) ? v : null);
+
+    public Task<IReadOnlyList<JobApplicationRecord>> ListJobApplicationsAsync(Guid tenantId, Guid? requisitionId, CancellationToken ct = default)
+    {
+        var q = _applications.Values.Where(x => x.TenantId == tenantId);
+        if (requisitionId.HasValue) q = q.Where(x => x.RequisitionId == requisitionId.Value);
+        return Task.FromResult<IReadOnlyList<JobApplicationRecord>>(q.OrderByDescending(x => x.UpdatedAtUtc).ToList());
+    }
+
+    public Task SaveJobApplicationAsync(JobApplicationRecord app, CancellationToken ct = default)
+    {
+        _applications[(app.TenantId, app.Id)] = app;
+        return Task.CompletedTask;
+    }
+
+    public Task<LifecycleTemplateRecord?> GetLifecycleTemplateByCodeAsync(Guid tenantId, string code, CancellationToken ct = default)
+        => Task.FromResult(_lifecycleTemplates.Values.FirstOrDefault(x => x.TenantId == tenantId && x.Code.Equals(code, StringComparison.OrdinalIgnoreCase)));
+
+    public Task<IReadOnlyList<LifecycleTemplateRecord>> ListLifecycleTemplatesAsync(Guid tenantId, CancellationToken ct = default)
+        => Task.FromResult<IReadOnlyList<LifecycleTemplateRecord>>(_lifecycleTemplates.Values.Where(x => x.TenantId == tenantId).OrderBy(x => x.Code).ToList());
+
+    public Task SaveLifecycleTemplateAsync(LifecycleTemplateRecord template, CancellationToken ct = default)
+    {
+        _lifecycleTemplates[(template.TenantId, template.Id)] = template;
+        return Task.CompletedTask;
+    }
+
+    public Task<LifecycleCaseRecord?> GetLifecycleCaseByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default)
+        => Task.FromResult(_lifecycleCases.TryGetValue((tenantId, id), out var v) ? v : null);
+
+    public Task<IReadOnlyList<LifecycleCaseRecord>> ListLifecycleCasesAsync(Guid tenantId, Guid? employeeId, LifecycleCaseType? caseType, CancellationToken ct = default)
+    {
+        var q = _lifecycleCases.Values.Where(x => x.TenantId == tenantId);
+        if (employeeId.HasValue) q = q.Where(x => x.EmployeeId == employeeId.Value);
+        if (caseType.HasValue) q = q.Where(x => x.CaseType == caseType.Value);
+        return Task.FromResult<IReadOnlyList<LifecycleCaseRecord>>(q.OrderByDescending(x => x.CreatedAtUtc).ToList());
+    }
+
+    public Task SaveLifecycleCaseAsync(LifecycleCaseRecord lifecycleCase, CancellationToken ct = default)
+    {
+        _lifecycleCases[(lifecycleCase.TenantId, lifecycleCase.Id)] = lifecycleCase;
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<LifecycleTaskRecord>> ListLifecycleTasksAsync(Guid tenantId, Guid caseId, CancellationToken ct = default)
+        => Task.FromResult<IReadOnlyList<LifecycleTaskRecord>>(_lifecycleTasks.Values.Where(x => x.TenantId == tenantId && x.CaseId == caseId).ToList());
+
+    public Task SaveLifecycleTaskAsync(LifecycleTaskRecord task, CancellationToken ct = default)
+    {
+        _lifecycleTasks[(task.TenantId, task.Id)] = task;
+        return Task.CompletedTask;
+    }
+
+    public Task<PerformanceCycleRecord?> GetPerformanceCycleByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default)
+        => Task.FromResult(_perfCycles.TryGetValue((tenantId, id), out var v) ? v : null);
+
+    public Task<PerformanceCycleRecord?> GetPerformanceCycleByCodeAsync(Guid tenantId, string code, CancellationToken ct = default)
+        => Task.FromResult(_perfCycles.Values.FirstOrDefault(x => x.TenantId == tenantId && x.Code.Equals(code, StringComparison.OrdinalIgnoreCase)));
+
+    public Task<IReadOnlyList<PerformanceCycleRecord>> ListPerformanceCyclesAsync(Guid tenantId, CancellationToken ct = default)
+        => Task.FromResult<IReadOnlyList<PerformanceCycleRecord>>(_perfCycles.Values.Where(x => x.TenantId == tenantId).OrderByDescending(x => x.StartDate).ToList());
+
+    public Task SavePerformanceCycleAsync(PerformanceCycleRecord cycle, CancellationToken ct = default)
+    {
+        _perfCycles[(cycle.TenantId, cycle.Id)] = cycle;
+        return Task.CompletedTask;
+    }
+
+    public Task<PerformanceReviewRecord?> GetPerformanceReviewByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default)
+        => Task.FromResult(_perfReviews.TryGetValue((tenantId, id), out var v) ? v : null);
+
+    public Task<IReadOnlyList<PerformanceReviewRecord>> ListPerformanceReviewsAsync(Guid tenantId, Guid? cycleId, Guid? employeeId, CancellationToken ct = default)
+    {
+        var q = _perfReviews.Values.Where(x => x.TenantId == tenantId);
+        if (cycleId.HasValue) q = q.Where(x => x.CycleId == cycleId.Value);
+        if (employeeId.HasValue) q = q.Where(x => x.EmployeeId == employeeId.Value);
+        return Task.FromResult<IReadOnlyList<PerformanceReviewRecord>>(q.OrderByDescending(x => x.UpdatedAtUtc).ToList());
+    }
+
+    public Task SavePerformanceReviewAsync(PerformanceReviewRecord review, CancellationToken ct = default)
+    {
+        _perfReviews[(review.TenantId, review.Id)] = review;
+        return Task.CompletedTask;
+    }
+
+    public Task<TrainingCourseRecord?> GetTrainingCourseByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default)
+        => Task.FromResult(_courses.TryGetValue((tenantId, id), out var v) ? v : null);
+
+    public Task<TrainingCourseRecord?> GetTrainingCourseByCodeAsync(Guid tenantId, string code, CancellationToken ct = default)
+        => Task.FromResult(_courses.Values.FirstOrDefault(x => x.TenantId == tenantId && x.Code.Equals(code, StringComparison.OrdinalIgnoreCase)));
+
+    public Task<IReadOnlyList<TrainingCourseRecord>> ListTrainingCoursesAsync(Guid tenantId, CancellationToken ct = default)
+        => Task.FromResult<IReadOnlyList<TrainingCourseRecord>>(_courses.Values.Where(x => x.TenantId == tenantId).OrderBy(x => x.Code).ToList());
+
+    public Task SaveTrainingCourseAsync(TrainingCourseRecord course, CancellationToken ct = default)
+    {
+        _courses[(course.TenantId, course.Id)] = course;
+        return Task.CompletedTask;
+    }
+
+    public Task<TrainingEnrollmentRecord?> GetTrainingEnrollmentByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default)
+        => Task.FromResult(_courseEnrollments.TryGetValue((tenantId, id), out var v) ? v : null);
+
+    public Task<IReadOnlyList<TrainingEnrollmentRecord>> ListTrainingEnrollmentsAsync(Guid tenantId, Guid? courseId, Guid? employeeId, CancellationToken ct = default)
+    {
+        var q = _courseEnrollments.Values.Where(x => x.TenantId == tenantId);
+        if (courseId.HasValue) q = q.Where(x => x.CourseId == courseId.Value);
+        if (employeeId.HasValue) q = q.Where(x => x.EmployeeId == employeeId.Value);
+        return Task.FromResult<IReadOnlyList<TrainingEnrollmentRecord>>(q.OrderByDescending(x => x.EnrolledAtUtc).ToList());
+    }
+
+    public Task SaveTrainingEnrollmentAsync(TrainingEnrollmentRecord enrollment, CancellationToken ct = default)
+    {
+        _courseEnrollments[(enrollment.TenantId, enrollment.Id)] = enrollment;
+        return Task.CompletedTask;
+    }
+
     public Task AddOutboxAsync(OutboxMessage message, CancellationToken ct = default)
     {
         _outbox.Enqueue(message);

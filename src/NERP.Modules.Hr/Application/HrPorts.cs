@@ -99,6 +99,52 @@ public interface IHrRepository
     Task<IReadOnlyList<PayrollItemRecord>> ListPayrollItemsAsync(Guid tenantId, Guid payrollRunId, CancellationToken ct = default);
     Task AddPayrollItemsAsync(IReadOnlyList<PayrollItemRecord> items, CancellationToken ct = default);
 
+    // Pillar 8: Recruitment (ATS)
+    Task<JobRequisitionRecord?> GetJobRequisitionByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default);
+    Task<JobRequisitionRecord?> GetJobRequisitionByCodeAsync(Guid tenantId, string code, CancellationToken ct = default);
+    Task<IReadOnlyList<JobRequisitionRecord>> ListJobRequisitionsAsync(Guid tenantId, Guid? departmentId, RequisitionStatus? status, CancellationToken ct = default);
+    Task SaveJobRequisitionAsync(JobRequisitionRecord req, CancellationToken ct = default);
+
+    Task<CandidateRecord?> GetCandidateByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default);
+    Task<IReadOnlyList<CandidateRecord>> ListCandidatesAsync(Guid tenantId, CancellationToken ct = default);
+    Task SaveCandidateAsync(CandidateRecord candidate, CancellationToken ct = default);
+
+    Task<JobApplicationRecord?> GetJobApplicationByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default);
+    Task<IReadOnlyList<JobApplicationRecord>> ListJobApplicationsAsync(Guid tenantId, Guid? requisitionId, CancellationToken ct = default);
+    Task SaveJobApplicationAsync(JobApplicationRecord app, CancellationToken ct = default);
+
+    // Pillar 9: Onboarding & Offboarding
+    Task<LifecycleTemplateRecord?> GetLifecycleTemplateByCodeAsync(Guid tenantId, string code, CancellationToken ct = default);
+    Task<IReadOnlyList<LifecycleTemplateRecord>> ListLifecycleTemplatesAsync(Guid tenantId, CancellationToken ct = default);
+    Task SaveLifecycleTemplateAsync(LifecycleTemplateRecord template, CancellationToken ct = default);
+
+    Task<LifecycleCaseRecord?> GetLifecycleCaseByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default);
+    Task<IReadOnlyList<LifecycleCaseRecord>> ListLifecycleCasesAsync(Guid tenantId, Guid? employeeId, LifecycleCaseType? caseType, CancellationToken ct = default);
+    Task SaveLifecycleCaseAsync(LifecycleCaseRecord lifecycleCase, CancellationToken ct = default);
+
+    Task<IReadOnlyList<LifecycleTaskRecord>> ListLifecycleTasksAsync(Guid tenantId, Guid caseId, CancellationToken ct = default);
+    Task SaveLifecycleTaskAsync(LifecycleTaskRecord task, CancellationToken ct = default);
+
+    // Pillar 10: Performance Management
+    Task<PerformanceCycleRecord?> GetPerformanceCycleByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default);
+    Task<PerformanceCycleRecord?> GetPerformanceCycleByCodeAsync(Guid tenantId, string code, CancellationToken ct = default);
+    Task<IReadOnlyList<PerformanceCycleRecord>> ListPerformanceCyclesAsync(Guid tenantId, CancellationToken ct = default);
+    Task SavePerformanceCycleAsync(PerformanceCycleRecord cycle, CancellationToken ct = default);
+
+    Task<PerformanceReviewRecord?> GetPerformanceReviewByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default);
+    Task<IReadOnlyList<PerformanceReviewRecord>> ListPerformanceReviewsAsync(Guid tenantId, Guid? cycleId, Guid? employeeId, CancellationToken ct = default);
+    Task SavePerformanceReviewAsync(PerformanceReviewRecord review, CancellationToken ct = default);
+
+    // Pillar 11: Learning & Development (LMS)
+    Task<TrainingCourseRecord?> GetTrainingCourseByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default);
+    Task<TrainingCourseRecord?> GetTrainingCourseByCodeAsync(Guid tenantId, string code, CancellationToken ct = default);
+    Task<IReadOnlyList<TrainingCourseRecord>> ListTrainingCoursesAsync(Guid tenantId, CancellationToken ct = default);
+    Task SaveTrainingCourseAsync(TrainingCourseRecord course, CancellationToken ct = default);
+
+    Task<TrainingEnrollmentRecord?> GetTrainingEnrollmentByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default);
+    Task<IReadOnlyList<TrainingEnrollmentRecord>> ListTrainingEnrollmentsAsync(Guid tenantId, Guid? courseId, Guid? employeeId, CancellationToken ct = default);
+    Task SaveTrainingEnrollmentAsync(TrainingEnrollmentRecord enrollment, CancellationToken ct = default);
+
     Task AddOutboxAsync(OutboxMessage message, CancellationToken ct = default);
 }
 

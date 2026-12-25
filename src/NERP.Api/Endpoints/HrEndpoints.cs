@@ -332,6 +332,154 @@ public static class HrEndpoints
                 await AuditAsync(http, p, platform, "hr.payroll.approved_and_posted", "PayrollRun", res.Value!.Run.Id.ToString(), res.Value.Run, ct);
                 return Results.Ok(res.Value);
             }));
+
+        // Pillar 8: Recruitment (ATS)
+        hr.MapGet("/recruitment/requisitions", async (HttpContext http, Guid? departmentId, RequisitionStatus? status, HrLifecyclePerfLmsService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrRead, async p =>
+                Results.Ok(await svc.ListJobRequisitionsAsync(p.TenantId, departmentId, status, ct))));
+
+        hr.MapPost("/recruitment/requisitions", async (HttpContext http, CreateJobRequisitionCommand req, HrLifecyclePerfLmsService svc, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrRecruitmentManage, async p =>
+            {
+                var res = await svc.CreateJobRequisitionAsync(p.TenantId, req, p.Username, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "hr.requisition.created", "JobRequisition", res.Value!.Id.ToString(), res.Value, ct);
+                return Results.Created($"/api/v1/hr/recruitment/requisitions/{res.Value.Id}", res.Value);
+            }));
+
+        hr.MapGet("/recruitment/candidates", async (HttpContext http, HrLifecyclePerfLmsService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrRead, async p =>
+                Results.Ok(await svc.ListCandidatesAsync(p.TenantId, ct))));
+
+        hr.MapPost("/recruitment/candidates", async (HttpContext http, CreateCandidateCommand req, HrLifecyclePerfLmsService svc, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrRecruitmentManage, async p =>
+            {
+                var res = await svc.CreateCandidateAsync(p.TenantId, req, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "hr.candidate.created", "Candidate", res.Value!.Id.ToString(), res.Value, ct);
+                return Results.Created($"/api/v1/hr/recruitment/candidates/{res.Value.Id}", res.Value);
+            }));
+
+        hr.MapGet("/recruitment/applications", async (HttpContext http, Guid? requisitionId, HrLifecyclePerfLmsService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrRead, async p =>
+                Results.Ok(await svc.ListJobApplicationsAsync(p.TenantId, requisitionId, ct))));
+
+        hr.MapPost("/recruitment/applications", async (HttpContext http, CreateJobApplicationCommand req, HrLifecyclePerfLmsService svc, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrRecruitmentManage, async p =>
+            {
+                var res = await svc.CreateJobApplicationAsync(p.TenantId, req, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "hr.application.created", "JobApplication", res.Value!.Id.ToString(), res.Value, ct);
+                return Results.Created($"/api/v1/hr/recruitment/applications/{res.Value.Id}", res.Value);
+            }));
+
+        hr.MapPost("/recruitment/applications/{applicationId:guid}/stage", async (HttpContext http, Guid applicationId, AdvanceApplicationStageCommand req, HrLifecyclePerfLmsService svc, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrRecruitmentManage, async p =>
+            {
+                var res = await svc.AdvanceApplicationStageAsync(p.TenantId, applicationId, req, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "hr.application.stage_updated", "JobApplication", res.Value!.Id.ToString(), res.Value, ct);
+                return Results.Ok(res.Value);
+            }));
+
+        hr.MapPost("/recruitment/applications/{applicationId:guid}/hire", async (HttpContext http, Guid applicationId, HireCandidateCommand req, HrLifecyclePerfLmsService svc, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrRecruitmentManage, async p =>
+            {
+                var res = await svc.HireCandidateAsync(p.TenantId, applicationId, req, p.Username, http.TraceIdentifier, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "hr.candidate.hired", "JobApplication", res.Value!.Application.Id.ToString(), res.Value.Employee, ct);
+                return Results.Ok(res.Value);
+            }));
+
+        // Pillar 9: Onboarding & Offboarding
+        hr.MapGet("/lifecycle/cases", async (HttpContext http, Guid? employeeId, LifecycleCaseType? caseType, HrLifecyclePerfLmsService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrRead, async p =>
+                Results.Ok(await svc.ListLifecycleCasesAsync(p.TenantId, employeeId, caseType, ct))));
+
+        hr.MapPost("/lifecycle/cases", async (HttpContext http, CreateLifecycleCaseCommand req, HrLifecyclePerfLmsService svc, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrLifecycleManage, async p =>
+            {
+                var res = await svc.CreateLifecycleCaseAsync(p.TenantId, req, p.Username, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "hr.lifecycle_case.created", "LifecycleCase", res.Value!.Id.ToString(), res.Value, ct);
+                return Results.Created($"/api/v1/hr/lifecycle/cases/{res.Value.Id}", res.Value);
+            }));
+
+        hr.MapGet("/lifecycle/cases/{caseId:guid}/tasks", async (HttpContext http, Guid caseId, HrLifecyclePerfLmsService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrRead, async p =>
+                Results.Ok(await svc.ListLifecycleTasksAsync(p.TenantId, caseId, ct))));
+
+        hr.MapPost("/lifecycle/cases/{caseId:guid}/complete", async (HttpContext http, Guid caseId, HrLifecyclePerfLmsService svc, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrLifecycleManage, async p =>
+            {
+                var res = await svc.CompleteLifecycleCaseAsync(p.TenantId, caseId, p.Username, http.TraceIdentifier, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "hr.lifecycle_case.completed", "LifecycleCase", res.Value!.Id.ToString(), res.Value, ct);
+                return Results.Ok(res.Value);
+            }));
+
+        // Pillar 10: Performance Management
+        hr.MapGet("/performance/cycles", async (HttpContext http, HrLifecyclePerfLmsService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrRead, async p =>
+                Results.Ok(await svc.ListPerformanceCyclesAsync(p.TenantId, ct))));
+
+        hr.MapPost("/performance/cycles", async (HttpContext http, CreatePerformanceCycleCommand req, HrLifecyclePerfLmsService svc, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrPerformanceManage, async p =>
+            {
+                var res = await svc.CreatePerformanceCycleAsync(p.TenantId, req, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "hr.performance_cycle.created", "PerformanceCycle", res.Value!.Id.ToString(), res.Value, ct);
+                return Results.Created($"/api/v1/hr/performance/cycles/{res.Value.Id}", res.Value);
+            }));
+
+        hr.MapGet("/performance/reviews", async (HttpContext http, Guid? cycleId, Guid? employeeId, HrLifecyclePerfLmsService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrRead, async p =>
+                Results.Ok(await svc.ListPerformanceReviewsAsync(p.TenantId, cycleId, employeeId, ct))));
+
+        hr.MapPost("/performance/reviews", async (HttpContext http, SubmitPerformanceReviewCommand req, HrLifecyclePerfLmsService svc, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrPerformanceManage, async p =>
+            {
+                var res = await svc.SubmitPerformanceReviewAsync(p.TenantId, req, p.Username, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "hr.performance_review.submitted", "PerformanceReview", res.Value!.Id.ToString(), res.Value, ct);
+                return Results.Created($"/api/v1/hr/performance/reviews/{res.Value.Id}", res.Value);
+            }));
+
+        // Pillar 11: Learning & Development (LMS)
+        hr.MapGet("/lms/courses", async (HttpContext http, HrLifecyclePerfLmsService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrRead, async p =>
+                Results.Ok(await svc.ListTrainingCoursesAsync(p.TenantId, ct))));
+
+        hr.MapPost("/lms/courses", async (HttpContext http, CreateTrainingCourseCommand req, HrLifecyclePerfLmsService svc, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrLmsManage, async p =>
+            {
+                var res = await svc.CreateTrainingCourseAsync(p.TenantId, req, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "hr.lms_course.created", "TrainingCourse", res.Value!.Id.ToString(), res.Value, ct);
+                return Results.Created($"/api/v1/hr/lms/courses/{res.Value.Id}", res.Value);
+            }));
+
+        hr.MapGet("/lms/enrollments", async (HttpContext http, Guid? courseId, Guid? employeeId, HrLifecyclePerfLmsService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrRead, async p =>
+                Results.Ok(await svc.ListTrainingEnrollmentsAsync(p.TenantId, courseId, employeeId, ct))));
+
+        hr.MapPost("/lms/enrollments", async (HttpContext http, EnrollTrainingCommand req, HrLifecyclePerfLmsService svc, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrLmsManage, async p =>
+            {
+                var res = await svc.EnrollTrainingAsync(p.TenantId, req, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "hr.lms_enrollment.created", "TrainingEnrollment", res.Value!.Id.ToString(), res.Value, ct);
+                return Results.Created($"/api/v1/hr/lms/enrollments/{res.Value.Id}", res.Value);
+            }));
+
+        hr.MapPost("/lms/enrollments/{enrollmentId:guid}/complete", async (HttpContext http, Guid enrollmentId, CompleteTrainingCommand req, HrLifecyclePerfLmsService svc, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrLmsManage, async p =>
+            {
+                var res = await svc.CompleteTrainingAsync(p.TenantId, enrollmentId, req, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "hr.lms_enrollment.completed", "TrainingEnrollment", res.Value!.Id.ToString(), res.Value, ct);
+                return Results.Ok(res.Value);
+            }));
     }
 
     private static async Task<IResult> WithAuthAsync(HttpContext http, string permission, Func<AuthenticatedPrincipal, Task<IResult>> action)
@@ -348,7 +496,7 @@ public static class HrEndpoints
     {
         "NOT_FOUND" => Problem(http, StatusCodes.Status404NotFound, code, message),
         "HR_SOD_VIOLATION" or "FORBIDDEN" => Problem(http, StatusCodes.Status403Forbidden, code, message),
-        "CONFLICT" or "HR_BELOW_MINIMUM_WAGE" or "HR_LEAVE_OVERLAP" or "HR_INSUFFICIENT_LEAVE_BALANCE"
+        "CONFLICT" or "HR_BELOW_MINIMUM_WAGE" or "HR_LEAVE_OVERLAP" or "HR_INSUFFICIENT_LEAVE_BALANCE" or "HR_HEADCOUNT_BUDGET_EXCEEDED"
             => Problem(http, StatusCodes.Status409Conflict, code, message),
         _ => Problem(http, StatusCodes.Status400BadRequest, code, message)
     };
