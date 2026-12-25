@@ -205,6 +205,7 @@ public static class Program
         await RunAsyncCheck("SPI-004: Wave SPI-5 Governed Commercial Override Maker-Checker SoD (403 Self -> 200 Peer) & Mandatory Promo/Tax Recalculation", CheckWaveSpi4OverrideSodAndMandatoryRecalcAsync);
         await RunAsyncCheck("SPI-005: Wave SPI-5 Sales Return Lineage to Original Immutable Snapshot (Exact Proportional Discount/Tax/Credit Reversal & Over-Return Guard)", CheckWaveSpi5ProportionalReturnLineageAsync);
         await RunAsyncCheck("DESK-025: Wave SPI-6 Desktop WPF SalesO2cView Commercial Orchestration V3 (Zero-GUID, 100% DynamicResource & Live Cart Evaluation)", CheckWaveSpi6DesktopSalesCommercialViewAsync);
+        RunCheck("O2C-000: Wave O2C-0 Sales (O2C) End-to-End Enterprise Blueprint (NERP-O2C-BRS-001), O2C-OD-001..016, Skill #13, Rule #12, ADR-034 & Audit Gate", CheckSalesO2cEnterpriseGovernance);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -8507,6 +8508,42 @@ public static class Program
         ];
         foreach (var tbl in requiredTables)
             AssertTrue(erd.Contains(tbl, StringComparison.Ordinal), $"SPI-000 SALES_PRICING_INTEGRATION_ERD.md missing table '{tbl}'.");
+    }
+
+    private static void CheckSalesO2cEnterpriseGovernance()
+    {
+        var repoRoot = FindRepoRoot();
+        var blueprintPath = Path.Combine(repoRoot, "docs", "sales-o2c", "NERP_SALES_O2C_ENTERPRISE_V3_BLUEPRINT.md");
+        var skillPath = Path.Combine(repoRoot, ".agents", "skills", "nerp-sales-o2c-enterprise-standards", "SKILL.md");
+        var rulePath = Path.Combine(repoRoot, ".agents", "rules", "nerp-sales-o2c-enterprise.md");
+        var adrPath = Path.Combine(repoRoot, "docs", "adr", "ADR-034-sales-o2c-end-to-end-desktop-and-commercial-bridge.md");
+        var auditRunnerPath = Path.Combine(repoRoot, ".agents", "skills", "nerp-enterprise-v3-application-audit", "scripts", "run-nerp-audit.sh");
+
+        foreach (var path in new[] { blueprintPath, skillPath, rulePath, adrPath, auditRunnerPath })
+            AssertTrue(File.Exists(path), $"O2C-000 Missing governance artifact: {path}");
+
+        var blueprint = File.ReadAllText(blueprintPath);
+        var skill = File.ReadAllText(skillPath);
+        var rule = File.ReadAllText(rulePath);
+        var adr = File.ReadAllText(adrPath);
+        var auditRunner = File.ReadAllText(auditRunnerPath);
+
+        AssertTrue(blueprint.Contains("NERP-O2C-BRS-001", StringComparison.Ordinal)
+                   && blueprint.Contains("O2C-OD-001", StringComparison.Ordinal)
+                   && blueprint.Contains("O2C-OD-016", StringComparison.Ordinal),
+            "O2C-000 Blueprint missing NERP-O2C-BRS-001 or O2C-OD-001..016.");
+        AssertTrue(skill.Contains("nerp-sales-o2c-enterprise-standards", StringComparison.Ordinal)
+                   && skill.Contains("ADR-034", StringComparison.Ordinal),
+            "O2C-000 Skill #13 missing required header or ADR-034 reference.");
+        AssertTrue(rule.Contains("ADR-034", StringComparison.Ordinal)
+                   && rule.Contains("FORCE ROW LEVEL SECURITY", StringComparison.Ordinal),
+            "O2C-000 Rule #12 missing ADR-034 or FORCE RLS constraint.");
+        AssertTrue(adr.Contains("ADR-034", StringComparison.Ordinal)
+                   && adr.Contains("SALES_PRICE_NOT_FOUND", StringComparison.Ordinal),
+            "O2C-000 ADR-034 missing required decision locks.");
+        AssertTrue(auditRunner.Contains("nerp-sales-o2c-enterprise-standards/SKILL.md", StringComparison.Ordinal)
+                   && auditRunner.Contains("nerp-sales-o2c-enterprise.md", StringComparison.Ordinal),
+            "O2C-000 run-nerp-audit.sh missing Sales O2C Enterprise skill/rule gate.");
     }
 
     private static void CheckSalesCommercialSqlMigration002()
