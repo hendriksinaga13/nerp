@@ -109,6 +109,7 @@ public static class PostgresPersistenceServiceCollectionExtensions
         services.Replace(ServiceDescriptor.Singleton<IIntegrationsBiRepository, PostgresIntegrationsBiRepository>());
         services.Replace(ServiceDescriptor.Singleton<NERP.Modules.Hr.Application.IHrRepository, PostgresHrRepository>());
         services.Replace(ServiceDescriptor.Singleton<NERP.Modules.Pricing.Application.IPricingRepository, PostgresPricingRepository>());
+        services.Replace(ServiceDescriptor.Singleton<NERP.Modules.Promotion.Application.IPromotionRepository, PostgresPromotionRepository>());
 
         return services;
     }

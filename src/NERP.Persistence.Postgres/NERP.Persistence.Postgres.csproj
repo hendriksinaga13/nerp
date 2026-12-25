@@ -25,5 +25,6 @@
     <ProjectReference Include="..\NERP.Modules.IntegrationsAndBi\NERP.Modules.IntegrationsAndBi.csproj" />
     <ProjectReference Include="..\NERP.Modules.Hr\NERP.Modules.Hr.csproj" />
     <ProjectReference Include="..\NERP.Modules.Pricing\NERP.Modules.Pricing.csproj" />
+    <ProjectReference Include="..\NERP.Modules.Promotion\NERP.Modules.Promotion.csproj" />
   </ItemGroup>
 </Project>

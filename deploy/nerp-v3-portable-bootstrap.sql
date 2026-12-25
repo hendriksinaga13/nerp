@@ -4687,3 +4687,309 @@ BEGIN
 END $$;
 
 COMMIT;
+
+-- =========================================================================
+-- MIGRATION 33: promotion 001 (campaigns, promotions, versions, rules, targets, benefits, approvals)
+-- =========================================================================
+-- NERP Enterprise V3 — Waves DPE-1..2 (NERP-DPE-V3 / ADR-032):
+-- Schema promotion.* (15th PG16 Schema): Campaigns, Promotions, Immutable Versions, Rules, Targets, Benefits & Approvals
+-- 100% Idempotent PostgreSQL 16 DDL with Composite Tenant FKs & Universal FORCE RLS
+
+CREATE SCHEMA IF NOT EXISTS promotion;
+
+CREATE TABLE IF NOT EXISTS promotion.campaigns (
+    id                UUID PRIMARY KEY,
+    tenant_id         UUID NOT NULL,
+    code              VARCHAR(64) NOT NULL,
+    name              VARCHAR(200) NOT NULL,
+    owner_name        VARCHAR(128) NOT NULL,
+    objective         TEXT,
+    cost_center_ref   VARCHAR(64),
+    business_timezone VARCHAR(64) NOT NULL DEFAULT 'Asia/Jakarta',
+    status            VARCHAR(32) NOT NULL DEFAULT 'Active',
+    effective_from    TIMESTAMPTZ NOT NULL,
+    effective_to      TIMESTAMPTZ,
+    version           BIGINT NOT NULL DEFAULT 0,
+    created_at_utc    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by        VARCHAR(128) NOT NULL,
+    updated_at_utc    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_by        VARCHAR(128) NOT NULL,
+    CONSTRAINT uq_promo_camp_tid_id UNIQUE (tenant_id, id),
+    CONSTRAINT uq_promo_camp_code UNIQUE (tenant_id, code),
+    CONSTRAINT ck_promo_camp_dates CHECK (effective_to IS NULL OR effective_to > effective_from)
+);
+
+CREATE TABLE IF NOT EXISTS promotion.promotions (
+    id                UUID PRIMARY KEY,
+    tenant_id         UUID NOT NULL,
+    campaign_id       UUID NOT NULL,
+    code              VARCHAR(64) NOT NULL,
+    name              VARCHAR(200) NOT NULL,
+    promotion_type    VARCHAR(40) NOT NULL,
+    priority          INT NOT NULL DEFAULT 10,
+    exclusivity_group VARCHAR(64) NOT NULL DEFAULT 'DEFAULT',
+    is_stackable      BOOLEAN NOT NULL DEFAULT FALSE,
+    status            VARCHAR(32) NOT NULL DEFAULT 'Draft',
+    effective_from    TIMESTAMPTZ NOT NULL,
+    effective_to      TIMESTAMPTZ,
+    version           BIGINT NOT NULL DEFAULT 0,
+    created_at_utc    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by        VARCHAR(128) NOT NULL,
+    updated_at_utc    TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_by        VARCHAR(128) NOT NULL,
+    CONSTRAINT uq_promo_hdr_tid_id UNIQUE (tenant_id, id),
+    CONSTRAINT uq_promo_hdr_code UNIQUE (tenant_id, code),
+    CONSTRAINT ck_promo_hdr_dates CHECK (effective_to IS NULL OR effective_to > effective_from),
+    FOREIGN KEY (tenant_id, campaign_id) REFERENCES promotion.campaigns(tenant_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS promotion.promotion_versions (
+    id               UUID PRIMARY KEY,
+    tenant_id        UUID NOT NULL,
+    promotion_id     UUID NOT NULL,
+    version_no       INT NOT NULL,
+    status           VARCHAR(32) NOT NULL DEFAULT 'Draft',
+    published_at_utc TIMESTAMPTZ,
+    published_by     VARCHAR(128),
+    content_hash     CHAR(64),
+    created_at_utc   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by       VARCHAR(128) NOT NULL,
+    CONSTRAINT uq_promo_ver_tid_id UNIQUE (tenant_id, id),
+    CONSTRAINT uq_promo_ver_no UNIQUE (tenant_id, promotion_id, version_no),
+    FOREIGN KEY (tenant_id, promotion_id) REFERENCES promotion.promotions(tenant_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS promotion.promotion_rules (
+    id             UUID PRIMARY KEY,
+    tenant_id      UUID NOT NULL,
+    version_id     UUID NOT NULL,
+    rule_code      VARCHAR(64) NOT NULL,
+    rule_type      VARCHAR(40) NOT NULL,
+    schema_version VARCHAR(20) NOT NULL DEFAULT '1.0',
+    priority       INT NOT NULL DEFAULT 10,
+    condition_json JSONB NOT NULL DEFAULT '{}'::jsonb,
+    FOREIGN KEY (tenant_id, version_id) REFERENCES promotion.promotion_versions(tenant_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS promotion.promotion_targets (
+    id           UUID PRIMARY KEY,
+    tenant_id    UUID NOT NULL,
+    version_id   UUID NOT NULL,
+    target_type  VARCHAR(40) NOT NULL,
+    target_id    UUID,
+    target_code  VARCHAR(64),
+    is_exclusion BOOLEAN NOT NULL DEFAULT FALSE,
+    FOREIGN KEY (tenant_id, version_id) REFERENCES promotion.promotion_versions(tenant_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS promotion.promotion_benefits (
+    id                UUID PRIMARY KEY,
+    tenant_id         UUID NOT NULL,
+    version_id        UUID NOT NULL,
+    benefit_type      VARCHAR(40) NOT NULL,
+    discount_percent  NUMERIC(9,4),
+    discount_amount   NUMERIC(18,4),
+    min_qty           NUMERIC(18,6),
+    min_amount        NUMERIC(18,4),
+    buy_qty           INT,
+    free_qty          INT,
+    reward_product_id UUID,
+    reward_uom_id     UUID,
+    max_discount_cap  NUMERIC(18,4),
+    bundle_price      NUMERIC(18,4),
+    FOREIGN KEY (tenant_id, version_id) REFERENCES promotion.promotion_versions(tenant_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS promotion.promotion_approvals (
+    id             UUID PRIMARY KEY,
+    tenant_id      UUID NOT NULL,
+    version_id     UUID NOT NULL,
+    action         VARCHAR(32) NOT NULL,
+    requested_by   VARCHAR(128) NOT NULL,
+    reviewed_by    VARCHAR(128),
+    decision       VARCHAR(32) NOT NULL,
+    reason         TEXT,
+    is_emergency   BOOLEAN NOT NULL DEFAULT FALSE,
+    decided_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    FOREIGN KEY (tenant_id, version_id) REFERENCES promotion.promotion_versions(tenant_id, id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_promo_hdr_active ON promotion.promotions (tenant_id, status, effective_from, effective_to);
+CREATE INDEX IF NOT EXISTS idx_promo_ver_lookup ON promotion.promotion_versions (tenant_id, promotion_id, status);
+CREATE INDEX IF NOT EXISTS idx_promo_tgt_ver ON promotion.promotion_targets (tenant_id, version_id, target_type);
+CREATE INDEX IF NOT EXISTS idx_promo_ben_ver ON promotion.promotion_benefits (tenant_id, version_id);
+
+DO $$
+DECLARE
+    tbl TEXT;
+BEGIN
+    FOREACH tbl IN ARRAY ARRAY[
+        'campaigns', 'promotions', 'promotion_versions',
+        'promotion_rules', 'promotion_targets', 'promotion_benefits', 'promotion_approvals'
+    ]
+    LOOP
+        EXECUTE format('ALTER TABLE promotion.%I ENABLE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('ALTER TABLE promotion.%I FORCE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('DROP POLICY IF EXISTS rls_promotion_%I_tenant ON promotion.%I;', tbl, tbl);
+        EXECUTE format(
+            'CREATE POLICY rls_promotion_%I_tenant ON promotion.%I USING (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid);',
+            tbl, tbl
+        );
+    END LOOP;
+END $$;
+
+-- =========================================================================
+-- MIGRATION 34: promotion 002 (budgets, usage_reservations, evaluations, allocations)
+-- =========================================================================
+-- NERP Enterprise V3 — Waves DPE-3..6 (NERP-DPE-V3 / ADR-032):
+-- Budgets, Concurrency-Safe Idempotent Usage Reservations, Evaluation Audit & Pro-Rata Allocations
+-- 100% Idempotent PostgreSQL 16 DDL with Composite Tenant FKs & Universal FORCE RLS
+
+CREATE TABLE IF NOT EXISTS promotion.promotion_budgets (
+    id                      UUID PRIMARY KEY,
+    tenant_id               UUID NOT NULL,
+    promotion_id            UUID NOT NULL,
+    max_budget_amount       NUMERIC(18,4),
+    reserved_budget_amount  NUMERIC(18,4) NOT NULL DEFAULT 0,
+    consumed_budget_amount  NUMERIC(18,4) NOT NULL DEFAULT 0,
+    max_redemptions         INT,
+    reserved_redemptions    INT NOT NULL DEFAULT 0,
+    consumed_redemptions    INT NOT NULL DEFAULT 0,
+    per_customer_limit      INT,
+    updated_at_utc          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_promo_bgt_tid_id UNIQUE (tenant_id, id),
+    CONSTRAINT uq_promo_bgt_promo UNIQUE (tenant_id, promotion_id),
+    FOREIGN KEY (tenant_id, promotion_id) REFERENCES promotion.promotions(tenant_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS promotion.promotion_usage_reservations (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL,
+    budget_id       UUID NOT NULL,
+    idempotency_key VARCHAR(128) NOT NULL,
+    document_id     UUID NOT NULL,
+    customer_id     UUID,
+    status          VARCHAR(32) NOT NULL DEFAULT 'Reserved',
+    reserved_amount NUMERIC(18,4) NOT NULL DEFAULT 0,
+    reserved_qty    INT NOT NULL DEFAULT 1,
+    created_at_utc  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at_utc  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_promo_res_idem UNIQUE (tenant_id, idempotency_key),
+    FOREIGN KEY (tenant_id, budget_id) REFERENCES promotion.promotion_budgets(tenant_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS promotion.promotion_evaluations (
+    id               UUID PRIMARY KEY,
+    tenant_id        UUID NOT NULL,
+    context_hash     CHAR(64) NOT NULL,
+    result_status    VARCHAR(32) NOT NULL,
+    error_code       VARCHAR(64),
+    currency_code    CHAR(3) NOT NULL DEFAULT 'IDR',
+    total_discount   NUMERIC(18,4) NOT NULL DEFAULT 0,
+    total_bonus_qty  NUMERIC(18,6) NOT NULL DEFAULT 0,
+    correlation_id   VARCHAR(128),
+    evaluated_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    evaluated_by     VARCHAR(128) NOT NULL,
+    CONSTRAINT uq_promo_eval_tid_id UNIQUE (tenant_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS promotion.promotion_allocations (
+    id                   UUID PRIMARY KEY,
+    tenant_id            UUID NOT NULL,
+    evaluation_id        UUID NOT NULL,
+    document_type        VARCHAR(40) NOT NULL,
+    document_id          UUID NOT NULL,
+    line_no              INT NOT NULL,
+    product_id           UUID NOT NULL,
+    promotion_version_id UUID NOT NULL,
+    allocated_discount   NUMERIC(18,4) NOT NULL DEFAULT 0,
+    bonus_qty            NUMERIC(18,6) NOT NULL DEFAULT 0,
+    reward_product_id    UUID,
+    trace_hash           CHAR(64) NOT NULL,
+    FOREIGN KEY (tenant_id, evaluation_id) REFERENCES promotion.promotion_evaluations(tenant_id, id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_promo_res_budget ON promotion.promotion_usage_reservations (tenant_id, budget_id, status);
+CREATE INDEX IF NOT EXISTS idx_promo_eval_lookup ON promotion.promotion_evaluations (tenant_id, evaluated_at_utc DESC);
+CREATE INDEX IF NOT EXISTS idx_promo_alloc_doc ON promotion.promotion_allocations (tenant_id, document_id, line_no);
+
+DO $$
+DECLARE
+    tbl TEXT;
+BEGIN
+    FOREACH tbl IN ARRAY ARRAY[
+        'promotion_budgets', 'promotion_usage_reservations',
+        'promotion_evaluations', 'promotion_allocations'
+    ]
+    LOOP
+        EXECUTE format('ALTER TABLE promotion.%I ENABLE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('ALTER TABLE promotion.%I FORCE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('DROP POLICY IF EXISTS rls_promotion_%I_tenant ON promotion.%I;', tbl, tbl);
+        EXECUTE format(
+            'CREATE POLICY rls_promotion_%I_tenant ON promotion.%I USING (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid);',
+            tbl, tbl
+        );
+    END LOOP;
+END $$;
+
+-- =========================================================================
+-- MIGRATION 35: promotion 003 (offline_packages, offline_assignments, rule_compatibility)
+-- =========================================================================
+-- NERP Enterprise V3 — Wave DPE-7 (NERP-DPE-V3 / ADR-032):
+-- HMAC-SHA256 Signed SFA Offline Promotion Packages, Assignments & Compatibility Matrix
+-- 100% Idempotent PostgreSQL 16 DDL with Composite Tenant FKs & Universal FORCE RLS
+
+CREATE TABLE IF NOT EXISTS promotion.promotion_offline_packages (
+    id             UUID PRIMARY KEY,
+    tenant_id      UUID NOT NULL,
+    version        VARCHAR(40) NOT NULL,
+    schema_version VARCHAR(20) NOT NULL DEFAULT '3.0',
+    valid_from_utc TIMESTAMPTZ NOT NULL,
+    valid_to_utc   TIMESTAMPTZ NOT NULL,
+    content_hash   CHAR(64) NOT NULL,
+    signature_ref  VARCHAR(128) NOT NULL,
+    payload_json   JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by     VARCHAR(128) NOT NULL,
+    CONSTRAINT uq_promo_offpkg_tid_id UNIQUE (tenant_id, id),
+    CONSTRAINT ck_promo_offpkg_dates CHECK (valid_to_utc > valid_from_utc)
+);
+
+CREATE TABLE IF NOT EXISTS promotion.promotion_offline_assignments (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL,
+    package_id      UUID NOT NULL,
+    scope_type      VARCHAR(32) NOT NULL,
+    scope_id        UUID NOT NULL,
+    assigned_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    assigned_by     VARCHAR(128) NOT NULL,
+    FOREIGN KEY (tenant_id, package_id) REFERENCES promotion.promotion_offline_packages(tenant_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS promotion.promotion_rule_compatibility (
+    id                UUID PRIMARY KEY,
+    tenant_id         UUID NOT NULL,
+    rule_type         VARCHAR(40) NOT NULL,
+    rule_version      VARCHAR(20) NOT NULL DEFAULT '1.0',
+    offline_supported BOOLEAN NOT NULL DEFAULT TRUE,
+    limitation_code   VARCHAR(64),
+    CONSTRAINT uq_promo_compat UNIQUE (tenant_id, rule_type, rule_version)
+);
+
+DO $$
+DECLARE
+    tbl TEXT;
+BEGIN
+    FOREACH tbl IN ARRAY ARRAY[
+        'promotion_offline_packages', 'promotion_offline_assignments', 'promotion_rule_compatibility'
+    ]
+    LOOP
+        EXECUTE format('ALTER TABLE promotion.%I ENABLE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('ALTER TABLE promotion.%I FORCE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('DROP POLICY IF EXISTS rls_promotion_%I_tenant ON promotion.%I;', tbl, tbl);
+        EXECUTE format(
+            'CREATE POLICY rls_promotion_%I_tenant ON promotion.%I USING (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid);',
+            tbl, tbl
+        );
+    END LOOP;
+END $$;
