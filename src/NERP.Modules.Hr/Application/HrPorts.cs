@@ -73,6 +73,32 @@ public interface IHrRepository
     Task<bool> HasOverlappingLeaveAsync(Guid tenantId, Guid employeeId, DateOnly startDate, DateOnly endDate, Guid? excludeRequestId = null, CancellationToken ct = default);
     Task SaveLeaveRequestAsync(LeaveRequestRecord request, CancellationToken ct = default);
 
+    // Pillar 6: Benefits Administration
+    Task<BenefitPlanRecord?> GetBenefitPlanByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default);
+    Task<BenefitPlanRecord?> GetBenefitPlanByCodeAsync(Guid tenantId, string code, CancellationToken ct = default);
+    Task<IReadOnlyList<BenefitPlanRecord>> ListBenefitPlansAsync(Guid tenantId, CancellationToken ct = default);
+    Task SaveBenefitPlanAsync(BenefitPlanRecord plan, CancellationToken ct = default);
+
+    Task<IReadOnlyList<EmployeeBenefitEnrollmentRecord>> ListBenefitEnrollmentsAsync(Guid tenantId, Guid? employeeId, bool activeOnly = false, CancellationToken ct = default);
+    Task SaveBenefitEnrollmentAsync(EmployeeBenefitEnrollmentRecord enrollment, CancellationToken ct = default);
+
+    // Pillar 7: Multi-Territory Payroll
+    Task<PayrollPolicyRecord?> GetPayrollPolicyByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default);
+    Task<PayrollPolicyRecord?> GetPayrollPolicyByCodeAsync(Guid tenantId, string code, CancellationToken ct = default);
+    Task<IReadOnlyList<PayrollPolicyRecord>> ListPayrollPoliciesAsync(Guid tenantId, Guid? territoryId, CancellationToken ct = default);
+    Task SavePayrollPolicyAsync(PayrollPolicyRecord policy, CancellationToken ct = default);
+
+    Task<IReadOnlyList<Pph21TerBracketRecord>> ListPph21TerBracketsAsync(Guid tenantId, CancellationToken ct = default);
+    Task SavePph21TerBracketAsync(Pph21TerBracketRecord bracket, CancellationToken ct = default);
+
+    Task<PayrollRunRecord?> GetPayrollRunByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default);
+    Task<PayrollRunRecord?> GetPayrollRunByScopeAsync(Guid tenantId, Guid legalEntityId, Guid territoryId, string periodCode, CancellationToken ct = default);
+    Task<IReadOnlyList<PayrollRunRecord>> ListPayrollRunsAsync(Guid tenantId, string? periodCode, CancellationToken ct = default);
+    Task SavePayrollRunAsync(PayrollRunRecord run, CancellationToken ct = default);
+
+    Task<IReadOnlyList<PayrollItemRecord>> ListPayrollItemsAsync(Guid tenantId, Guid payrollRunId, CancellationToken ct = default);
+    Task AddPayrollItemsAsync(IReadOnlyList<PayrollItemRecord> items, CancellationToken ct = default);
+
     Task AddOutboxAsync(OutboxMessage message, CancellationToken ct = default);
 }
 

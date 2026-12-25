@@ -94,6 +94,50 @@ public static class A4DocumentBuilder
             "Pembayaran dianggap lunas setelah dana efektif diterima di rekening perusahaan.");
     }
 
+    public static PrintableDocument BuildPayslipA4(
+        string companyName,
+        string periodCode,
+        string employeeCode,
+        string employeeName,
+        string ptkpStatus,
+        string currencyCode,
+        decimal baseSalary,
+        decimal overtimePay,
+        decimal grossPay,
+        decimal bpjsEmployeeTotal,
+        decimal benefitEmployeeTotal,
+        decimal pph21Tax,
+        string pph21TerCategory,
+        decimal pph21TerRatePercent,
+        decimal netTakeHomePay)
+    {
+        var lines = new List<PrintableDocumentLine>
+        {
+            new(1, "BASE", "Gaji Pokok Bulanan", 1m, "BLN", baseSalary, baseSalary),
+            new(2, "OVT", "Upah Lembur Disetujui (1/173)", 1m, "BLN", overtimePay, overtimePay),
+            new(3, "BPJS-EMP", "Potongan BPJS Kesehatan & TK", 1m, "BLN", -bpjsEmployeeTotal, -bpjsEmployeeTotal),
+            new(4, "BEN-EMP", "Potongan Iuran Benefit Karyawan", 1m, "BLN", -benefitEmployeeTotal, -benefitEmployeeTotal),
+            new(5, $"PPH21-{pph21TerCategory}", $"PPh 21 TER {pph21TerCategory} ({pph21TerRatePercent:0.##}%)", 1m, "BLN", -pph21Tax, -pph21Tax)
+        };
+
+        return new PrintableDocument(
+            "SLIP GAJI KARYAWAN (CONFIDENTIAL)",
+            $"PAYSLIP-{periodCode}-{employeeCode}",
+            DateTimeOffset.UtcNow,
+            PaperFormat.A4,
+            companyName,
+            $"{employeeCode} — {employeeName} (PTKP: {ptkpStatus})",
+            null,
+            currencyCode,
+            lines,
+            grossPay,
+            grossPay,
+            0m,
+            bpjsEmployeeTotal + benefitEmployeeTotal + pph21Tax,
+            netTakeHomePay,
+            "Slip gaji resmi NERP Enterprise V3 — perhitungan sesuai PP 58/2023 & PMK 168/2023 (PPh 21 TER) serta BPJS.");
+    }
+
     public static string RenderPlainPreview(PrintableDocument doc)
     {
         var sb = new StringBuilder();

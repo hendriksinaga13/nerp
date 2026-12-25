@@ -96,7 +96,7 @@ jobs:
           dotnet-version: "8.0.x"
       - name: Install PostgreSQL Client
         run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client
-      - name: Bootstrap 17 Migrations (13/13 Relational incl. HRMS hr.*) + Idempotent Re-Run + Least-Privilege nerp_app Role
+      - name: Bootstrap 18 Migrations (13/13 Relational incl. HRMS hr.* Payroll) + Idempotent Re-Run + Least-Privilege nerp_app Role
         env:
           PGPASSWORD: ci_admin_password_2026
         run: |
@@ -107,7 +107,7 @@ jobs:
           GRANT USAGE ON SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi, hr TO nerp_app;
           GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi, hr TO nerp_app;
           GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi, hr TO nerp_app;
-          REVOKE UPDATE, DELETE ON platform.audit_logs, inventory.stock_ledger_entries, finance.journal_entries, finance.journal_lines FROM nerp_app;
+          REVOKE UPDATE, DELETE ON platform.audit_logs, inventory.stock_ledger_entries, finance.journal_entries, finance.journal_lines, hr.payroll_items FROM nerp_app;
           SQL
       - name: Build & Run Live PostgreSQL 16 Integration Check (PG-001 — All 13 Relational Schemas)
         env:

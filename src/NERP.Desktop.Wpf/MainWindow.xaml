@@ -47,6 +47,9 @@
         <DataTemplate DataType="{x:Type vm:AdminApprovalTabViewModel}">
             <views:AdminApprovalView />
         </DataTemplate>
+        <DataTemplate DataType="{x:Type vm:HrmsTabViewModel}">
+            <views:HrmsView />
+        </DataTemplate>
     </Window.Resources>
     <Window.InputBindings>
         <KeyBinding Key="D1" Modifiers="Alt" Command="{Binding OpenModuleCommand}" CommandParameter="masterdata" />
@@ -61,6 +64,7 @@
         <KeyBinding Key="D0" Modifiers="Alt" Command="{Binding OpenModuleCommand}" CommandParameter="bi" />
         <KeyBinding Key="A" Modifiers="Alt" Command="{Binding OpenModuleCommand}" CommandParameter="audit" />
         <KeyBinding Key="M" Modifiers="Alt" Command="{Binding OpenModuleCommand}" CommandParameter="admin" />
+        <KeyBinding Key="H" Modifiers="Alt" Command="{Binding OpenModuleCommand}" CommandParameter="hrms" />
         <KeyBinding Key="F5" Command="{Binding RefreshActiveTabCommand}" />
         <KeyBinding Key="S" Modifiers="Control" Command="{Binding SaveActiveTabCommand}" />
         <KeyBinding Key="T" Modifiers="Control+Shift" Command="{Binding ToggleThemeCommand}" />

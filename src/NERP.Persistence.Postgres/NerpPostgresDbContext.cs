@@ -205,6 +205,12 @@ public sealed class NerpPostgresDbContext : DbContext
     public DbSet<NERP.Modules.Hr.Domain.LeaveTypeRecord> HrLeaveTypes => Set<NERP.Modules.Hr.Domain.LeaveTypeRecord>();
     public DbSet<NERP.Modules.Hr.Domain.LeaveBalanceRecord> HrLeaveBalances => Set<NERP.Modules.Hr.Domain.LeaveBalanceRecord>();
     public DbSet<NERP.Modules.Hr.Domain.LeaveRequestRecord> HrLeaveRequests => Set<NERP.Modules.Hr.Domain.LeaveRequestRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.BenefitPlanRecord> HrBenefitPlans => Set<NERP.Modules.Hr.Domain.BenefitPlanRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.EmployeeBenefitEnrollmentRecord> HrBenefitEnrollments => Set<NERP.Modules.Hr.Domain.EmployeeBenefitEnrollmentRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.PayrollPolicyRecord> HrPayrollPolicies => Set<NERP.Modules.Hr.Domain.PayrollPolicyRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.Pph21TerBracketRecord> HrPph21TerBrackets => Set<NERP.Modules.Hr.Domain.Pph21TerBracketRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.PayrollRunRecord> HrPayrollRuns => Set<NERP.Modules.Hr.Domain.PayrollRunRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.PayrollItemRecord> HrPayrollItems => Set<NERP.Modules.Hr.Domain.PayrollItemRecord>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
