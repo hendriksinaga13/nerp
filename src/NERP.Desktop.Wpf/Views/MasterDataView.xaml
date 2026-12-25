@@ -263,7 +263,8 @@
                                 <TextBlock Text="Harga Jual (Rp)" FontSize="11" />
                                 <TextBox Width="140" Padding="5" Text="{Binding NewItemUnitPrice, UpdateSourceTrigger=PropertyChanged}" />
                             </StackPanel>
-                            <Button Content="+ Simpan Harga Produk" Command="{Binding AddPriceListItemCommand}" Padding="12,6" VerticalAlignment="Bottom" Margin="0,0,0,6" />
+                            <Button Content="+ Simpan Harga Produk" Command="{Binding AddPriceListItemCommand}" Padding="12,6" VerticalAlignment="Bottom" Margin="0,0,8,6" />
+                            <Button Content="1-Klik Sinkron &amp; Publish ke Pricing V3" Command="{Binding SyncLegacyPriceListToV3Command}" Padding="12,6" FontWeight="SemiBold" VerticalAlignment="Bottom" Margin="0,0,0,6" />
                         </WrapPanel>
 
                         <Border Margin="0,8,0,0" Padding="10" CornerRadius="6"

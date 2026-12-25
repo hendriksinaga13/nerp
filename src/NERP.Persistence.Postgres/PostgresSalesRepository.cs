@@ -400,6 +400,66 @@ public sealed class PostgresSalesRepository(IDbContextFactory<NerpPostgresDbCont
         await db.SaveChangesAsync(ct);
     }
 
+    public async Task<IReadOnlyList<SalesQuotation>> ListQuotationsAsync(Guid tenantId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var rows = await db.SalesQuotations.AsNoTracking()
+            .Where(x => x.TenantId == tenantId)
+            .OrderBy(x => x.DocNumber)
+            .ToListAsync(ct);
+        return rows.Select(r => new SalesQuotation(
+            r.Id, r.TenantId, r.LegalEntityId, r.BranchId, r.WarehouseId, r.CustomerId, r.PriceListId,
+            r.DocNumber, r.CurrencyCode, r.TaxRatePercent, r.SubtotalAmount, r.TaxAmount, r.TotalAmount,
+            r.Status, r.ValidUntilUtc, r.ConvertedSalesOrderId,
+            JsonSerializer.Deserialize<List<SalesLine>>(r.LinesJson, JsonOptions) ?? [],
+            r.CreatedBy, r.CreatedAtUtc, r.Version)).ToList();
+    }
+
+    public async Task<IReadOnlyList<DeliveryOrder>> ListDeliveriesAsync(Guid tenantId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var rows = await db.DeliveryOrders.AsNoTracking()
+            .Where(x => x.TenantId == tenantId)
+            .OrderBy(x => x.DocNumber)
+            .ToListAsync(ct);
+        return rows.Select(r => new DeliveryOrder(
+            r.Id, r.TenantId, r.LegalEntityId, r.WarehouseId, r.SalesOrderId, r.DocNumber, r.IdempotencyKey,
+            JsonSerializer.Deserialize<List<DeliveryOrderLine>>(r.LinesJson, JsonOptions) ?? [],
+            r.DispatchedBy, r.DispatchedAtUtc)).ToList();
+    }
+
+    public async Task<IReadOnlyList<SalesInvoice>> ListInvoicesAsync(Guid tenantId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var rows = await db.SalesInvoices.AsNoTracking()
+            .Where(x => x.TenantId == tenantId)
+            .OrderBy(x => x.DocNumber)
+            .ToListAsync(ct);
+        return rows.Select(r => new SalesInvoice(
+            r.Id, r.TenantId, r.LegalEntityId, r.SalesOrderId, r.CustomerId, r.DocNumber, r.CurrencyCode,
+            r.SubtotalAmount, r.TaxRatePercent, r.TaxAmount, r.TotalAmount,
+            JsonSerializer.Deserialize<List<SalesInvoiceLine>>(r.LinesJson, JsonOptions) ?? [],
+            r.CreatedBy, r.CreatedAtUtc, r.IdempotencyKey)).ToList();
+    }
+
+    public async Task<IReadOnlyList<SalesReturn>> ListReturnsAsync(Guid tenantId, CancellationToken ct = default)
+    {
+        if (tenantId == Guid.Empty) return [];
+        await using var db = await factory.CreateDbContextAsync(ct);
+        var rows = await db.SalesReturns.AsNoTracking()
+            .Where(x => x.TenantId == tenantId)
+            .OrderBy(x => x.DocNumber)
+            .ToListAsync(ct);
+        return rows.Select(r => new SalesReturn(
+            r.Id, r.TenantId, r.LegalEntityId, r.WarehouseId, r.SalesOrderId, r.DocNumber,
+            r.TotalCreditAmount, r.CurrencyCode, r.Reason,
+            JsonSerializer.Deserialize<List<SalesReturnLine>>(r.LinesJson, JsonOptions) ?? [],
+            r.CreatedBy, r.CreatedAtUtc, r.IdempotencyKey)).ToList();
+    }
+
     public async Task EnqueueOutboxAsync(OutboxMessage message, CancellationToken ct = default)
     {
         await using var db = await factory.CreateDbContextAsync(ct);

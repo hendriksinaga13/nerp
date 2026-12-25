@@ -1,0 +1,205 @@
+<UserControl x:Class="NERP.Desktop.Wpf.Views.PricingPromoView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <DockPanel Margin="12">
+        <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+            <DockPanel LastChildFill="False">
+                <TextBlock Text="Pricing Engine V3 &amp; Discount/Promotion Engine V3 (ADR-031 / ADR-032)" FontSize="18" FontWeight="Bold" />
+                <Button DockPanel.Dock="Right" Content="Refresh (F5)" Command="{Binding RefreshCommand}" Padding="12,5" />
+            </DockPanel>
+            <WrapPanel Margin="0,6,0,4">
+                <StackPanel Margin="0,0,10,4" Width="180">
+                    <TextBlock Text="Perusahaan (Legal Entity)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                    <ComboBox ItemsSource="{Binding LegalEntityLookups}" SelectedItem="{Binding SelectedLegalEntity}" DisplayMemberPath="DisplayLabel" Padding="4" />
+                </StackPanel>
+                <StackPanel Margin="0,0,10,4" Width="170">
+                    <TextBlock Text="Cabang (Branch)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                    <ComboBox ItemsSource="{Binding BranchLookups}" SelectedItem="{Binding SelectedBranch}" DisplayMemberPath="DisplayLabel" Padding="4" />
+                </StackPanel>
+                <StackPanel Margin="0,0,10,4" Width="190">
+                    <TextBlock Text="Customer (Opsional)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                    <ComboBox ItemsSource="{Binding CustomerLookups}" SelectedItem="{Binding SelectedCustomer}" DisplayMemberPath="DisplayLabel" Padding="4" />
+                </StackPanel>
+                <StackPanel Margin="0,0,10,4" Width="200">
+                    <TextBlock Text="Produk (Lookup)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                    <ComboBox ItemsSource="{Binding ProductLookups}" SelectedItem="{Binding SelectedProduct}" DisplayMemberPath="DisplayLabel" Padding="4" />
+                </StackPanel>
+                <StackPanel Margin="0,0,10,4" Width="130">
+                    <TextBlock Text="Satuan (UOM)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                    <ComboBox ItemsSource="{Binding UomLookups}" SelectedItem="{Binding SelectedUom}" DisplayMemberPath="DisplayLabel" Padding="4" />
+                </StackPanel>
+            </WrapPanel>
+            <TextBlock Text="{Binding StatusMessage}" Foreground="{DynamicResource AccentBrush}" Margin="0,2,0,0" TextWrapping="Wrap" />
+        </StackPanel>
+
+        <TabControl Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}">
+            <!-- 1. PRICE LIST V3 -->
+            <TabItem Header="1. Price List V3">
+                <DockPanel Margin="10">
+                    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                        <TextBlock Text="Buat Price List V3 Baru" FontWeight="Bold" Margin="0,0,0,4" />
+                        <WrapPanel Margin="0,0,0,8">
+                            <StackPanel Margin="0,0,10,4" Width="140">
+                                <TextBlock Text="Kode *" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                                <TextBox Text="{Binding NewPlCode, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,10,4" Width="220">
+                                <TextBlock Text="Nama Price List *" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                                <TextBox Text="{Binding NewPlName, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                            </StackPanel>
+                            <Button Content="+ Buat Draft Price List V3" Command="{Binding CreatePriceListV3Command}" Padding="12,6" VerticalAlignment="Bottom" Margin="0,0,8,4" />
+                        </WrapPanel>
+
+                        <TextBlock Text="Tambah Harga Produk, Assign Scope &amp; Publish" FontWeight="Bold" Margin="0,0,0,4" />
+                        <WrapPanel>
+                            <StackPanel Margin="0,0,10,4" Width="220">
+                                <TextBlock Text="Price List V3 Aktif" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                                <ComboBox ItemsSource="{Binding PriceListsV3}" SelectedItem="{Binding SelectedPriceListV3}" DisplayMemberPath="DisplayLabel" Padding="4" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,10,4" Width="130">
+                                <TextBlock Text="Harga Jual (Rp)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                                <TextBox Text="{Binding NewLineUnitPrice, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,10,4" Width="80">
+                                <TextBlock Text="Min Qty" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                                <TextBox Text="{Binding NewLineMinQty, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                            </StackPanel>
+                            <Button Content="+ Tambah Harga" Command="{Binding AddPricingLineCommand}" Padding="10,6" VerticalAlignment="Bottom" Margin="0,0,8,4" />
+                            <StackPanel Margin="0,0,8,4" Width="110">
+                                <TextBlock Text="Scope Assign" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                                <ComboBox ItemsSource="{Binding AssignScopes}" SelectedItem="{Binding SelectedAssignScope}" Padding="4" />
+                            </StackPanel>
+                            <Button Content="Assign Scope" Command="{Binding AssignPriceListCommand}" Padding="10,6" VerticalAlignment="Bottom" Margin="0,0,8,4" />
+                            <Button Content="Publish Price List V3" Command="{Binding PublishPriceListCommand}" Padding="12,6" FontWeight="SemiBold" VerticalAlignment="Bottom" Margin="0,0,0,4" />
+                        </WrapPanel>
+                    </StackPanel>
+
+                    <DataGrid ItemsSource="{Binding PriceListsV3}" SelectedItem="{Binding SelectedPriceListV3}" AutoGenerateColumns="False" IsReadOnly="True"
+                              Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Kode" Binding="{Binding Code}" Width="140" />
+                            <DataGridTextColumn Header="Nama Price List" Binding="{Binding Name}" Width="*" />
+                            <DataGridTextColumn Header="Mata Uang" Binding="{Binding CurrencyCode}" Width="90" />
+                            <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="120" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+
+            <!-- 2. CAMPAIGN & PROMO V3 -->
+            <TabItem Header="2. Campaign &amp; Promo V3">
+                <DockPanel Margin="10">
+                    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                        <TextBlock Text="1. Buat Campaign Promo" FontWeight="Bold" Margin="0,0,0,4" />
+                        <WrapPanel Margin="0,0,0,8">
+                            <StackPanel Margin="0,0,10,4" Width="140">
+                                <TextBlock Text="Kode Campaign *" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                                <TextBox Text="{Binding NewCampaignCode, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,10,4" Width="220">
+                                <TextBlock Text="Nama Campaign *" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                                <TextBox Text="{Binding NewCampaignName, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                            </StackPanel>
+                            <Button Content="+ Buat Campaign" Command="{Binding CreateCampaignCommand}" Padding="12,6" VerticalAlignment="Bottom" Margin="0,0,0,4" />
+                        </WrapPanel>
+
+                        <TextBlock Text="2. Buat Draft Promosi, Target/Benefit &amp; Governance (SoD)" FontWeight="Bold" Margin="0,0,0,4" />
+                        <WrapPanel Margin="0,0,0,6">
+                            <StackPanel Margin="0,0,10,4" Width="190">
+                                <TextBlock Text="Pilih Campaign" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                                <ComboBox ItemsSource="{Binding Campaigns}" SelectedItem="{Binding SelectedCampaign}" DisplayMemberPath="DisplayLabel" Padding="4" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,10,4" Width="130">
+                                <TextBlock Text="Kode Promo *" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                                <TextBox Text="{Binding NewPromoCode, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,10,4" Width="190">
+                                <TextBlock Text="Nama Promo *" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                                <TextBox Text="{Binding NewPromoName, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,10,4" Width="130">
+                                <TextBlock Text="Tipe Promo" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                                <ComboBox ItemsSource="{Binding PromoTypes}" SelectedItem="{Binding SelectedPromoType}" Padding="4" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,10,4" Width="85">
+                                <TextBlock Text="Diskon (%)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                                <TextBox Text="{Binding PromoDiscountPercent, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                            </StackPanel>
+                            <StackPanel Margin="0,0,10,4" Width="110">
+                                <TextBlock Text="Diskon (Rp)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                                <TextBox Text="{Binding PromoDiscountAmount, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                            </StackPanel>
+                            <CheckBox Content="Stackable" IsChecked="{Binding PromoIsStackable}" VerticalAlignment="Bottom" Margin="0,0,10,10" />
+                        </WrapPanel>
+                        <WrapPanel>
+                            <Button Content="+ Buat Draft Promo" Command="{Binding CreatePromoDraftCommand}" Padding="10,6" Margin="0,0,8,4" />
+                            <Button Content="+ Pasang Target &amp; Benefit" Command="{Binding AddPromoRuleAndBenefitCommand}" Padding="10,6" Margin="0,0,8,4" />
+                            <Button Content="Submit (SoD)" Command="{Binding SubmitPromoCommand}" Padding="10,6" Margin="0,0,8,4" />
+                            <Button Content="Approve (Peer SoD)" Command="{Binding ApprovePromoCommand}" Padding="10,6" Margin="0,0,8,4" />
+                            <Button Content="Publish Promo" Command="{Binding PublishPromoCommand}" Padding="10,6" FontWeight="SemiBold" Margin="0,0,8,4" />
+                            <Button Content="Emergency Publish" Command="{Binding EmergencyPublishPromoCommand}" Padding="10,6" Margin="0,0,0,4" />
+                        </WrapPanel>
+                    </StackPanel>
+
+                    <DataGrid ItemsSource="{Binding Promotions}" SelectedItem="{Binding SelectedPromotion}" AutoGenerateColumns="False" IsReadOnly="True"
+                              Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Kode" Binding="{Binding Code}" Width="140" />
+                            <DataGridTextColumn Header="Nama Promosi" Binding="{Binding Name}" Width="*" />
+                            <DataGridTextColumn Header="Tipe" Binding="{Binding PromotionType}" Width="120" />
+                            <DataGridTextColumn Header="Prioritas" Binding="{Binding Priority}" Width="80" />
+                            <DataGridTextColumn Header="Status" Binding="{Binding Status}" Width="120" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+
+            <!-- 3. BUDGET & KUOTA -->
+            <TabItem Header="3. Budget &amp; Kuota Promo">
+                <StackPanel Margin="12">
+                    <TextBlock Text="Atur Batas Anggaran &amp; Kuota Penukaran Promosi" FontWeight="Bold" Margin="0,0,0,8" />
+                    <WrapPanel>
+                        <StackPanel Margin="0,0,12,8" Width="250">
+                            <TextBlock Text="Pilih Promosi" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                            <ComboBox ItemsSource="{Binding Promotions}" SelectedItem="{Binding SelectedPromotion}" DisplayMemberPath="DisplayLabel" Padding="4" />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,12,8" Width="160">
+                            <TextBlock Text="Maks. Anggaran (Rp)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                            <TextBox Text="{Binding BudgetMaxAmount, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,12,8" Width="130">
+                            <TextBlock Text="Maks. Kuota (Kali)" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                            <TextBox Text="{Binding BudgetMaxRedemptions, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                        </StackPanel>
+                        <StackPanel Margin="0,0,12,8" Width="130">
+                            <TextBlock Text="Limit / Customer" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                            <TextBox Text="{Binding BudgetPerCustomerLimit, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                        </StackPanel>
+                        <Button Content="Simpan Budget &amp; Kuota" Command="{Binding SavePromoBudgetCommand}" Padding="14,6" FontWeight="SemiBold" VerticalAlignment="Bottom" Margin="0,0,0,8" />
+                    </WrapPanel>
+                </StackPanel>
+            </TabItem>
+
+            <!-- 4. SIMULATOR V3 -->
+            <TabItem Header="4. Simulator Harga &amp; Promo V3">
+                <StackPanel Margin="12">
+                    <TextBlock Text="Simulasi Deterministik Harga + Promo V3 (Tanpa Potong Kuota)" FontWeight="Bold" Margin="0,0,0,8" />
+                    <WrapPanel Margin="0,0,0,10">
+                        <StackPanel Margin="0,0,12,6" Width="100">
+                            <TextBlock Text="Qty Simulasi" FontSize="11" Foreground="{DynamicResource MutedTextBrush}" />
+                            <TextBox Text="{Binding SimulateQty, UpdateSourceTrigger=PropertyChanged}" Padding="5" />
+                        </StackPanel>
+                        <Button Content="Simulasi Harga V3" Command="{Binding SimulatePricingCommand}" Padding="14,6" VerticalAlignment="Bottom" Margin="0,0,10,6" />
+                        <Button Content="Simulasi Promo V3" Command="{Binding SimulatePromoCommand}" Padding="14,6" FontWeight="SemiBold" VerticalAlignment="Bottom" Margin="0,0,0,6" />
+                    </WrapPanel>
+                    <Border Padding="10" Margin="0,0,0,8" CornerRadius="6" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
+                        <TextBlock Text="{Binding SimPriceResult}" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{DynamicResource PrimaryTextBrush}" />
+                    </Border>
+                    <Border Padding="10" CornerRadius="6" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
+                        <TextBlock Text="{Binding SimPromoResult}" FontSize="13" TextWrapping="Wrap" Foreground="{DynamicResource PrimaryTextBrush}" />
+                    </Border>
+                </StackPanel>
+            </TabItem>
+        </TabControl>
+    </DockPanel>
+</UserControl>
