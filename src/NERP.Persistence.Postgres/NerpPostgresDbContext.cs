@@ -221,6 +221,14 @@ public sealed class NerpPostgresDbContext : DbContext
     public DbSet<NERP.Modules.Hr.Domain.PerformanceReviewRecord> HrPerformanceReviews => Set<NERP.Modules.Hr.Domain.PerformanceReviewRecord>();
     public DbSet<NERP.Modules.Hr.Domain.TrainingCourseRecord> HrTrainingCourses => Set<NERP.Modules.Hr.Domain.TrainingCourseRecord>();
     public DbSet<NERP.Modules.Hr.Domain.TrainingEnrollmentRecord> HrTrainingEnrollments => Set<NERP.Modules.Hr.Domain.TrainingEnrollmentRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.EmployeeSkillRecord> HrEmployeeSkills => Set<NERP.Modules.Hr.Domain.EmployeeSkillRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.TalentProfileRecord> HrTalentProfiles => Set<NERP.Modules.Hr.Domain.TalentProfileRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.KeyPositionPlanRecord> HrKeyPositionPlans => Set<NERP.Modules.Hr.Domain.KeyPositionPlanRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.SuccessionCandidateRecord> HrSuccessionCandidates => Set<NERP.Modules.Hr.Domain.SuccessionCandidateRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.WellnessProgramRecord> HrWellnessPrograms => Set<NERP.Modules.Hr.Domain.WellnessProgramRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.WellnessCheckupRecord> HrWellnessCheckups => Set<NERP.Modules.Hr.Domain.WellnessCheckupRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.WellnessPulseResponseRecord> HrWellnessPulseResponses => Set<NERP.Modules.Hr.Domain.WellnessPulseResponseRecord>();
+    public DbSet<NERP.Modules.Hr.Domain.HrAnalyticsSnapshotRecord> HrAnalyticsSnapshots => Set<NERP.Modules.Hr.Domain.HrAnalyticsSnapshotRecord>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

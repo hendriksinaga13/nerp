@@ -62,6 +62,7 @@ MIGRATIONS=(
   "src/NERP.Modules.Hr/Persistence/Migrations/001_hr_core_wfm_attendance_leave_rls.sql"
   "src/NERP.Modules.Hr/Persistence/Migrations/002_hr_payroll_benefits_rls.sql"
   "src/NERP.Modules.Hr/Persistence/Migrations/003_hr_recruitment_lifecycle_perf_lms_rls.sql"
+  "src/NERP.Modules.Hr/Persistence/Migrations/004_hr_talent_succession_wellness_analytics_rls.sql"
 )
 
 for mig in "${MIGRATIONS[@]}"; do

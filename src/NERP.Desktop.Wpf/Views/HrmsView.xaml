@@ -247,6 +247,68 @@
                     </DataGrid>
                 </DockPanel>
             </TabItem>
+
+            <!-- Sub-Tab 8: Talent Management (9-Box) & Succession Planning -->
+            <TabItem Header="8. Talent 9-Box &amp; Succession">
+                <DockPanel Margin="10">
+                    <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                        <ComboBox Width="240" ItemsSource="{Binding Employees}" SelectedItem="{Binding SelectedEmployee}" DisplayMemberPath="DisplayLabel" Margin="0,0,6,6" ToolTip="Pilih Karyawan" />
+                        <TextBox Width="220" Text="{Binding NewIdpSummary, UpdateSourceTrigger=PropertyChanged}" Padding="5" Margin="0,0,6,6" ToolTip="Ringkasan IDP" />
+                        <Button Content="Simpan 9-Box Star (HiPo)" Command="{Binding SaveTalentProfileCommand}" Padding="10,5" Margin="0,0,0,6" />
+                    </WrapPanel>
+                    <DataGrid ItemsSource="{Binding TalentProfiles}" AutoGenerateColumns="False" IsReadOnly="True">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="9-Box Label" Binding="{Binding NineBoxLabel}" Width="180" />
+                            <DataGridTextColumn Header="HiPo" Binding="{Binding IsHiPo}" Width="70" />
+                            <DataGridTextColumn Header="Flight Risk" Binding="{Binding FlightRisk}" Width="100" />
+                            <DataGridTextColumn Header="Individual Development Plan (IDP)" Binding="{Binding IdpSummary}" Width="340" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+
+            <!-- Sub-Tab 9: Employee Wellness & Strictly Anonymous Pulse -->
+            <TabItem Header="9. Wellness &amp; Pulse Anonim">
+                <DockPanel Margin="10">
+                    <StackPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                        <TextBlock Text="Survei Pulse Karyawan — 100% Anonim (Tanpa EmployeeId/UserId)" FontWeight="Bold" Margin="0,0,0,6" />
+                        <WrapPanel>
+                            <TextBox Width="110" Text="{Binding PayrollPeriodCode, UpdateSourceTrigger=PropertyChanged}" Padding="5" Margin="0,0,6,6" ToolTip="Periode Survei (YYYY-MM)" />
+                            <TextBox Width="260" Text="{Binding NewPulseComment, UpdateSourceTrigger=PropertyChanged}" Padding="5" Margin="0,0,6,6" ToolTip="Komentar Anonim" />
+                            <Button Content="Kirim Pulse Anonim (Wellbeing 5/5)" Command="{Binding SubmitAnonymousPulseCommand}" Padding="10,5" Margin="0,0,0,6" />
+                        </WrapPanel>
+                    </StackPanel>
+                    <DataGrid ItemsSource="{Binding SuccessionPlans}" AutoGenerateColumns="False" IsReadOnly="True">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Criticality" Binding="{Binding Criticality}" Width="110" />
+                            <DataGridTextColumn Header="Bench Strength" Binding="{Binding BenchStrengthStatus}" Width="140" />
+                            <DataGridTextColumn Header="Review Date" Binding="{Binding ReviewDate}" Width="120" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
+
+            <!-- Sub-Tab 10: HR Analytics (SHA-256 Lineage) & Statutory Compliance -->
+            <TabItem Header="10. HR Analytics &amp; Compliance">
+                <DockPanel Margin="10">
+                    <WrapPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                        <TextBox Width="110" Text="{Binding PayrollPeriodCode, UpdateSourceTrigger=PropertyChanged}" Padding="5" Margin="0,0,6,6" ToolTip="Periode Analitik (YYYY-MM)" />
+                        <Button Content="Generate Governed Snapshot (SHA-256)" Command="{Binding GenerateAnalyticsSnapshotCommand}" Padding="10,5" FontWeight="SemiBold" Margin="0,0,0,6" />
+                    </WrapPanel>
+                    <DataGrid ItemsSource="{Binding AnalyticsSnapshots}" AutoGenerateColumns="False" IsReadOnly="True">
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Periode" Binding="{Binding PeriodCode}" Width="80" />
+                            <DataGridTextColumn Header="Headcount" Binding="{Binding ActiveHeadcount}" Width="85" />
+                            <DataGridTextColumn Header="Turnover %" Binding="{Binding TurnoverRatePercent, StringFormat=N2}" Width="85" />
+                            <DataGridTextColumn Header="Gross Payroll" Binding="{Binding TotalPayrollGross, StringFormat=N0}" Width="120" />
+                            <DataGridTextColumn Header="PPh 21" Binding="{Binding TotalPph21Tax, StringFormat=N0}" Width="100" />
+                            <DataGridTextColumn Header="Wellbeing" Binding="{Binding AvgWellbeingScore, StringFormat=N2}" Width="80" />
+                            <DataGridTextColumn Header="Fatigue &gt;40h" Binding="{Binding OvertimeFatigueCount}" Width="85" />
+                            <DataGridTextColumn Header="Lineage SHA-256" Binding="{Binding ContentSha256}" Width="220" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                </DockPanel>
+            </TabItem>
         </TabControl>
     </DockPanel>
 </UserControl>

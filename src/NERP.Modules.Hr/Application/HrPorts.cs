@@ -145,6 +145,37 @@ public interface IHrRepository
     Task<IReadOnlyList<TrainingEnrollmentRecord>> ListTrainingEnrollmentsAsync(Guid tenantId, Guid? courseId, Guid? employeeId, CancellationToken ct = default);
     Task SaveTrainingEnrollmentAsync(TrainingEnrollmentRecord enrollment, CancellationToken ct = default);
 
+    // Pillar 12: Talent Management
+    Task<IReadOnlyList<EmployeeSkillRecord>> ListEmployeeSkillsAsync(Guid tenantId, Guid? employeeId, CancellationToken ct = default);
+    Task SaveEmployeeSkillAsync(EmployeeSkillRecord skill, CancellationToken ct = default);
+
+    Task<TalentProfileRecord?> GetTalentProfileByEmployeeAsync(Guid tenantId, Guid employeeId, CancellationToken ct = default);
+    Task<IReadOnlyList<TalentProfileRecord>> ListTalentProfilesAsync(Guid tenantId, CancellationToken ct = default);
+    Task SaveTalentProfileAsync(TalentProfileRecord profile, CancellationToken ct = default);
+
+    // Pillar 13: Succession Planning
+    Task<KeyPositionPlanRecord?> GetKeyPositionPlanByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default);
+    Task<IReadOnlyList<KeyPositionPlanRecord>> ListKeyPositionPlansAsync(Guid tenantId, CancellationToken ct = default);
+    Task SaveKeyPositionPlanAsync(KeyPositionPlanRecord plan, CancellationToken ct = default);
+
+    Task<IReadOnlyList<SuccessionCandidateRecord>> ListSuccessionCandidatesAsync(Guid tenantId, Guid? keyPositionPlanId, CancellationToken ct = default);
+    Task SaveSuccessionCandidateAsync(SuccessionCandidateRecord candidate, CancellationToken ct = default);
+
+    // Pillar 14: Employee Wellness
+    Task<WellnessProgramRecord?> GetWellnessProgramByCodeAsync(Guid tenantId, string code, CancellationToken ct = default);
+    Task<IReadOnlyList<WellnessProgramRecord>> ListWellnessProgramsAsync(Guid tenantId, CancellationToken ct = default);
+    Task SaveWellnessProgramAsync(WellnessProgramRecord program, CancellationToken ct = default);
+
+    Task<IReadOnlyList<WellnessCheckupRecord>> ListWellnessCheckupsAsync(Guid tenantId, Guid? employeeId, CancellationToken ct = default);
+    Task SaveWellnessCheckupAsync(WellnessCheckupRecord checkup, CancellationToken ct = default);
+
+    Task<IReadOnlyList<WellnessPulseResponseRecord>> ListWellnessPulseResponsesAsync(Guid tenantId, string? surveyPeriod, CancellationToken ct = default);
+    Task SaveWellnessPulseResponseAsync(WellnessPulseResponseRecord response, CancellationToken ct = default);
+
+    // Pillar 15: HR Analytics & Compliance
+    Task<IReadOnlyList<HrAnalyticsSnapshotRecord>> ListHrAnalyticsSnapshotsAsync(Guid tenantId, string? periodCode, CancellationToken ct = default);
+    Task SaveHrAnalyticsSnapshotAsync(HrAnalyticsSnapshotRecord snapshot, CancellationToken ct = default);
+
     Task AddOutboxAsync(OutboxMessage message, CancellationToken ct = default);
 }
 

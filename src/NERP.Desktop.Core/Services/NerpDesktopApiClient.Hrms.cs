@@ -477,8 +477,66 @@ public sealed partial class NerpDesktopApiClient
         {
             code, title, category, isMandatory, durationHours, passingScore = 75m, certificateValidityMonths = 12
         }, ct);
+
+    // Wave HR-4 (Pillars 12-15) Desktop API Client Methods
+    public async Task<ApiCallResult<IReadOnlyList<HrTalentProfileDto>>> ListHrTalentProfilesAsync(CancellationToken ct = default)
+    {
+        var res = await HrSendAsync(HttpMethod.Get, "/api/v1/hr/talent/profiles", null, ct);
+        if (!res.IsSuccess) return new(false, null, res.Problem);
+        var list = res.Value.EnumerateArray().Select(e => new HrTalentProfileDto(
+            e.GetProperty("id").GetGuid(), e.GetProperty("employeeId").GetGuid(),
+            e.GetProperty("nineBoxLabel").GetString() ?? "", e.GetProperty("isHiPo").GetBoolean(),
+            e.GetProperty("flightRisk").ToString(), e.TryGetProperty("idpSummary", out var idp) ? idp.GetString() : null)).ToList();
+        return ApiCallResult<IReadOnlyList<HrTalentProfileDto>>.Ok(list);
+    }
+
+    public Task<ApiCallResult<JsonElement>> UpsertHrTalentProfileAsync(Guid employeeId, int performanceTier, int potentialTier, int flightRisk, string idpSummary, CancellationToken ct = default)
+        => HrSendAsync(HttpMethod.Post, "/api/v1/hr/talent/profiles", new
+        {
+            employeeId, performanceTier, potentialTier, flightRisk, idpSummary
+        }, ct);
+
+    public async Task<ApiCallResult<IReadOnlyList<HrKeyPositionPlanDto>>> ListHrSuccessionPlansAsync(CancellationToken ct = default)
+    {
+        var res = await HrSendAsync(HttpMethod.Get, "/api/v1/hr/succession/plans", null, ct);
+        if (!res.IsSuccess) return new(false, null, res.Problem);
+        var list = res.Value.EnumerateArray().Select(e => new HrKeyPositionPlanDto(
+            e.GetProperty("id").GetGuid(), e.GetProperty("positionId").GetGuid(),
+            e.GetProperty("criticality").ToString(), e.GetProperty("benchStrengthStatus").GetString() ?? "",
+            e.GetProperty("reviewDate").GetString() ?? "")).ToList();
+        return ApiCallResult<IReadOnlyList<HrKeyPositionPlanDto>>.Ok(list);
+    }
+
+    public Task<ApiCallResult<JsonElement>> SubmitHrAnonymousPulseAsync(string period, string deptCode, string terrCode, int wellbeing, int workload, string comment, CancellationToken ct = default)
+        => HrSendAsync(HttpMethod.Post, "/api/v1/hr/wellness/pulse", new
+        {
+            surveyPeriod = period, departmentCode = deptCode, territoryCode = terrCode,
+            wellbeingScore = wellbeing, workloadScore = workload, anonymousComment = comment
+        }, ct);
+
+    public async Task<ApiCallResult<IReadOnlyList<HrAnalyticsSnapshotDto>>> ListHrAnalyticsSnapshotsAsync(CancellationToken ct = default)
+    {
+        var res = await HrSendAsync(HttpMethod.Get, "/api/v1/hr/analytics/snapshots", null, ct);
+        if (!res.IsSuccess) return new(false, null, res.Problem);
+        var list = res.Value.EnumerateArray().Select(e => new HrAnalyticsSnapshotDto(
+            e.GetProperty("id").GetGuid(), e.GetProperty("periodCode").GetString() ?? "",
+            e.GetProperty("activeHeadcount").GetInt32(), e.GetProperty("turnoverRatePercent").GetDecimal(),
+            e.GetProperty("totalPayrollGross").GetDecimal(), e.GetProperty("totalPph21Tax").GetDecimal(),
+            e.GetProperty("avgWellbeingScore").GetDecimal(), e.GetProperty("overtimeFatigueCount").GetInt32(),
+            e.GetProperty("contentSha256").GetString() ?? "")).ToList();
+        return ApiCallResult<IReadOnlyList<HrAnalyticsSnapshotDto>>.Ok(list);
+    }
+
+    public Task<ApiCallResult<JsonElement>> GenerateHrAnalyticsSnapshotAsync(string periodCode, Guid? territoryId, int year, int month, CancellationToken ct = default)
+        => HrSendAsync(HttpMethod.Post, "/api/v1/hr/analytics/snapshots", new
+        {
+            periodCode, territoryId, year, month
+        }, ct);
 }
 
 public sealed record HrJobRequisitionDto(Guid Id, string Code, string Title, int FiscalYear, int OpeningsCount, int HiredCount, string Status);
 public sealed record HrLifecycleCaseDto(Guid Id, Guid EmployeeId, string CaseType, string Status, string TargetDate, decimal TotalSeveranceAmount, bool IamAccessRevoked);
 public sealed record HrTrainingCourseDto(Guid Id, string Code, string Title, string Category, bool IsMandatory, decimal DurationHours, decimal PassingScore);
+public sealed record HrTalentProfileDto(Guid Id, Guid EmployeeId, string NineBoxLabel, bool IsHiPo, string FlightRisk, string? IdpSummary);
+public sealed record HrKeyPositionPlanDto(Guid Id, Guid PositionId, string Criticality, string BenchStrengthStatus, string ReviewDate);
+public sealed record HrAnalyticsSnapshotDto(Guid Id, string PeriodCode, int ActiveHeadcount, decimal TurnoverRatePercent, decimal TotalPayrollGross, decimal TotalPph21Tax, decimal AvgWellbeingScore, int OvertimeFatigueCount, string ContentSha256);

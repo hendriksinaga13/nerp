@@ -157,6 +157,8 @@ public static class Program
         await RunAsyncCheck("DESK-017: Wave HR-2 Desktop WPF HRMS & Payroll (Alt+H, HrmsTabViewModel Live API, 4 Sub-Tabs, Zero-GUID & 100% DynamicResource XAML)", CheckWaveHr2DesktopHrmsPhase1Async);
         await RunAsyncCheck("HR-004: Wave HR-3 Pillars 8-11 (ATS Headcount Budget Guard 409, 1-Click Hire -> Onboarding, PP 35/2021 Severance + Auto-IAM Revoke 401, KPI 100% Weight 400 & LMS Cert Expiry)", CheckWaveHr3RecruitmentLifecyclePerfLmsAsync);
         await RunAsyncCheck("DESK-018: Wave HR-3 Desktop WPF HRMS Phase 2 (Sub-Tabs 5-7 ATS/Lifecycle/LMS, Zero-GUID & 100% DynamicResource)", CheckWaveHr3DesktopHrmsPhase2Async);
+        await RunAsyncCheck("HR-005: Wave HR-4 Pillars 12-15 (9-Box Talent/HiPo, Succession Bench Strength, MCU Redaction, Strictly Anonymous Pulse, Fatigue >40h, SHA-256 Analytics Snapshot & Safe Statutory CSV)", CheckWaveHr4TalentSuccessionWellnessAnalyticsAsync);
+        await RunAsyncCheck("DESK-019: Wave HR-4 Desktop WPF HRMS Phase 3 (All 10/10 Sub-Tabs, Talent/Pulse/Analytics Live API, Zero-GUID & 100% DynamicResource)", CheckWaveHr4DesktopHrmsPhase3Async);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -3823,6 +3825,23 @@ public static class Program
                 code = "K3-PG", title = "K3 PG16 Compliance", category = "COMPLIANCE",
                 isMandatory = true, durationHours = 4m, passingScore = 75m, certificateValidityMonths = 12
             });
+
+            // Wave HR-4 Live PG16 Coverage (hr.talent_profiles, strictly anonymous hr.wellness_pulse_responses, hr.hr_analytics_snapshots):
+            await host1.PostAndGetIdAsync("/api/v1/hr/talent/profiles", refreshedAccessToken, new
+            {
+                employeeId = pgHrEmpId, performanceTier = 3, potentialTier = 3, flightRisk = 1,
+                idpSummary = "PG16 Leadership Track"
+            });
+            await host1.PostAndGetIdAsync("/api/v1/hr/wellness/pulse", refreshedAccessToken, new
+            {
+                surveyPeriod = "2026-04", departmentCode = "OPS-PG", territoryCode = "ID-DKI-PG",
+                wellbeingScore = 5, workloadScore = 4, anonymousComment = "Lingkungan kerja sangat suportif"
+            });
+            var pgSnapId = await host1.PostAndGetIdAsync("/api/v1/hr/analytics/snapshots", refreshedAccessToken, new
+            {
+                periodCode = "2026-04", territoryId = pgHrTerrId, year = 2026, month = 4
+            });
+            AssertTrue(pgSnapId != Guid.Empty, "Live PG16 hr.hr_analytics_snapshots creation failed.");
         }
 
         // Instance #2 (Simulated Server Restart!): FirstRunSetupGate MUST remain permanently locked via DB (BUG-P0-06)
@@ -5632,13 +5651,28 @@ public static class Program
                    && sql.Contains("NUMERIC(18,4)", StringComparison.Ordinal)
                    && sql.Contains("FOREIGN KEY (tenant_id, territory_id)", StringComparison.Ordinal),
             "SQL-010 missing FORCE RLS, NUMERIC(18,4), or composite tenant FK invariants.");
+        var sql4Path = Path.Combine(repoRoot, "src", "NERP.Modules.Hr", "Persistence", "Migrations", "004_hr_talent_succession_wellness_analytics_rls.sql");
+        AssertTrue(File.Exists(sql4Path), $"Missing HR migration 004: {sql4Path}");
+        var sql4 = File.ReadAllText(sql4Path);
+        var pulseStart = sql4.IndexOf("CREATE TABLE IF NOT EXISTS hr.wellness_pulse_responses", StringComparison.Ordinal);
+        var pulseEnd = pulseStart >= 0 ? sql4.IndexOf(");", pulseStart, StringComparison.Ordinal) : -1;
+        AssertTrue(pulseStart >= 0 && pulseEnd > pulseStart, "SQL-010 missing hr.wellness_pulse_responses DDL.");
+        var pulseDdl = sql4[pulseStart..pulseEnd];
+        AssertTrue(!pulseDdl.Contains("employee_id", StringComparison.OrdinalIgnoreCase)
+                   && !pulseDdl.Contains("user_id", StringComparison.OrdinalIgnoreCase),
+            "SQL-010 privacy violation: hr.wellness_pulse_responses must NEVER contain employee_id or user_id!");
+
         AssertTrue(portable.Contains("CREATE TABLE IF NOT EXISTS hr.employees", StringComparison.Ordinal)
                    && portable.Contains("CREATE TABLE IF NOT EXISTS hr.payroll_items", StringComparison.Ordinal)
                    && portable.Contains("CREATE TABLE IF NOT EXISTS hr.job_requisitions", StringComparison.Ordinal)
                    && portable.Contains("CREATE TABLE IF NOT EXISTS hr.training_enrollments", StringComparison.Ordinal)
+                   && portable.Contains("CREATE TABLE IF NOT EXISTS hr.talent_profiles", StringComparison.Ordinal)
+                   && portable.Contains("CREATE TABLE IF NOT EXISTS hr.wellness_pulse_responses", StringComparison.Ordinal)
+                   && portable.Contains("CREATE TABLE IF NOT EXISTS hr.hr_analytics_snapshots", StringComparison.Ordinal)
+                   && portable.Contains("content_sha256", StringComparison.Ordinal)
                    && portable.Contains("REVOKE UPDATE, DELETE ON hr.payroll_items FROM nerp_app", StringComparison.Ordinal)
-                   && portable.Contains("19 Migrations", StringComparison.Ordinal),
-            "deploy/nerp-v3-portable-bootstrap.sql must include HR migrations 001..003 (19 Migrations) and immutable hr.payroll_items REVOKE.");
+                   && portable.Contains("20 Migrations", StringComparison.Ordinal),
+            "deploy/nerp-v3-portable-bootstrap.sql must include HR migrations 001..004 (20 Migrations) and immutable hr.payroll_items REVOKE.");
     }
 
     private static async Task CheckWaveHr1CoreWfmAndPrivacyAsync()
@@ -6207,6 +6241,196 @@ public static class Program
         await tab.CreateCourseAsync();
         AssertTrue(tab.JobRequisitions.Count >= 1 && tab.TrainingCourses.Count >= 1,
             $"HrmsTabViewModel Phase 2 failed: Reqs={tab.JobRequisitions.Count}, Courses={tab.TrainingCourses.Count}, Status={tab.StatusMessage}");
+    }
+
+    private static async Task CheckWaveHr4TalentSuccessionWellnessAnalyticsAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("HR4-TEN", "PT HR4 Global", "hr4_admin", "hr4@nerp.id", "Hr4StrongPass!2026");
+        var admin = await host.LoginAsync("HR4-TEN", "hr4_admin", "Hr4StrongPass!2026", "dev-hr4", "HR4 Admin");
+        using var createMgrResp = await host.Client.SendAsync(host.AuthPost("/api/v1/iam/users", admin.AccessToken, new
+        {
+            username = "hr4_mgr", email = "mgr4@nerp.id", password = "Mgr4StrongPass!2026",
+            roleCode = "HR_MGR", permissions = new[] { PermissionCodes.HrLeaveApprove, PermissionCodes.HrRead }
+        }));
+        AssertTrue(createMgrResp.StatusCode == HttpStatusCode.Created, "Failed to create hr4_mgr.");
+        var mgr = await host.LoginAsync("HR4-TEN", "hr4_mgr", "Mgr4StrongPass!2026", "dev-hr4m", "HR4 Mgr");
+
+        var leId = await host.PostAndGetIdAsync("/api/v1/platform/legal-entities", admin.AccessToken, new { code = "LE-HR4", name = "PT HR4 Utama", taxId = (string?)null, baseCurrencyCode = "IDR" });
+        var terrId = await host.PostAndGetIdAsync("/api/v1/hr/territories", admin.AccessToken, new
+        {
+            code = "ID-DKI", name = "DKI Jakarta", countryCode = "ID", regionName = "Jakarta",
+            currencyCode = "IDR", minimumWageMonthly = 5_396_761m
+        });
+        var deptId = await host.PostAndGetIdAsync("/api/v1/hr/departments", admin.AccessToken, new
+        {
+            code = "ENG", name = "Engineering", costCenterCode = "CC-ENG", legalEntityId = leId
+        });
+        var posId = await host.PostAndGetIdAsync("/api/v1/hr/positions", admin.AccessToken, new
+        {
+            departmentId = deptId, code = "VP-ENG", title = "VP Engineering", gradeLevel = "E1",
+            minSalaryMonthly = 15_000_000m, maxSalaryMonthly = 40_000_000m, isCriticalRole = true
+        });
+        // Employee with formula-injection payload in fullName to test Statutory CSV sanitization
+        var empId = await host.PostAndGetIdAsync("/api/v1/hr/employees", admin.AccessToken, new
+        {
+            legalEntityId = leId, territoryId = terrId, departmentId = deptId, positionId = posId,
+            employeeCode = "EMP-HR4-01", fullName = "=CMD|' /C calc'!A0", workEmail = "star@hr4.id",
+            dateOfBirth = "1990-02-14", hireDate = "2022-01-01", employmentType = 1, ptkpStatus = 1,
+            baseSalaryMonthly = 20_000_000m
+        });
+
+        // Pillar 12: Skill Matrix & 9-Box Talent Profile (Star / HiPo)
+        var skillId = await host.PostAndGetIdAsync("/api/v1/hr/talent/skills", admin.AccessToken, new
+        {
+            employeeId = empId, skillName = "Distributed Systems", proficiencyLevel = 5
+        });
+        AssertTrue(skillId != Guid.Empty, "Skill recording failed.");
+
+        using var tpResp = await host.Client.SendAsync(host.AuthPost("/api/v1/hr/talent/profiles", admin.AccessToken, new
+        {
+            employeeId = empId, performanceTier = 3, potentialTier = 3, flightRisk = 1,
+            idpSummary = "Executive Leadership Track 2026"
+        }));
+        AssertTrue(tpResp.StatusCode == HttpStatusCode.Created, $"Talent profile failed: {(int)tpResp.StatusCode}");
+        var tpJson = await tpResp.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(tpJson.GetProperty("nineBoxLabel").GetString() == "Star (High/High)" && tpJson.GetProperty("isHiPo").GetBoolean(),
+            "9-Box High/High must classify as 'Star (High/High)' and IsHiPo=true.");
+
+        // Pillar 13: Succession Plan & ReadyNow Candidate -> BenchStrength = STRONG
+        var planId = await host.PostAndGetIdAsync("/api/v1/hr/succession/plans", admin.AccessToken, new
+        {
+            positionId = posId, criticality = 3, incumbentEmployeeId = empId, reviewDate = "2026-06-01"
+        });
+        var candId = await host.PostAndGetIdAsync("/api/v1/hr/succession/candidates", admin.AccessToken, new
+        {
+            keyPositionPlanId = planId, candidateEmployeeId = empId, readiness = 1, isEmergencyBackup = true,
+            developmentNotes = "Ready for immediate VP transition"
+        });
+        AssertTrue(candId != Guid.Empty, "Succession candidate failed.");
+        using var plansResp = await host.Client.SendAsync(host.AuthGet("/api/v1/hr/succession/plans", admin.AccessToken));
+        var planArr = await plansResp.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(planArr.EnumerateArray().Any(p => p.GetProperty("id").GetGuid() == planId && p.GetProperty("benchStrengthStatus").GetString() == "STRONG"),
+            "Adding ReadyNow succession candidate must update benchStrengthStatus to STRONG.");
+
+        // Pillar 14: Wellness Program, MCU Checkup (Audit Redaction), Strictly Anonymous Pulse & Fatigue Alert > 40h
+        var progId = await host.PostAndGetIdAsync("/api/v1/hr/wellness/programs", admin.AccessToken, new
+        {
+            code = "WELL-2026", name = "Annual Medical Checkup & Mental Health", category = "HEALTH",
+            startDate = "2026-01-01", endDate = "2026-12-31", budgetAmount = 50_000_000m, currencyCode = "IDR"
+        });
+        AssertTrue(progId != Guid.Empty, "Wellness program failed.");
+
+        const string secretDiagnosis = "Hypertension-Stage-2-Secret-9911";
+        await host.PostAndGetIdAsync("/api/v1/hr/wellness/checkups", admin.AccessToken, new
+        {
+            employeeId = empId, checkupDate = "2026-04-10", fitToWorkStatus = 2,
+            providerName = "RS Premier", medicalDiagnosisNote = secretDiagnosis
+        });
+        using var auditResp = await host.Client.SendAsync(host.AuthGet("/api/v1/platform/audit-logs?take=50", admin.AccessToken));
+        var auditRaw = await auditResp.Content.ReadAsStringAsync();
+        AssertTrue(!auditRaw.Contains(secretDiagnosis, StringComparison.Ordinal),
+            "AuditRedactor failed: raw medicalDiagnosisNote leaked into audit logs!");
+
+        using var pulseResp = await host.Client.SendAsync(host.AuthPost("/api/v1/hr/wellness/pulse", admin.AccessToken, new
+        {
+            surveyPeriod = "2026-04", departmentCode = "ENG", territoryCode = "ID-DKI",
+            wellbeingScore = 5, workloadScore = 3, anonymousComment = "Great engineering culture"
+        }));
+        AssertTrue(pulseResp.StatusCode == HttpStatusCode.Created, "Anonymous pulse failed.");
+        var pulseJson = await pulseResp.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(!pulseJson.TryGetProperty("employeeId", out _) && !pulseJson.TryGetProperty("userId", out _),
+            "WellnessPulseResponse must NEVER expose employeeId or userId!");
+
+        // Overtime Fatigue Alert (>40h/month): 4 days x 11h = 44h approved by mgr (SoD, respecting <= 12h/day guard)
+        for (var day = 5; day <= 8; day++)
+        {
+            var otId = await host.PostAndGetIdAsync("/api/v1/hr/overtime-requests", admin.AccessToken, new
+            {
+                employeeId = empId, workDate = $"2026-04-0{day}", requestedHours = 11m, reason = $"Release Sprint Day {day}"
+            });
+            using var appOt = await host.Client.SendAsync(host.AuthPost($"/api/v1/hr/overtime-requests/{otId}/approve", mgr.AccessToken, new { notes = "OK" }));
+            AssertTrue(appOt.StatusCode == HttpStatusCode.OK, $"Overtime approval failed on day {day}.");
+        }
+
+        using var fatResp = await host.Client.SendAsync(host.AuthGet("/api/v1/hr/wellness/fatigue-alerts?year=2026&month=4&thresholdHours=40", admin.AccessToken));
+        var fatArr = await fatResp.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(fatArr.GetArrayLength() == 1 && fatArr[0].GetProperty("totalMonthlyOvertimeHours").GetDecimal() >= 44m,
+            "Overtime fatigue alert (>40h/month) did not detect 44h employee.");
+
+        // Pillar 15: Statutory CSV Export Anti-Formula-Injection & Governed SHA-256 Analytics Snapshot
+        var polId = await host.PostAndGetIdAsync("/api/v1/hr/payroll/policies", admin.AccessToken, new
+        {
+            territoryId = terrId, code = "POL-HR4", name = "ID Statutory HR4"
+        });
+        using var calcResp = await host.Client.SendAsync(host.AuthPost("/api/v1/hr/payroll/runs/calculate", admin.AccessToken, new
+        {
+            legalEntityId = leId, territoryId = terrId, policyId = polId,
+            periodCode = "2026-04", periodStart = "2026-04-01", periodEnd = "2026-04-30"
+        }));
+        AssertTrue(calcResp.StatusCode == HttpStatusCode.Created, "Payroll run calculation failed.");
+        var runId = (await calcResp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("run").GetProperty("id").GetGuid();
+
+        using var csvResp = await host.Client.SendAsync(host.AuthGet($"/api/v1/hr/analytics/statutory-csv/{runId}", admin.AccessToken));
+        AssertTrue(csvResp.StatusCode == HttpStatusCode.OK, "Statutory CSV export failed.");
+        var csv = await csvResp.Content.ReadAsStringAsync();
+        AssertTrue(csv.Contains("'=CMD|", StringComparison.Ordinal) && !csv.Contains(",=CMD|", StringComparison.Ordinal),
+            $"Statutory CSV failed anti-formula-injection neutralization! CSV:\n{csv}");
+
+        using var snapResp = await host.Client.SendAsync(host.AuthPost("/api/v1/hr/analytics/snapshots", admin.AccessToken, new
+        {
+            periodCode = "2026-04", territoryId = terrId, year = 2026, month = 4
+        }));
+        AssertTrue(snapResp.StatusCode == HttpStatusCode.Created, "Analytics snapshot generation failed.");
+        var snapJson = await snapResp.Content.ReadFromJsonAsync<JsonElement>();
+        var sha = snapJson.GetProperty("contentSha256").GetString() ?? "";
+        AssertTrue(sha.Length == 64
+                   && snapJson.GetProperty("activeHeadcount").GetInt32() >= 1
+                   && snapJson.GetProperty("avgWellbeingScore").GetDecimal() == 5m
+                   && snapJson.GetProperty("overtimeFatigueCount").GetInt32() == 1,
+            $"Analytics snapshot invariants failed: SHA={sha}, Json={snapJson}");
+    }
+
+    private static async Task CheckWaveHr4DesktopHrmsPhase3Async()
+    {
+        var repoRoot = FindRepoRoot();
+        var hrmsXaml = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Desktop.Wpf", "Views", "HrmsView.xaml"));
+        string[] allTenTabs =
+        [
+            "1. Core HRIS &amp; Wilayah", "2. Absensi &amp; Cuti", "3. Benefits Administration", "4. Payroll, PPh 21 TER &amp; Slip Gaji A4",
+            "5. Rekrutmen (ATS)", "6. Onboarding &amp; Offboarding", "7. Performance &amp; LMS",
+            "8. Talent 9-Box &amp; Succession", "9. Wellness &amp; Pulse Anonim", "10. HR Analytics &amp; Compliance"
+        ];
+        foreach (var tabHeader in allTenTabs)
+            AssertTrue(hrmsXaml.Contains(tabHeader, StringComparison.Ordinal), $"HrmsView.xaml missing Sub-Tab: {tabHeader}");
+        AssertTrue(!hrmsXaml.Contains("=\"#", StringComparison.Ordinal), "HrmsView.xaml contains hardcoded hex color!");
+
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DESK-HR4", "PT Desk HR4", "hr_d4", "d4@hr.id", "DeskStrongPass!2026");
+        var tokenStore = new InMemoryTokenStore();
+        var api = new NerpDesktopApiClient(host.Client, tokenStore);
+        var shell = new ShellViewModel(api, tokenStore);
+        shell.Login.ServerUrl = host.Client.BaseAddress!.ToString();
+        shell.Login.TenantCode = "DESK-HR4";
+        shell.Login.Username = "hr_d4";
+        shell.Login.Password = "DeskStrongPass!2026";
+        AssertTrue(await shell.Login.LoginAsync(), "Desktop login failed for DESK-019.");
+
+        var tab = (HrmsTabViewModel)shell.OpenOrFocusTab("hrms")!;
+        await tab.CreateTerritoryAsync();
+        await tab.CreateDepartmentAsync();
+        await tab.CreatePositionAsync();
+        tab.NewEmpName = "Budi Santoso Star";
+        tab.NewEmpEmail = "budi.star@hr4.id";
+        await tab.CreateEmployeeAsync();
+        await tab.SaveTalentProfileAsync();
+        await tab.SubmitAnonymousPulseAsync();
+        await tab.GenerateAnalyticsSnapshotAsync();
+
+        AssertTrue(tab.TalentProfiles.Count >= 1
+                   && tab.AnalyticsSnapshots.Count >= 1
+                   && tab.AnalyticsSnapshots[0].ContentSha256.Length == 64,
+            $"HrmsTabViewModel Phase 3 failed: Talent={tab.TalentProfiles.Count}, Snapshots={tab.AnalyticsSnapshots.Count}, Status={tab.StatusMessage}");
     }
 
     private static void RunCheck(string name, Action action)
