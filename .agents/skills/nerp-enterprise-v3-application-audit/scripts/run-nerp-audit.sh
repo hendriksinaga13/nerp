@@ -36,6 +36,7 @@ REQUIRED_SKILLS=(
   ".agents/skills/nerp-finance-accounting-standards/SKILL.md"
   ".agents/skills/nerp-customer-mdm-standards/SKILL.md"
   ".agents/skills/nerp-product-mdm-standards/SKILL.md"
+  ".agents/skills/nerp-pricing-engine-standards/SKILL.md"
 )
 REQUIRED_RULES=(
   ".agents/rules/nerp-architecture.md"
@@ -46,6 +47,7 @@ REQUIRED_RULES=(
   ".agents/rules/nerp-finance-accounting.md"
   ".agents/rules/nerp-customer-mdm.md"
   ".agents/rules/nerp-product-mdm.md"
+  ".agents/rules/nerp-pricing-engine.md"
 )
 
 MISSING_GOV=0
@@ -56,7 +58,7 @@ for f in "${REQUIRED_SKILLS[@]}" "${REQUIRED_RULES[@]}"; do
   fi
 done
 if [[ "$MISSING_GOV" -eq 0 ]]; then
-  log_pass "All 9 required Skills and 8 Workspace Rules are present."
+  log_pass "All 10 required Skills and 9 Workspace Rules are present."
 fi
 
 if grep -qi "Zero .sln, .csproj, or .cs files exist" docs/audit/PROJECT_AUDIT.md 2>/dev/null; then
