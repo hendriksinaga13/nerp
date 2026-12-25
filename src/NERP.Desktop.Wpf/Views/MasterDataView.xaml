@@ -265,6 +265,21 @@
                             </StackPanel>
                             <Button Content="+ Simpan Harga Produk" Command="{Binding AddPriceListItemCommand}" Padding="12,6" VerticalAlignment="Bottom" Margin="0,0,0,6" />
                         </WrapPanel>
+
+                        <Border Margin="0,8,0,0" Padding="10" CornerRadius="6"
+                                Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
+                            <StackPanel>
+                                <TextBlock Text="3. Simulasi Pricing Engine V3 (Deterministik + Promo/PPN)" FontWeight="Bold" Margin="0,0,0,6" />
+                                <WrapPanel>
+                                    <StackPanel Margin="0,0,10,6">
+                                        <TextBlock Text="Qty Simulasi" FontSize="11" />
+                                        <TextBox Width="90" Padding="5" Text="{Binding SimulateQty, UpdateSourceTrigger=PropertyChanged}" />
+                                    </StackPanel>
+                                    <Button Content="Simulasi Harga V3" Command="{Binding SimulatePricingV3Command}" Padding="12,6" VerticalAlignment="Bottom" Margin="0,0,10,6" />
+                                    <TextBlock Text="{Binding SimulatedPriceResult}" VerticalAlignment="Center" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,0,0,6" />
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
 
                     <DataGrid ItemsSource="{Binding PriceLists}" AutoGenerateColumns="False" IsReadOnly="True"

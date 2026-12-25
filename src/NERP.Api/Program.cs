@@ -153,6 +153,7 @@ public static class Program
 
         builder.Services.AddSingleton<NERP.Modules.Pricing.Application.IPricingRepository, NERP.Modules.Pricing.Application.InMemoryPricingRepository>();
         builder.Services.AddSingleton<NERP.Modules.Pricing.Domain.IPricingMasterDataPort, NERP.Api.Adapters.PricingMasterDataPortAdapter>();
+        builder.Services.AddSingleton<NERP.Modules.Pricing.Domain.IPricingPromoTaxPort, NERP.Api.Adapters.PricingPromoTaxPortAdapter>();
         builder.Services.AddSingleton<NERP.Modules.Pricing.Application.PricingEngineService>();
 
         var pgConnectionString = builder.Configuration["Nerp:Database:ConnectionString"]

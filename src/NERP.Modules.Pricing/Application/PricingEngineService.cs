@@ -1,6 +1,8 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using NERP.Domain.Shared;
 using NERP.Modules.Pricing.Domain;
 
@@ -9,8 +11,21 @@ namespace NERP.Modules.Pricing.Application;
 public sealed class PricingEngineService(
     IPricingRepository repo,
     IPricingMasterDataPort masterData,
-    IClock clock)
+    IClock clock,
+    IPricingPromoTaxPort? promoTaxPort = null)
 {
+    private readonly ConcurrentDictionary<(Guid TenantId, Guid Id), PriceOverrideRequestRecord> _overrides = new();
+    private readonly ConcurrentDictionary<(Guid TenantId, Guid Id), PricingSnapshotRecord> _snapshots = new();
+    private static readonly byte[] EphemeralHmacKey = ResolveSigningKey();
+
+    private static byte[] ResolveSigningKey()
+    {
+        var configured = Environment.GetEnvironmentVariable("NERP_PRICING_HMAC_KEY");
+        return !string.IsNullOrWhiteSpace(configured)
+            ? SHA256.HashData(Encoding.UTF8.GetBytes(configured))
+            : RandomNumberGenerator.GetBytes(32);
+    }
+
     // =========================================================================
     // Wave PE-2 & PE-3: Price List Management, Immutable Versions & Publishing
     // =========================================================================
@@ -295,7 +310,25 @@ public sealed class PricingEngineService(
 
         var finalUnitPrice = decimal.Round(winner.NormalizedUnitPrice, scale, mode);
         var grossAmount = decimal.Round(finalUnitPrice * req.Quantity, scale, mode);
-        var netAmount = grossAmount;
+        var discountAmount = 0m;
+        var taxAmount = 0m;
+        var bonusQty = 0m;
+        string? appliedPromoCode = null;
+        var warnings = new List<string>();
+
+        // Stage 5 & 6: Commercial Promo Discount BEFORE Tax (PE-017) & Separate Zero-Priced Bonus Line (PE-010)
+        if (promoTaxPort is not null)
+        {
+            var pt = await promoTaxPort.EvaluatePromoAndTaxAsync(tenantId, grossAmount, req.Quantity, winner.IsTaxInclusive, req.TransactionAt, ct);
+            discountAmount = decimal.Round(Math.Clamp(pt.DiscountAmount, 0m, grossAmount), scale, mode);
+            taxAmount = decimal.Round(Math.Max(0m, pt.TaxAmount), scale, mode);
+            bonusQty = pt.BonusQty;
+            appliedPromoCode = pt.AppliedPromoCode;
+            if (bonusQty > 0m) warnings.Add("BONUS_SEPARATE_LINE_AWARDED");
+        }
+
+        var netBeforeTax = Math.Max(0m, grossAmount - discountAmount);
+        var netAmount = winner.IsTaxInclusive ? netBeforeTax : decimal.Round(netBeforeTax + taxAmount, scale, mode);
 
         // Stage 9: Explanation Trace
         var traces = candidates
@@ -316,9 +349,222 @@ public sealed class PricingEngineService(
 
         return Result<PricingEvaluationResultDto>.Success(new PricingEvaluationResultDto(
             "success", evalId,
-            new PricingPriceBreakdownDto(normCurrency, finalUnitPrice, grossAmount, 0m, netAmount, baseQty, prodSnap.RequestedToBaseFactor, winner.IsTaxInclusive),
+            new PricingPriceBreakdownDto(normCurrency, finalUnitPrice, grossAmount, discountAmount, netAmount, baseQty, prodSnap.RequestedToBaseFactor, winner.IsTaxInclusive, taxAmount, bonusQty, appliedPromoCode),
             new PricingSourceInfoDto(winner.SourceType, winner.SourceId, winner.PriceListId, winner.PriceListVersionNo, activePolicy?.Id),
-            [], traces));
+            warnings, traces));
+    }
+
+    // =========================================================================
+    // Wave PE-8: Manual Price Override (SoD) & Immutable Sales Pricing Snapshot
+    // =========================================================================
+    public Task<Result<PriceOverrideRequestRecord>> RequestPriceOverrideAsync(
+        Guid tenantId, Guid evaluationId, Guid productId, decimal systemUnitPrice, decimal requestedUnitPrice, string reason, string actor, CancellationToken ct = default)
+    {
+        if (requestedUnitPrice <= 0m)
+            return Task.FromResult(Result<PriceOverrideRequestRecord>.Failure("INVALID_PRICING_CONTEXT", "RequestedUnitPrice must be > 0."));
+        if (string.IsNullOrWhiteSpace(reason))
+            return Task.FromResult(Result<PriceOverrideRequestRecord>.Failure("INVALID_PRICING_CONTEXT", "Override reason is required."));
+
+        var rec = new PriceOverrideRequestRecord(
+            Guid.NewGuid(), tenantId, evaluationId, productId,
+            decimal.Round(systemUnitPrice, 4, MidpointRounding.AwayFromZero),
+            decimal.Round(requestedUnitPrice, 4, MidpointRounding.AwayFromZero),
+            reason.Trim(), "Pending", actor, clock.UtcNow, null, null, null);
+        _overrides[(tenantId, rec.Id)] = rec;
+        return Task.FromResult(Result<PriceOverrideRequestRecord>.Success(rec));
+    }
+
+    public Task<Result<PriceOverrideRequestRecord>> ReviewPriceOverrideAsync(
+        Guid tenantId, Guid overrideId, bool approve, string? note, string reviewerActor, CancellationToken ct = default)
+    {
+        if (!_overrides.TryGetValue((tenantId, overrideId), out var rec))
+            return Task.FromResult(Result<PriceOverrideRequestRecord>.Failure("NOT_FOUND", "Price override request not found."));
+        if (!rec.Status.Equals("Pending", StringComparison.OrdinalIgnoreCase))
+            return Task.FromResult(Result<PriceOverrideRequestRecord>.Failure("CONFLICT", $"Price override is already '{rec.Status}'."));
+        if (reviewerActor.Equals(rec.RequestedBy, StringComparison.OrdinalIgnoreCase))
+            return Task.FromResult(Result<PriceOverrideRequestRecord>.Failure("PRICING_SOD_VIOLATION", "Requester cannot approve or reject their own price override (Segregation of Duties)."));
+
+        var updated = rec with
+        {
+            Status = approve ? "Approved" : "Rejected",
+            ReviewedBy = reviewerActor,
+            ReviewedAtUtc = clock.UtcNow,
+            DecisionNote = string.IsNullOrWhiteSpace(note) ? null : note.Trim()
+        };
+        _overrides[(tenantId, overrideId)] = updated;
+        return Task.FromResult(Result<PriceOverrideRequestRecord>.Success(updated));
+    }
+
+    public async Task<Result<PricingSnapshotRecord>> CreateImmutableSnapshotAsync(
+        Guid tenantId, string documentType, Guid documentId, PricingEvaluateRequest req, string actor, string? correlationId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(documentType) || documentId == Guid.Empty)
+            return Result<PricingSnapshotRecord>.Failure("INVALID_PRICING_CONTEXT", "DocumentType and DocumentId are required.");
+
+        var eval = await EvaluateAsync(tenantId, req, actor, correlationId, persistAudit: true, ct);
+        if (!eval.IsSuccess)
+            return Result<PricingSnapshotRecord>.Failure(eval.Error!.Code, eval.Error.Message);
+
+        var p = eval.Value!.Price;
+        var s = eval.Value.Source;
+        var tracePayload = $"{tenantId}|{documentType.Trim().ToUpperInvariant()}|{documentId}|{eval.Value.EvaluationId}|{p.UnitPrice.ToString(CultureInfo.InvariantCulture)}|{p.NetAmount.ToString(CultureInfo.InvariantCulture)}|{s.PriceListId}|{s.PriceListVersionNo}";
+        var traceHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(tracePayload))).ToLowerInvariant();
+
+        var snap = new PricingSnapshotRecord(
+            Guid.NewGuid(), tenantId, documentType.Trim().ToUpperInvariant(), documentId,
+            req.ProductId, req.UomId, req.Quantity, p.CurrencyCode,
+            p.UnitPrice, p.GrossAmount, p.DiscountAmount, p.TaxAmount, p.NetAmount,
+            s.PriceListId, s.PriceListVersionNo, traceHash, clock.UtcNow, actor);
+        _snapshots[(tenantId, snap.Id)] = snap;
+        return Result<PricingSnapshotRecord>.Success(snap);
+    }
+
+    public Task<PricingSnapshotRecord?> GetSnapshotByIdAsync(Guid tenantId, Guid snapshotId)
+        => Task.FromResult(_snapshots.TryGetValue((tenantId, snapshotId), out var snap) ? snap : null);
+
+    // =========================================================================
+    // Wave PE-9: HMAC-SHA256 Signed SFA Offline Rule Packages & Revalidation
+    // =========================================================================
+    public async Task<Result<PricingRuleCompatibilityRecord>> UpsertRuleCompatibilityAsync(
+        Guid tenantId, string ruleType, string ruleVersion, bool offlineSupported, string? limitationCode, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(ruleType))
+            return Result<PricingRuleCompatibilityRecord>.Failure("INVALID_PRICING_CONTEXT", "RuleType is required.");
+
+        var normType = ruleType.Trim().ToUpperInvariant();
+        var normVer = string.IsNullOrWhiteSpace(ruleVersion) ? "1.0" : ruleVersion.Trim();
+        var existing = (await repo.ListRuleCompatibilitiesAsync(tenantId, ct))
+            .FirstOrDefault(r => r.RuleType.Equals(normType, StringComparison.OrdinalIgnoreCase) && r.RuleVersion.Equals(normVer, StringComparison.OrdinalIgnoreCase));
+
+        var rec = existing is not null
+            ? existing with { OfflineSupported = offlineSupported, LimitationCode = limitationCode }
+            : new PricingRuleCompatibilityRecord(Guid.NewGuid(), tenantId, normType, normVer, offlineSupported, limitationCode);
+
+        await repo.SaveRuleCompatibilityAsync(rec, ct);
+        return Result<PricingRuleCompatibilityRecord>.Success(rec);
+    }
+
+    public async Task<Result<OfflineRulePackageRecord>> BuildSignedOfflinePackageAsync(
+        Guid tenantId, OfflinePackageBuildRequest req, string actor, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(req.Version))
+            return Result<OfflineRulePackageRecord>.Failure("INVALID_PRICING_CONTEXT", "Package version is required.");
+        if (req.ValidToUtc <= req.ValidFromUtc)
+            return Result<OfflineRulePackageRecord>.Failure("INVALID_PRICING_CONTEXT", "ValidToUtc must be strictly > ValidFromUtc.");
+
+        var compatibilities = await repo.ListRuleCompatibilitiesAsync(tenantId, ct);
+        if (req.IncludedRuleTypes is { Count: > 0 })
+        {
+            foreach (var rt in req.IncludedRuleTypes)
+            {
+                var norm = rt.Trim().ToUpperInvariant();
+                var incompat = compatibilities.FirstOrDefault(c => c.RuleType.Equals(norm, StringComparison.OrdinalIgnoreCase) && !c.OfflineSupported);
+                if (incompat is not null)
+                    return Result<OfflineRulePackageRecord>.Failure("OFFLINE_RULE_UNSUPPORTED", $"Rule type '{norm}' is ONLINE_ONLY ({incompat.LimitationCode ?? "ONLINE_ONLY"}) and cannot be compiled into an offline SFA package.");
+            }
+        }
+
+        var publishedLists = (await repo.ListPriceListsAsync(tenantId, ct))
+            .Where(pl => pl.Status.Equals("Published", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        var bundleEntries = new List<object>();
+        foreach (var pl in publishedLists)
+        {
+            var pubVer = (await repo.ListPriceListVersionsAsync(tenantId, pl.Id, ct))
+                .FirstOrDefault(v => v.Status.Equals("Published", StringComparison.OrdinalIgnoreCase));
+            if (pubVer is null) continue;
+            var lines = await repo.ListPriceListLinesAsync(tenantId, pubVer.Id, ct);
+            bundleEntries.Add(new { priceListId = pl.Id, pl.Code, pl.CurrencyCode, pl.IsTaxInclusive, versionNo = pubVer.VersionNo, lines });
+        }
+
+        var assignments = await repo.ListAssignmentsAsync(tenantId, null, ct);
+        var roundings = await repo.ListRoundingPoliciesAsync(tenantId, ct);
+        // Zero secrets or signing keys in payloadJson (PE-019)
+        var payloadJson = JsonSerializer.Serialize(new
+        {
+            schemaVersion = "3.0",
+            packageVersion = req.Version.Trim(),
+            validFromUtc = req.ValidFromUtc,
+            validToUtc = req.ValidToUtc,
+            priceLists = bundleEntries,
+            assignments,
+            roundings
+        });
+
+        var contentHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payloadJson))).ToLowerInvariant();
+        var signatureRef = $"hmac-sha256:{ComputeHmacHex($"{tenantId}|{req.Version.Trim()}|{req.ValidFromUtc:O}|{req.ValidToUtc:O}|{contentHash}")}";
+
+        var pkg = new OfflineRulePackageRecord(
+            Guid.NewGuid(), tenantId, req.Version.Trim(), "3.0",
+            req.ValidFromUtc, req.ValidToUtc, contentHash, signatureRef, payloadJson, clock.UtcNow, actor);
+        await repo.SaveOfflinePackageAsync(pkg, ct);
+        return Result<OfflineRulePackageRecord>.Success(pkg);
+    }
+
+    public Task<OfflineRulePackageRecord?> GetOfflinePackageAsync(Guid tenantId, Guid packageId, CancellationToken ct = default)
+        => repo.GetOfflinePackageByIdAsync(tenantId, packageId, ct);
+
+    public async Task<Result<OfflinePackageAssignmentRecord>> AssignOfflinePackageAsync(
+        Guid tenantId, Guid packageId, string scopeType, Guid scopeId, string actor, CancellationToken ct = default)
+    {
+        var pkg = await repo.GetOfflinePackageByIdAsync(tenantId, packageId, ct);
+        if (pkg is null)
+            return Result<OfflinePackageAssignmentRecord>.Failure("NOT_FOUND", "Offline rule package not found.");
+        if (string.IsNullOrWhiteSpace(scopeType) || scopeId == Guid.Empty)
+            return Result<OfflinePackageAssignmentRecord>.Failure("INVALID_PRICING_CONTEXT", "ScopeType and ScopeId are required.");
+
+        var rec = new OfflinePackageAssignmentRecord(Guid.NewGuid(), tenantId, packageId, scopeType.Trim().ToUpperInvariant(), scopeId, clock.UtcNow, actor);
+        await repo.SaveOfflinePackageAssignmentAsync(rec, ct);
+        return Result<OfflinePackageAssignmentRecord>.Success(rec);
+    }
+
+    public async Task<Result<OfflineRevalidationResultDto>> RevalidateOfflineTransactionAsync(
+        Guid tenantId, OfflineRevalidationRequest req, string actor, string? correlationId, CancellationToken ct = default)
+    {
+        var pkg = await repo.GetOfflinePackageByIdAsync(tenantId, req.PackageId, ct);
+        if (pkg is null)
+            return Result<OfflineRevalidationResultDto>.Failure("NOT_FOUND", "Offline rule package not found.");
+
+        var expectedHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(pkg.PayloadJson))).ToLowerInvariant();
+        var expectedSig = $"hmac-sha256:{ComputeHmacHex($"{pkg.TenantId}|{pkg.Version}|{pkg.ValidFromUtc:O}|{pkg.ValidToUtc:O}|{expectedHash}")}";
+        if (!string.Equals(pkg.ContentHash, expectedHash, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(pkg.SignatureRef, expectedSig, StringComparison.OrdinalIgnoreCase))
+        {
+            return Result<OfflineRevalidationResultDto>.Success(new OfflineRevalidationResultDto(
+                "manual-review", "OFFLINE_SIGNATURE_INVALID", req.OfflineUnitPrice, null, null, null,
+                "Offline package integrity check failed; routed to manual review."));
+        }
+
+        // Expired package MUST NOT use last-write-wins (PE-020)
+        if (req.CapturedAtUtc < pkg.ValidFromUtc || req.CapturedAtUtc >= pkg.ValidToUtc || clock.UtcNow >= pkg.ValidToUtc)
+        {
+            return Result<OfflineRevalidationResultDto>.Success(new OfflineRevalidationResultDto(
+                "requires-approval", "PRICE_PACKAGE_EXPIRED", req.OfflineUnitPrice, null, null, null,
+                "Offline pricing package expired; routed to supervisor approval/reconciliation (never last-write-wins)."));
+        }
+
+        var serverEval = await EvaluateAsync(tenantId, req.Context, actor, correlationId, persistAudit: true, ct);
+        if (!serverEval.IsSuccess)
+            return Result<OfflineRevalidationResultDto>.Failure(serverEval.Error!.Code, serverEval.Error.Message);
+
+        var serverPrice = serverEval.Value!.Price.UnitPrice;
+        var drift = serverPrice - req.OfflineUnitPrice;
+        if (drift != 0m)
+        {
+            return Result<OfflineRevalidationResultDto>.Success(new OfflineRevalidationResultDto(
+                "manual-review", "PRICE_DRIFT_DETECTED", req.OfflineUnitPrice, serverPrice, drift, serverEval.Value.EvaluationId,
+                $"Offline unit price ({req.OfflineUnitPrice}) differs from current server price ({serverPrice}); routed to manual review."));
+        }
+
+        return Result<OfflineRevalidationResultDto>.Success(new OfflineRevalidationResultDto(
+            "accepted", null, req.OfflineUnitPrice, serverPrice, 0m, serverEval.Value.EvaluationId,
+            "Offline transaction price matches server evaluation."));
+    }
+
+    private static string ComputeHmacHex(string data)
+    {
+        using var hmac = new HMACSHA256(EphemeralHmacKey);
+        return Convert.ToHexString(hmac.ComputeHash(Encoding.UTF8.GetBytes(data))).ToLowerInvariant();
     }
 
     public Task<IReadOnlyList<PricingPriceListRecord>> ListPriceListsAsync(Guid tenantId, CancellationToken ct = default) => repo.ListPriceListsAsync(tenantId, ct);

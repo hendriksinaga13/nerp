@@ -185,6 +185,9 @@ public static class Program
         await RunAsyncCheck("PE-002: Wave PE-4 Deterministic Precedence (Contract > Customer > Group > Channel > Branch > General), Tie Ambiguity (409), No-Price (404) & Contract RBAC (403)", CheckWavePe2PrecedenceAmbiguityNoPriceAndContractRbacAsync);
         await RunAsyncCheck("PE-003: Wave PE-5 Base-UOM Normalization (DUS <-> PCS), Base-UOM Quantity Break Tiers & Currency Rounding Policy", CheckWavePe3UomNormalizationQuantityBreaksRoundingAsync);
         await RunAsyncCheck("PE-004: Wave PE-5 Golden Test Case, Monotonic Quantity Break Property, Explanation Trace & Cross-Tenant Pricing Isolation", CheckWavePe4GoldenDeterminismAndTenantIsolationAsync);
+        await RunAsyncCheck("PE-005: Waves PE-6..8 Promo/Tax Commercial Discount-Before-PPN, Manual Price Override SoD (403 Self -> 200 Peer) & Immutable Sales Snapshot", CheckWavePe5PromoTaxOverrideSodAndImmutableSnapshotAsync);
+        await RunAsyncCheck("PE-006: Wave PE-9 Rule Compatibility ONLINE_ONLY Guard (409), HMAC-SHA256 Signed Offline Rule Package & Revalidation (Accepted / Expired / Drift)", CheckWavePe6SignedOfflinePackagesAndRevalidationAsync);
+        await RunAsyncCheck("DESK-023: Wave PE-10 Desktop WPF MasterDataView Pricing Engine V3 Simulator (Zero-GUID, 100% DynamicResource & Live Simulation)", CheckWavePe10DesktopPricingSimulatorViewAsync);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -3940,6 +3943,24 @@ public static class Program
                 legalEntityId = leId, branchId = pgBranchId, productId = pgMdmProdId, uomId, quantity = 2m, currencyCode = "IDR", transactionAt = DateTimeOffset.UtcNow
             }));
             AssertTrue(pgEvalResp.StatusCode == HttpStatusCode.OK, $"Live PG16 pricing/evaluate failed: {(int)pgEvalResp.StatusCode} {await pgEvalResp.Content.ReadAsStringAsync()}");
+
+            // Wave PE-9 Live PG16 Coverage (pricing.pricing_rule_compatibility, offline_rule_packages, offline_package_assignments):
+            using var pgCompatResp = await host1.Client.SendAsync(host1.AuthPost("/api/v1/pricing/rule-compatibility", refreshedAccessToken, new
+            {
+                ruleType = "DYNAMIC_AI_MARGIN", ruleVersion = "1.0", offlineSupported = false, limitationCode = "ONLINE_ONLY"
+            }));
+            AssertTrue(pgCompatResp.StatusCode == HttpStatusCode.OK, $"Live PG16 pricing_rule_compatibility failed: {(int)pgCompatResp.StatusCode}");
+            using var pgPkgResp = await host1.Client.SendAsync(host1.AuthPost("/api/v1/pricing/offline-packages/build", refreshedAccessToken, new
+            {
+                version = "pg16-pkg-1.0", validFromUtc = DateTimeOffset.UtcNow.AddMinutes(-5), validToUtc = DateTimeOffset.UtcNow.AddHours(12)
+            }));
+            AssertTrue(pgPkgResp.StatusCode == HttpStatusCode.Created, $"Live PG16 offline_rule_packages build failed: {(int)pgPkgResp.StatusCode}");
+            var pgPkgId = (await pgPkgResp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+            using var pgPkgAssignResp = await host1.Client.SendAsync(host1.AuthPost($"/api/v1/pricing/offline-packages/{pgPkgId}/assign", refreshedAccessToken, new
+            {
+                scopeType = "BRANCH", scopeId = pgBranchId
+            }));
+            AssertTrue(pgPkgAssignResp.StatusCode == HttpStatusCode.Created, $"Live PG16 offline_package_assignments failed: {(int)pgPkgAssignResp.StatusCode}");
         }
 
         // Instance #2 (Simulated Server Restart!): FirstRunSetupGate MUST remain permanently locked via DB (BUG-P0-06)
@@ -7665,6 +7686,229 @@ public static class Program
         using var listB = await host.Client.SendAsync(host.AuthGet("/api/v1/price-lists", tokB));
         var listBJson = await listB.Content.ReadFromJsonAsync<JsonElement>();
         AssertTrue(listBJson.GetArrayLength() == 0, "PE-004 Cross-tenant leakage: Tenant B saw Tenant A price list!");
+    }
+
+    private static async Task CheckWavePe5PromoTaxOverrideSodAndImmutableSnapshotAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("PE-005", "PT Pricing Promo Tax", "pe5_admin", "pe5@nerp.id", "PriceStrongPass!2026");
+        var tok = (await host.LoginAsync("PE-005", "pe5_admin", "PriceStrongPass!2026", "dev-pe5", "PE5")).AccessToken;
+
+        var leId = await host.PostAndGetIdAsync("/api/v1/platform/legal-entities", tok, new { code = "LE-PE5", name = "PT PE5" });
+        var brId = await host.PostAndGetIdAsync("/api/v1/platform/branches", tok, new { legalEntityId = leId, code = "BR-PE5", name = "Br PE5" });
+        var pcsId = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", tok, new { code = "PCS", name = "Pieces" });
+        var catId = await host.PostAndGetIdAsync("/api/v1/masterdata/categories", tok, new { code = "CAT", name = "Cat" });
+        var brdId = await host.PostAndGetIdAsync("/api/v1/masterdata/brands", tok, new { code = "BRD", name = "Brd" });
+        var prodId = await host.PostAndGetIdAsync("/api/v1/products", tok, new { sku = "PROMO-1", name = "Promo Tax Item", categoryId = catId, brandId = brdId, baseUomId = pcsId });
+
+        // Create Price List v1 = 100,000 IDR (tax-exclusive)
+        using var plResp = await host.Client.SendAsync(host.AuthPost("/api/v1/price-lists", tok, new { legalEntityId = leId, code = "PL-PE5", name = "PE5 List", currencyCode = "IDR", isTaxInclusive = false }));
+        var plJson = await plResp.Content.ReadFromJsonAsync<JsonElement>();
+        var plId = plJson.GetProperty("id").GetGuid();
+        var v1Id = plJson.GetProperty("initialVersion").GetProperty("id").GetGuid();
+        await host.PostAndGetIdAsync($"/api/v1/price-lists/versions/{v1Id}/lines", tok, new { productId = prodId, uomId = pcsId, unitPrice = 100_000m, minQty = 1m });
+        await host.PostAndGetIdAsync($"/api/v1/price-lists/{plId}/assignments", tok, new { scopeType = "GENERAL" });
+        await host.Client.SendAsync(host.AuthPost($"/api/v1/price-lists/{plId}/publish", tok, new { }));
+
+        // Create 10% Promo & 11% PPN Standard Tax Rule -> Commercial discount MUST apply BEFORE PPN (PE-017)
+        using var promoResp = await host.Client.SendAsync(host.AuthPost("/api/v1/promotions", tok, new
+        {
+            code = "DISC10", name = "Diskon 10%", promoType = 0, priority = 1, isStackable = false,
+            discountValue = 10m, buyQuantity = 0, freeQuantity = 0, minOrderAmount = 50_000m, budgetCap = 10_000_000m,
+            effectiveFromUtc = DateTimeOffset.UtcNow.AddDays(-1), effectiveToUtc = DateTimeOffset.UtcNow.AddDays(30)
+        }));
+        AssertTrue(promoResp.IsSuccessStatusCode, $"PE-005 create promotion failed: {(int)promoResp.StatusCode}");
+
+        using var taxResp = await host.Client.SendAsync(host.AuthPost("/api/v1/tax/rules", tok, new
+        {
+            code = "PPN11", name = "PPN 11%", taxType = 0, ratePercent = 11m,
+            dppFactorNumerator = 1m, dppFactorDenominator = 1m,
+            effectiveFromUtc = DateTimeOffset.UtcNow.AddDays(-1), effectiveToUtc = (DateTimeOffset?)null
+        }));
+        AssertTrue(taxResp.IsSuccessStatusCode, $"PE-005 create tax rule failed: {(int)taxResp.StatusCode}");
+
+        var evalCtx = new { legalEntityId = leId, branchId = brId, productId = prodId, uomId = pcsId, quantity = 1m, currencyCode = "IDR", transactionAt = DateTimeOffset.UtcNow };
+        using var evalResp = await host.Client.SendAsync(host.AuthPost("/api/v1/pricing/evaluate", tok, evalCtx));
+        AssertTrue(evalResp.StatusCode == HttpStatusCode.OK, "PE-005 evaluate failed.");
+        var evalJson = await evalResp.Content.ReadFromJsonAsync<JsonElement>();
+        var evalId = evalJson.GetProperty("evaluationId").GetGuid();
+        var price = evalJson.GetProperty("price");
+        AssertTrue(price.GetProperty("grossAmount").GetDecimal() == 100_000m
+                   && price.GetProperty("discountAmount").GetDecimal() == 10_000m
+                   && price.GetProperty("taxAmount").GetDecimal() == 9_900m
+                   && price.GetProperty("netAmount").GetDecimal() == 99_900m,
+            $"PE-005 Commercial discount-before-PPN failed: {price}");
+
+        // Wave PE-8: Manual Price Override SoD (Self-Approval MUST 403 PRICING_SOD_VIOLATION -> Peer MUST 200 Approved)
+        using var ovResp = await host.Client.SendAsync(host.AuthPost("/api/v1/pricing/overrides", tok, new
+        {
+            evaluationId = evalId, productId = prodId, systemUnitPrice = 100_000m, requestedUnitPrice = 92_000m, reason = "Key account negotiation"
+        }));
+        AssertTrue(ovResp.StatusCode == HttpStatusCode.Created, "PE-005 create override failed.");
+        var ovId = (await ovResp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+
+        using var selfApproveResp = await host.Client.SendAsync(host.AuthPost($"/api/v1/pricing/overrides/{ovId}/review", tok, new { approve = true, note = "Self approve" }));
+        AssertTrue(selfApproveResp.StatusCode == HttpStatusCode.Forbidden && (await selfApproveResp.Content.ReadAsStringAsync()).Contains("PRICING_SOD_VIOLATION"),
+            $"PE-005 Expected 403 PRICING_SOD_VIOLATION on self-approval, got {(int)selfApproveResp.StatusCode}");
+
+        using var peerUserResp = await host.Client.SendAsync(host.AuthPost("/api/v1/iam/users", tok, new
+        {
+            username = "pe5_sup", email = "sup@nerp.id", password = "SupStrongPass!2026",
+            roleCode = "PRICING_SUP", permissions = new[] { "pricing:read", "pricing:override:approve" }
+        }));
+        AssertTrue(peerUserResp.StatusCode == HttpStatusCode.Created, "PE-005 create peer supervisor failed.");
+        var supTok = (await host.LoginAsync("PE-005", "pe5_sup", "SupStrongPass!2026", "dev-sup", "SUP")).AccessToken;
+
+        using var peerApproveResp = await host.Client.SendAsync(host.AuthPost($"/api/v1/pricing/overrides/{ovId}/review", supTok, new { approve = true, note = "Approved by supervisor" }));
+        AssertTrue(peerApproveResp.StatusCode == HttpStatusCode.OK && (await peerApproveResp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("status").GetString() == "Approved",
+            "PE-005 Peer approval failed.");
+
+        // Wave PE-8: Immutable Sales Pricing Snapshot (must NOT change when v2 price list is published)
+        using var snapResp = await host.Client.SendAsync(host.AuthPost("/api/v1/pricing/snapshots", tok, new { documentType = "SALES_ORDER", documentId = Guid.NewGuid(), context = evalCtx }));
+        AssertTrue(snapResp.StatusCode == HttpStatusCode.Created, "PE-005 create snapshot failed.");
+        var snapJson = await snapResp.Content.ReadFromJsonAsync<JsonElement>();
+        var snapId = snapJson.GetProperty("id").GetGuid();
+        AssertTrue(snapJson.GetProperty("unitPrice").GetDecimal() == 100_000m && snapJson.GetProperty("traceHash").GetString()?.Length == 64, "PE-005 snapshot initial fields mismatch.");
+
+        // Publish v2 with new price 125,000
+        using var v2Resp = await host.Client.SendAsync(host.AuthPost($"/api/v1/price-lists/{plId}/versions", tok, new { }));
+        var v2Id = (await v2Resp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        await host.PostAndGetIdAsync($"/api/v1/price-lists/versions/{v2Id}/lines", tok, new { productId = prodId, uomId = pcsId, unitPrice = 125_000m, minQty = 1m });
+        await host.Client.SendAsync(host.AuthPost($"/api/v1/price-lists/{plId}/publish", tok, new { versionId = v2Id }));
+
+        // Snapshot MUST remain immutable at v1 = 100,000
+        using var snapGet = await host.Client.SendAsync(host.AuthGet($"/api/v1/pricing/snapshots/{snapId}", tok));
+        var snapAfter = await snapGet.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(snapAfter.GetProperty("unitPrice").GetDecimal() == 100_000m && snapAfter.GetProperty("priceListVersionNo").GetInt32() == 1,
+            "PE-005 Snapshot mutated after v2 publish!");
+    }
+
+    private static async Task CheckWavePe6SignedOfflinePackagesAndRevalidationAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("PE-006", "PT Pricing Offline", "pe6_admin", "pe6@nerp.id", "PriceStrongPass!2026");
+        var tok = (await host.LoginAsync("PE-006", "pe6_admin", "PriceStrongPass!2026", "dev-pe6", "PE6")).AccessToken;
+
+        var leId = await host.PostAndGetIdAsync("/api/v1/platform/legal-entities", tok, new { code = "LE-PE6", name = "PT PE6" });
+        var brId = await host.PostAndGetIdAsync("/api/v1/platform/branches", tok, new { legalEntityId = leId, code = "BR-PE6", name = "Br PE6" });
+        var pcsId = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", tok, new { code = "PCS", name = "Pieces" });
+        var catId = await host.PostAndGetIdAsync("/api/v1/masterdata/categories", tok, new { code = "CAT", name = "Cat" });
+        var brdId = await host.PostAndGetIdAsync("/api/v1/masterdata/brands", tok, new { code = "BRD", name = "Brd" });
+        var prodId = await host.PostAndGetIdAsync("/api/v1/products", tok, new { sku = "OFF-1", name = "Offline SKU", categoryId = catId, brandId = brdId, baseUomId = pcsId });
+
+        using var plResp = await host.Client.SendAsync(host.AuthPost("/api/v1/price-lists", tok, new { legalEntityId = leId, code = "PL-OFF", name = "Offline List", currencyCode = "IDR" }));
+        var plJson = await plResp.Content.ReadFromJsonAsync<JsonElement>();
+        var plId = plJson.GetProperty("id").GetGuid();
+        var vId = plJson.GetProperty("initialVersion").GetProperty("id").GetGuid();
+        await host.PostAndGetIdAsync($"/api/v1/price-lists/versions/{vId}/lines", tok, new { productId = prodId, uomId = pcsId, unitPrice = 50_000m, minQty = 1m });
+        await host.PostAndGetIdAsync($"/api/v1/price-lists/{plId}/assignments", tok, new { scopeType = "GENERAL" });
+        await host.Client.SendAsync(host.AuthPost($"/api/v1/price-lists/{plId}/publish", tok, new { }));
+
+        // 1. Register ONLINE_ONLY rule compatibility -> build MUST fail with 409 OFFLINE_RULE_UNSUPPORTED
+        using var compatResp = await host.Client.SendAsync(host.AuthPost("/api/v1/pricing/rule-compatibility", tok, new
+        {
+            ruleType = "REALTIME_AUCTION", ruleVersion = "1.0", offlineSupported = false, limitationCode = "ONLINE_ONLY"
+        }));
+        AssertTrue(compatResp.StatusCode == HttpStatusCode.OK, "PE-006 rule-compatibility upsert failed.");
+
+        using var blockedPkg = await host.Client.SendAsync(host.AuthPost("/api/v1/pricing/offline-packages/build", tok, new
+        {
+            version = "off-1.0-bad", validFromUtc = DateTimeOffset.UtcNow.AddMinutes(-5), validToUtc = DateTimeOffset.UtcNow.AddHours(6),
+            includedRuleTypes = new[] { "REALTIME_AUCTION" }
+        }));
+        AssertTrue(blockedPkg.StatusCode == HttpStatusCode.Conflict && (await blockedPkg.Content.ReadAsStringAsync()).Contains("OFFLINE_RULE_UNSUPPORTED"),
+            $"PE-006 Expected 409 OFFLINE_RULE_UNSUPPORTED, got {(int)blockedPkg.StatusCode}");
+
+        // 2. Build valid HMAC-SHA256 signed offline package & assign to branch
+        using var pkgResp = await host.Client.SendAsync(host.AuthPost("/api/v1/pricing/offline-packages/build", tok, new
+        {
+            version = "off-1.0", validFromUtc = DateTimeOffset.UtcNow.AddMinutes(-5), validToUtc = DateTimeOffset.UtcNow.AddHours(6)
+        }));
+        AssertTrue(pkgResp.StatusCode == HttpStatusCode.Created, "PE-006 valid offline package build failed.");
+        var pkgJson = await pkgResp.Content.ReadFromJsonAsync<JsonElement>();
+        var pkgId = pkgJson.GetProperty("id").GetGuid();
+        var contentHash = pkgJson.GetProperty("contentHash").GetString() ?? "";
+        var sigRef = pkgJson.GetProperty("signatureRef").GetString() ?? "";
+        var payloadJson = pkgJson.GetProperty("payloadJson").GetString() ?? "";
+        AssertTrue(contentHash.Length == 64 && sigRef.StartsWith("hmac-sha256:") && !payloadJson.Contains("hmac-sha256:"),
+            "PE-006 Invalid offline package hash/signature or secret leakage.");
+
+        using var assignResp = await host.Client.SendAsync(host.AuthPost($"/api/v1/pricing/offline-packages/{pkgId}/assign", tok, new { scopeType = "BRANCH", scopeId = brId }));
+        AssertTrue(assignResp.StatusCode == HttpStatusCode.Created, "PE-006 offline package assignment failed.");
+
+        var ctx = new { legalEntityId = leId, branchId = brId, productId = prodId, uomId = pcsId, quantity = 2m, currencyCode = "IDR", transactionAt = DateTimeOffset.UtcNow };
+
+        // 3A. Revalidate exact match -> accepted
+        using var revOk = await host.Client.SendAsync(host.AuthPost("/api/v1/pricing/offline-packages/revalidate", tok, new { packageId = pkgId, context = ctx, offlineUnitPrice = 50_000m, capturedAtUtc = DateTimeOffset.UtcNow }));
+        var revOkJson = await revOk.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(revOkJson.GetProperty("status").GetString() == "accepted", $"PE-006 Expected accepted, got {revOkJson}");
+
+        // 3B. Revalidate price drift -> manual-review (PRICE_DRIFT_DETECTED)
+        using var revDrift = await host.Client.SendAsync(host.AuthPost("/api/v1/pricing/offline-packages/revalidate", tok, new { packageId = pkgId, context = ctx, offlineUnitPrice = 48_000m, capturedAtUtc = DateTimeOffset.UtcNow }));
+        var revDriftJson = await revDrift.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(revDriftJson.GetProperty("status").GetString() == "manual-review" && revDriftJson.GetProperty("errorCode").GetString() == "PRICE_DRIFT_DETECTED",
+            $"PE-006 Expected manual-review/PRICE_DRIFT_DETECTED, got {revDriftJson}");
+
+        // 3C. Revalidate expired package -> requires-approval (PRICE_PACKAGE_EXPIRED, never last-write-wins)
+        using var expPkgResp = await host.Client.SendAsync(host.AuthPost("/api/v1/pricing/offline-packages/build", tok, new
+        {
+            version = "off-expired", validFromUtc = DateTimeOffset.UtcNow.AddHours(-2), validToUtc = DateTimeOffset.UtcNow.AddHours(-1)
+        }));
+        var expPkgId = (await expPkgResp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        using var revExp = await host.Client.SendAsync(host.AuthPost("/api/v1/pricing/offline-packages/revalidate", tok, new { packageId = expPkgId, context = ctx, offlineUnitPrice = 50_000m, capturedAtUtc = DateTimeOffset.UtcNow }));
+        var revExpJson = await revExp.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(revExpJson.GetProperty("status").GetString() == "requires-approval" && revExpJson.GetProperty("errorCode").GetString() == "PRICE_PACKAGE_EXPIRED",
+            $"PE-006 Expected requires-approval/PRICE_PACKAGE_EXPIRED, got {revExpJson}");
+    }
+
+    private static async Task CheckWavePe10DesktopPricingSimulatorViewAsync()
+    {
+        var repoRoot = FindRepoRoot();
+        var xamlPath = Path.Combine(repoRoot, "src", "NERP.Desktop.Wpf", "Views", "MasterDataView.xaml");
+        var xaml = File.ReadAllText(xamlPath);
+        AssertTrue(xaml.Contains("SimulatePricingV3Command") && xaml.Contains("SimulateQty") && xaml.Contains("SimulatedPriceResult")
+                   && xaml.Contains("Simulasi Pricing Engine V3") && !System.Text.RegularExpressions.Regex.IsMatch(xaml, @"#[0-9A-Fa-f]{6}\b"),
+            "DESK-023 MasterDataView.xaml missing Pricing Engine V3 Simulator controls or contains hardcoded hex color.");
+
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DESK-PE10", "PT Desktop Pricing V3", "desk_pe10", "pe10@nerp.id", "DeskStrongPass!2026");
+
+        var tokenStore = new InMemoryTokenStore();
+        var api = new NerpDesktopApiClient(host.Client, tokenStore);
+        var shell = new ShellViewModel(api, tokenStore);
+        shell.Login.ServerUrl = host.Client.BaseAddress!.ToString();
+        shell.Login.TenantCode = "DESK-PE10";
+        shell.Login.Username = "desk_pe10";
+        shell.Login.Password = "DeskStrongPass!2026";
+        AssertTrue(await shell.Login.LoginAsync(), "Desktop login failed for DESK-023.");
+
+        var tab = (MasterDataTabViewModel)shell.OpenOrFocusTab("masterdata")!;
+        AssertTrue(await tab.SeedDefaultMastersAsync(), "DESK-023 SeedDefaultMastersAsync failed.");
+        tab.NewProductSku = "DESK-PRC-01";
+        tab.NewProductName = "Produk Simulasi Pricing V3";
+        AssertTrue(await tab.CreateProductAsync(), "DESK-023 CreateProductAsync failed.");
+
+        // Provision LegalEntity, Branch, and Published Pricing V3 Price List via API
+        var tok = (await host.LoginAsync("DESK-PE10", "desk_pe10", "DeskStrongPass!2026", "dev-pe10", "PE10")).AccessToken;
+        var leId = await host.PostAndGetIdAsync("/api/v1/platform/legal-entities", tok, new { code = "LE-DPE", name = "PT DPE" });
+        await host.PostAndGetIdAsync("/api/v1/platform/branches", tok, new { legalEntityId = leId, code = "BR-DPE", name = "Br DPE" });
+        var prodId = tab.Products.First(p => p.Sku == "DESK-PRC-01").Id;
+        var uomId = tab.Uoms.First().Id;
+        using var plResp = await host.Client.SendAsync(host.AuthPost("/api/v1/price-lists", tok, new { legalEntityId = leId, code = "PL-DESK-V3", name = "Desktop V3 List", currencyCode = "IDR" }));
+        var plJson = await plResp.Content.ReadFromJsonAsync<JsonElement>();
+        var plId = plJson.GetProperty("id").GetGuid();
+        var vId = plJson.GetProperty("initialVersion").GetProperty("id").GetGuid();
+        await host.PostAndGetIdAsync($"/api/v1/price-lists/versions/{vId}/lines", tok, new { productId = prodId, uomId, unitPrice = 35_000m, minQty = 1m });
+        await host.PostAndGetIdAsync($"/api/v1/price-lists/{plId}/assignments", tok, new { scopeType = "GENERAL" });
+        await host.Client.SendAsync(host.AuthPost($"/api/v1/price-lists/{plId}/publish", tok, new { }));
+
+        await tab.RefreshAsync();
+        AssertTrue(tab.PricingV3PriceLists.Count >= 1, "DESK-023 PricingV3PriceLists did not populate on RefreshAsync.");
+        tab.SelectedPriceProduct = tab.ProductLookups.First(p => p.Id == prodId);
+        tab.SelectedPriceUom = tab.Uoms.First(u => u.Id == uomId);
+        tab.SimulateQty = 2m;
+        AssertTrue(await tab.SimulatePricingV3Async() && tab.SimulatedPriceResult.Contains("[GENERAL]") && tab.SimulatedPriceResult.Contains("IDR"),
+            $"DESK-023 SimulatePricingV3Async failed: {tab.SimulatedPriceResult}");
     }
 
     private static void RunCheck(string name, Action action)

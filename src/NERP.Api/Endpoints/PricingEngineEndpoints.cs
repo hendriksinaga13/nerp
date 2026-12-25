@@ -15,6 +15,11 @@ public sealed record AssignPricingPriceListRequest(string ScopeType, Guid? Scope
 public sealed record CreateCustomerContractPriceRequest(Guid ContractId, Guid CustomerId, Guid ProductId, Guid UomId, string CurrencyCode, decimal UnitPrice, DateTimeOffset? EffectiveFrom = null, DateTimeOffset? EffectiveTo = null);
 public sealed record CreatePricingPolicyRequest(string Code, string Name, DateTimeOffset? EffectiveFrom = null, DateTimeOffset? EffectiveTo = null);
 public sealed record UpsertRoundingPolicyRequest(string CurrencyCode, int Scale, string RoundingMode = "AwayFromZero", string Scope = "LINE");
+public sealed record RequestPriceOverrideApiRequest(Guid EvaluationId, Guid ProductId, decimal SystemUnitPrice, decimal RequestedUnitPrice, string Reason);
+public sealed record ReviewPriceOverrideApiRequest(bool Approve, string? Note = null);
+public sealed record CreatePricingSnapshotApiRequest(string DocumentType, Guid DocumentId, PricingEvaluateRequest Context);
+public sealed record UpsertRuleCompatibilityApiRequest(string RuleType, string RuleVersion, bool OfflineSupported, string? LimitationCode = null);
+public sealed record AssignOfflinePackageApiRequest(string ScopeType, Guid ScopeId);
 
 public static class PricingEngineEndpoints
 {
@@ -128,6 +133,81 @@ public static class PricingEngineEndpoints
                 var res = await svc.EvaluateAsync(p.TenantId, req, p.Username, http.TraceIdentifier, persistAudit: false, ct);
                 return res.IsSuccess ? Results.Ok(res.Value) : MapError(http, res.Error!.Code, res.Error.Message);
             }));
+
+        // Wave PE-8: Manual Price Override (SoD) & Immutable Pricing Snapshot
+        prc.MapPost("/overrides", async (HttpContext http, RequestPriceOverrideApiRequest req, PricingEngineService svc, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.PricingOverrideRequest, async p =>
+            {
+                var res = await svc.RequestPriceOverrideAsync(p.TenantId, req.EvaluationId, req.ProductId, req.SystemUnitPrice, req.RequestedUnitPrice, req.Reason, p.Username, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "pricing.override.requested", "PriceOverrideRequest", res.Value!.Id.ToString(), res.Value, ct);
+                return Results.Created($"/api/v1/pricing/overrides/{res.Value.Id}", res.Value);
+            }));
+
+        prc.MapPost("/overrides/{id:guid}/review", async (HttpContext http, Guid id, ReviewPriceOverrideApiRequest req, PricingEngineService svc, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.PricingOverrideApprove, async p =>
+            {
+                var res = await svc.ReviewPriceOverrideAsync(p.TenantId, id, req.Approve, req.Note, p.Username, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, req.Approve ? "pricing.override.approved" : "pricing.override.rejected", "PriceOverrideRequest", id.ToString(), res.Value, ct);
+                return Results.Ok(res.Value);
+            }));
+
+        prc.MapPost("/snapshots", async (HttpContext http, CreatePricingSnapshotApiRequest req, PricingEngineService svc, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.PricingEvaluate, async p =>
+            {
+                var res = await svc.CreateImmutableSnapshotAsync(p.TenantId, req.DocumentType, req.DocumentId, req.Context, p.Username, http.TraceIdentifier, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "pricing.snapshot.created", "PricingSnapshot", res.Value!.Id.ToString(), new { snapshotId = res.Value.Id, req.DocumentType, req.DocumentId, res.Value.UnitPrice, res.Value.TraceHash }, ct);
+                return Results.Created($"/api/v1/pricing/snapshots/{res.Value.Id}", res.Value);
+            }));
+
+        prc.MapGet("/snapshots/{id:guid}", async (HttpContext http, Guid id, PricingEngineService svc) =>
+            await WithAuthAsync(http, PermissionCodes.PricingRead, async p =>
+            {
+                var snap = await svc.GetSnapshotByIdAsync(p.TenantId, id);
+                return snap is not null ? Results.Ok(snap) : MapError(http, "NOT_FOUND", "Pricing snapshot not found.");
+            }));
+
+        // Wave PE-9: Rule Compatibility & HMAC-SHA256 Signed Offline Rule Packages
+        prc.MapPost("/rule-compatibility", async (HttpContext http, UpsertRuleCompatibilityApiRequest req, PricingEngineService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.PricingOfflineManage, async p =>
+            {
+                var res = await svc.UpsertRuleCompatibilityAsync(p.TenantId, req.RuleType, req.RuleVersion, req.OfflineSupported, req.LimitationCode, ct);
+                return res.IsSuccess ? Results.Ok(res.Value) : MapError(http, res.Error!.Code, res.Error.Message);
+            }));
+
+        prc.MapPost("/offline-packages/build", async (HttpContext http, OfflinePackageBuildRequest req, PricingEngineService svc, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.PricingOfflineManage, async p =>
+            {
+                var res = await svc.BuildSignedOfflinePackageAsync(p.TenantId, req, p.Username, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "pricing.offline_package.built", "OfflineRulePackage", res.Value!.Id.ToString(), new { packageId = res.Value.Id, res.Value.Version, res.Value.ContentHash }, ct);
+                return Results.Created($"/api/v1/pricing/offline-packages/{res.Value.Id}", res.Value);
+            }));
+
+        prc.MapGet("/offline-packages/{id:guid}", async (HttpContext http, Guid id, PricingEngineService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.PricingRead, async p =>
+            {
+                var pkg = await svc.GetOfflinePackageAsync(p.TenantId, id, ct);
+                return pkg is not null ? Results.Ok(pkg) : MapError(http, "NOT_FOUND", "Offline rule package not found.");
+            }));
+
+        prc.MapPost("/offline-packages/{id:guid}/assign", async (HttpContext http, Guid id, AssignOfflinePackageApiRequest req, PricingEngineService svc, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.PricingOfflineManage, async p =>
+            {
+                var res = await svc.AssignOfflinePackageAsync(p.TenantId, id, req.ScopeType, req.ScopeId, p.Username, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "pricing.offline_package.assigned", "OfflinePackageAssignment", res.Value!.Id.ToString(), res.Value, ct);
+                return Results.Created($"/api/v1/pricing/offline-packages/{id}/assignments/{res.Value.Id}", res.Value);
+            }));
+
+        prc.MapPost("/offline-packages/revalidate", async (HttpContext http, OfflineRevalidationRequest req, PricingEngineService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.PricingEvaluate, async p =>
+            {
+                var res = await svc.RevalidateOfflineTransactionAsync(p.TenantId, req, p.Username, http.TraceIdentifier, ct);
+                return res.IsSuccess ? Results.Ok(res.Value) : MapError(http, res.Error!.Code, res.Error.Message);
+            }));
     }
 
     private static async Task<IResult> WithAuthAsync(HttpContext http, string permission, Func<AuthenticatedPrincipal, Task<IResult>> action)
@@ -144,7 +224,7 @@ public static class PricingEngineEndpoints
     {
         "NOT_FOUND" or "NO_ELIGIBLE_PRICE" => Problem(http, StatusCodes.Status404NotFound, code, message),
         "FORBIDDEN" or "PRICING_SOD_VIOLATION" => Problem(http, StatusCodes.Status403Forbidden, code, message),
-        "CONFLICT" or "AMBIGUOUS_PRICE_CONFIGURATION" or "PRICE_LIST_IMMUTABLE" or "PRICING_POLICY_CONFLICT"
+        "CONFLICT" or "AMBIGUOUS_PRICE_CONFIGURATION" or "PRICE_LIST_IMMUTABLE" or "PRICING_POLICY_CONFLICT" or "OFFLINE_RULE_UNSUPPORTED"
             => Problem(http, StatusCodes.Status409Conflict, code, message),
         _ => Problem(http, StatusCodes.Status400BadRequest, code, message)
     };
