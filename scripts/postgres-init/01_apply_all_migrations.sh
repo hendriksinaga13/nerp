@@ -49,7 +49,8 @@ else
     "NERP.Modules.Pricing/Persistence/Migrations/003_pricing_evaluations_candidates_offline_packages_rls.sql" \
     "NERP.Modules.Promotion/Persistence/Migrations/001_promotion_campaigns_versions_rules_targets_benefits_approvals_rls.sql" \
     "NERP.Modules.Promotion/Persistence/Migrations/002_promotion_budgets_usage_evaluations_allocations_rls.sql" \
-    "NERP.Modules.Promotion/Persistence/Migrations/003_promotion_offline_packages_compatibility_rls.sql"
+    "NERP.Modules.Promotion/Persistence/Migrations/003_promotion_offline_packages_compatibility_rls.sql" \
+    "NERP.Modules.Sales/Persistence/Migrations/002_sales_commercial_carts_snapshots_overrides_rls.sql"
   do
     echo "  -> $rel"
     psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" < "${MIG_ROOT}/${rel}" >/dev/null
@@ -64,4 +65,4 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA platform, iam, masterdata, invent
 REVOKE UPDATE, DELETE ON platform.audit_logs, inventory.stock_ledger_entries, finance.journal_entries, finance.journal_lines, hr.payroll_items FROM :"app_user";
 SQL
 
-echo "[NERP-INIT] Zero-touch PostgreSQL 16 bootstrap complete (35 migrations, 15 schemas, append-only grants enforced)."
+echo "[NERP-INIT] Zero-touch PostgreSQL 16 bootstrap complete (36 migrations, 15 schemas, append-only grants enforced)."

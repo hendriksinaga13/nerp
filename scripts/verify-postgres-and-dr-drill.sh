@@ -78,6 +78,7 @@ MIGRATIONS=(
   "src/NERP.Modules.Promotion/Persistence/Migrations/001_promotion_campaigns_versions_rules_targets_benefits_approvals_rls.sql"
   "src/NERP.Modules.Promotion/Persistence/Migrations/002_promotion_budgets_usage_evaluations_allocations_rls.sql"
   "src/NERP.Modules.Promotion/Persistence/Migrations/003_promotion_offline_packages_compatibility_rls.sql"
+  "src/NERP.Modules.Sales/Persistence/Migrations/002_sales_commercial_carts_snapshots_overrides_rls.sql"
 )
 
 for mig in "${MIGRATIONS[@]}"; do

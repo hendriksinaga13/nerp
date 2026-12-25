@@ -198,6 +198,10 @@ public static class Program
         await RunAsyncCheck("DPE-006: Wave DPE-7 Rule Compatibility ONLINE_ONLY Guard (409), HMAC-SHA256 Signed Offline Promotion Package & Revalidation (Accepted / Drift / Expired)", CheckWaveDpe6SignedOfflinePackagesAndRevalidationAsync);
         await RunAsyncCheck("DESK-024: Wave DPE-8 Desktop WPF MasterDataView Discount & Promotion Engine V3 Simulator (Zero-GUID, 100% DynamicResource & Live Simulation)", CheckWaveDpe8DesktopPromoSimulatorViewAsync);
         RunCheck("SPI-000: Wave SPI-0 Sales Pricing Integration V3 (NERP-SPI-V3) BRS, 6-Table ERD, SPI-OD-001..024 Skill MD, Rule, ADR-033 & Audit Gate", CheckSalesPricingIntegrationGovernanceAndErd);
+        RunCheck("SQL-016: PostgreSQL Sales migration 002 defines 6 commercial tables in sales.*, NUMERIC(18,4)/(18,6), idempotency unique & FORCE RLS", CheckSalesCommercialSqlMigration002);
+        await RunAsyncCheck("SPI-001: Waves SPI-1..3 End-to-End Orchestration (Pricing Engine V3 -> Promotion Pro-Rata -> PPN Tax Engine, Zero Algorithm Duplication)", CheckWaveSpi1EndToEndOrchestrationAsync);
+        await RunAsyncCheck("SPI-002: Wave SPI-3 Stale Cart Revision Guard (409 SALES_CALCULATION_STALE) & Commit Idempotency (Replay OK / Payload Mismatch 409)", CheckWaveSpi2StaleRevisionAndIdempotencyAsync);
+        await RunAsyncCheck("SPI-003: Wave SPI-4 Immutable Commercial Snapshot Lock (409 SALES_SNAPSHOT_IMMUTABLE), Historical Preservation & Cross-Tenant Isolation", CheckWaveSpi3ImmutableSnapshotLockAndIsolationAsync);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -4018,6 +4022,16 @@ public static class Program
             var pgPromoPkgId = (await pgPromoPkgResp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
             using var pgPromoPkgAsgn = await host1.Client.SendAsync(host1.AuthPost($"/api/v1/promo-engine/offline-packages/{pgPromoPkgId}/assign", refreshedAccessToken, new { scopeType = "BRANCH", scopeId = pgBranchId }));
             AssertTrue(pgPromoPkgAsgn.StatusCode == HttpStatusCode.Created, $"Live PG16 promotion_offline_assignments failed: {(int)pgPromoPkgAsgn.StatusCode}");
+
+            // Waves SPI-1..4 Live PG16 Coverage (sales.sales_carts, sales_cart_lines, sales_commercial_snapshots, sales_commercial_snapshot_lines):
+            var pgCartId = await host1.PostAndGetIdAsync("/api/v1/sales/carts", refreshedAccessToken, new { legalEntityId = leId, branchId = pgBranchId, currencyCode = "IDR" });
+            using var pgCartLineResp = await host1.Client.SendAsync(host1.AuthPost($"/api/v1/sales/carts/{pgCartId}/lines", refreshedAccessToken, new { productId = pgMdmProdId, uomId, quantity = 2m }));
+            AssertTrue(pgCartLineResp.StatusCode == HttpStatusCode.Created, $"Live PG16 sales_cart_lines failed: {(int)pgCartLineResp.StatusCode}");
+            using var pgCartEval = await host1.Client.SendAsync(host1.AuthPost($"/api/v1/sales/carts/{pgCartId}/evaluate", refreshedAccessToken, new { }));
+            AssertTrue(pgCartEval.StatusCode == HttpStatusCode.OK, $"Live PG16 sales/carts/evaluate failed: {(int)pgCartEval.StatusCode} {await pgCartEval.Content.ReadAsStringAsync()}");
+            var pgEvalRev = (await pgCartEval.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("cartRevision").GetInt32();
+            using var pgCartSub = await host1.Client.SendAsync(host1.AuthPost($"/api/v1/sales/carts/{pgCartId}/submit", refreshedAccessToken, new { expectedRevision = pgEvalRev, idempotencyKey = $"pg16-spi-{Guid.NewGuid():N}", documentType = "SALES_ORDER" }));
+            AssertTrue(pgCartSub.StatusCode == HttpStatusCode.Created, $"Live PG16 sales_commercial_snapshots failed: {(int)pgCartSub.StatusCode}");
         }
 
         // Instance #2 (Simulated Server Restart!): FirstRunSetupGate MUST remain permanently locked via DB (BUG-P0-06)
@@ -8485,6 +8499,201 @@ public static class Program
         ];
         foreach (var tbl in requiredTables)
             AssertTrue(erd.Contains(tbl, StringComparison.Ordinal), $"SPI-000 SALES_PRICING_INTEGRATION_ERD.md missing table '{tbl}'.");
+    }
+
+    private static void CheckSalesCommercialSqlMigration002()
+    {
+        var repoRoot = FindRepoRoot();
+        var mig = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Modules.Sales", "Persistence", "Migrations", "002_sales_commercial_carts_snapshots_overrides_rls.sql"));
+        var bootstrap = File.ReadAllText(Path.Combine(repoRoot, "deploy", "nerp-v3-portable-bootstrap.sql"));
+
+        string[] tables =
+        [
+            "sales.sales_carts", "sales.sales_cart_lines", "sales.sales_commercial_snapshots",
+            "sales.sales_commercial_snapshot_lines", "sales.sales_commercial_overrides", "sales.sales_return_commercial_links"
+        ];
+        foreach (var tbl in tables)
+        {
+            AssertTrue(mig.Contains(tbl, StringComparison.Ordinal), $"SQL-016 missing table {tbl} in migration 002.");
+            AssertTrue(bootstrap.Contains(tbl, StringComparison.Ordinal), $"SQL-016 missing table {tbl} in portable bootstrap SQL.");
+        }
+        AssertTrue(mig.Contains("NUMERIC(18,4)", StringComparison.Ordinal)
+                   && mig.Contains("NUMERIC(18,6)", StringComparison.Ordinal)
+                   && mig.Contains("FORCE ROW LEVEL SECURITY", StringComparison.Ordinal)
+                   && mig.Contains("uq_sales_snap_idem", StringComparison.Ordinal),
+            "SQL-016 missing NUMERIC(18,4)/(18,6), FORCE RLS, or idempotency constraint.");
+    }
+
+    private static async Task CheckWaveSpi1EndToEndOrchestrationAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("SPI-001", "PT Sales Orchestration", "spi1_admin", "spi1@nerp.id", "SalesStrongPass!2026");
+        var tok = (await host.LoginAsync("SPI-001", "spi1_admin", "SalesStrongPass!2026", "dev-spi1", "SPI1")).AccessToken;
+
+        var leId = await host.PostAndGetIdAsync("/api/v1/platform/legal-entities", tok, new { code = "LE-S1", name = "PT S1" });
+        var brId = await host.PostAndGetIdAsync("/api/v1/platform/branches", tok, new { legalEntityId = leId, code = "BR-S1", name = "Br S1" });
+        var pcsId = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", tok, new { code = "PCS", name = "Pieces" });
+        var catId = await host.PostAndGetIdAsync("/api/v1/masterdata/categories", tok, new { code = "CAT", name = "Cat" });
+        var brdId = await host.PostAndGetIdAsync("/api/v1/masterdata/brands", tok, new { code = "BRD", name = "Brd" });
+        var prodA = await host.PostAndGetIdAsync("/api/v1/products", tok, new { sku = "SPI-A", name = "Item A", categoryId = catId, brandId = brdId, baseUomId = pcsId });
+        var prodB = await host.PostAndGetIdAsync("/api/v1/products", tok, new { sku = "SPI-B", name = "Item B", categoryId = catId, brandId = brdId, baseUomId = pcsId });
+
+        // 1. Pricing Engine V3: Prod A = 100k, Prod B = 100k
+        using var plResp = await host.Client.SendAsync(host.AuthPost("/api/v1/price-lists", tok, new { legalEntityId = leId, code = "PL-SPI1", name = "SPI1 List", currencyCode = "IDR" }));
+        var plJson = await plResp.Content.ReadFromJsonAsync<JsonElement>();
+        var plId = plJson.GetProperty("id").GetGuid();
+        var vId = plJson.GetProperty("initialVersion").GetProperty("id").GetGuid();
+        await host.PostAndGetIdAsync($"/api/v1/price-lists/versions/{vId}/lines", tok, new { productId = prodA, uomId = pcsId, unitPrice = 100_000m, minQty = 1m });
+        await host.PostAndGetIdAsync($"/api/v1/price-lists/versions/{vId}/lines", tok, new { productId = prodB, uomId = pcsId, unitPrice = 100_000m, minQty = 1m });
+        await host.PostAndGetIdAsync($"/api/v1/price-lists/{plId}/assignments", tok, new { scopeType = "GENERAL" });
+        await host.Client.SendAsync(host.AuthPost($"/api/v1/price-lists/{plId}/publish", tok, new { }));
+
+        // 2. Promotion Engine V3: Cart Threshold >= 200k -> 20k off (10k per line pro-rata)
+        var campId = await host.PostAndGetIdAsync("/api/v1/campaigns", tok, new { code = "CAMP-SPI1", name = "SPI1 Cart Promo" });
+        using var prResp = await host.Client.SendAsync(host.AuthPost("/api/v1/promo-engine/promotions", tok, new { campaignId = campId, code = "CART-20K", name = "Cart 20k Off", promotionType = "CART_THRESHOLD", priority = 1 }));
+        var prJson = await prResp.Content.ReadFromJsonAsync<JsonElement>();
+        var promoId = prJson.GetProperty("id").GetGuid();
+        var pvId = prJson.GetProperty("initialVersion").GetProperty("id").GetGuid();
+        await host.PostAndGetIdAsync($"/api/v1/promo-engine/versions/{pvId}/benefits", tok, new { benefitType = "CART_THRESHOLD", minAmount = 200_000m, discountAmount = 20_000m });
+        await host.Client.SendAsync(host.AuthPost($"/api/v1/promo-engine/promotions/{promoId}/publish", tok, new { versionId = pvId, isEmergency = true, emergencyReason = "SPI1" }));
+
+        // 3. Tax Engine: PPN 11% on post-commercial-discount DPP (180k * 11% = 19,800 -> NetPayable = 199,800)
+        await host.Client.SendAsync(host.AuthPost("/api/v1/tax/rules", tok, new
+        {
+            code = "PPN11", name = "PPN 11%", taxType = 0, ratePercent = 11m,
+            dppFactorNumerator = 1m, dppFactorDenominator = 1m,
+            effectiveFromUtc = DateTimeOffset.UtcNow.AddDays(-1), effectiveToUtc = (DateTimeOffset?)null
+        }));
+
+        var cartId = await host.PostAndGetIdAsync("/api/v1/sales/carts", tok, new { legalEntityId = leId, branchId = brId, currencyCode = "IDR" });
+        await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/carts/{cartId}/lines", tok, new { productId = prodA, uomId = pcsId, quantity = 1m }));
+        await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/carts/{cartId}/lines", tok, new { productId = prodB, uomId = pcsId, quantity = 1m }));
+
+        using var evalResp = await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/carts/{cartId}/evaluate", tok, new { }));
+        AssertTrue(evalResp.StatusCode == HttpStatusCode.OK, $"SPI-001 evaluate failed: {(int)evalResp.StatusCode}");
+        var ej = await evalResp.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(ej.GetProperty("grossSubtotal").GetDecimal() == 200_000m
+                   && ej.GetProperty("totalDiscount").GetDecimal() == 20_000m
+                   && ej.GetProperty("taxableBase").GetDecimal() == 180_000m
+                   && ej.GetProperty("totalTax").GetDecimal() == 19_800m
+                   && ej.GetProperty("netPayable").GetDecimal() == 199_800m
+                   && ej.GetProperty("inputHash").GetString()?.Length == 64
+                   && ej.GetProperty("resultHash").GetString()?.Length == 64,
+            $"SPI-001 Orchestration numbers mismatch: {ej}");
+    }
+
+    private static async Task CheckWaveSpi2StaleRevisionAndIdempotencyAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("SPI-002", "PT Sales Stale Guard", "spi2_admin", "spi2@nerp.id", "SalesStrongPass!2026");
+        var tok = (await host.LoginAsync("SPI-002", "spi2_admin", "SalesStrongPass!2026", "dev-spi2", "SPI2")).AccessToken;
+
+        var leId = await host.PostAndGetIdAsync("/api/v1/platform/legal-entities", tok, new { code = "LE-S2", name = "PT S2" });
+        var brId = await host.PostAndGetIdAsync("/api/v1/platform/branches", tok, new { legalEntityId = leId, code = "BR-S2", name = "Br S2" });
+        var pcsId = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", tok, new { code = "PCS", name = "Pieces" });
+        var catId = await host.PostAndGetIdAsync("/api/v1/masterdata/categories", tok, new { code = "CAT", name = "Cat" });
+        var brdId = await host.PostAndGetIdAsync("/api/v1/masterdata/brands", tok, new { code = "BRD", name = "Brd" });
+        var prodId = await host.PostAndGetIdAsync("/api/v1/products", tok, new { sku = "STALE-1", name = "Stale Item", categoryId = catId, brandId = brdId, baseUomId = pcsId });
+
+        using var plResp = await host.Client.SendAsync(host.AuthPost("/api/v1/price-lists", tok, new { legalEntityId = leId, code = "PL-SPI2", name = "SPI2 List", currencyCode = "IDR" }));
+        var plJson = await plResp.Content.ReadFromJsonAsync<JsonElement>();
+        var plId = plJson.GetProperty("id").GetGuid();
+        var vId = plJson.GetProperty("initialVersion").GetProperty("id").GetGuid();
+        await host.PostAndGetIdAsync($"/api/v1/price-lists/versions/{vId}/lines", tok, new { productId = prodId, uomId = pcsId, unitPrice = 50_000m, minQty = 1m });
+        await host.PostAndGetIdAsync($"/api/v1/price-lists/{plId}/assignments", tok, new { scopeType = "GENERAL" });
+        await host.Client.SendAsync(host.AuthPost($"/api/v1/price-lists/{plId}/publish", tok, new { }));
+
+        var cartId = await host.PostAndGetIdAsync("/api/v1/sales/carts", tok, new { legalEntityId = leId, branchId = brId, currencyCode = "IDR" });
+        await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/carts/{cartId}/lines", tok, new { productId = prodId, uomId = pcsId, quantity = 1m }));
+        using var eval1 = await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/carts/{cartId}/evaluate", tok, new { }));
+        var rev1 = (await eval1.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("cartRevision").GetInt32();
+
+        // Material edit bumps cartRevision -> Submit with stale rev1 MUST fail 409 SALES_CALCULATION_STALE
+        using var patchReq = new HttpRequestMessage(HttpMethod.Patch, $"/api/v1/sales/carts/{cartId}/lines/1")
+        {
+            Content = JsonContent.Create(new { quantity = 3m })
+        };
+        patchReq.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", tok);
+        using var patchResp = await host.Client.SendAsync(patchReq);
+        AssertTrue(patchResp.StatusCode == HttpStatusCode.OK, "SPI-002 PATCH line qty failed.");
+
+        using var staleSub = await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/carts/{cartId}/submit", tok, new { expectedRevision = rev1, idempotencyKey = "idem-spi2-stale" }));
+        AssertTrue(staleSub.StatusCode == HttpStatusCode.Conflict && (await staleSub.Content.ReadAsStringAsync()).Contains("SALES_CALCULATION_STALE"),
+            $"SPI-002 Expected 409 SALES_CALCULATION_STALE, got {(int)staleSub.StatusCode}");
+
+        // Re-evaluate -> Submit succeeds -> Exact replay returns same snapshotId
+        using var eval2 = await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/carts/{cartId}/evaluate", tok, new { }));
+        var rev2 = (await eval2.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("cartRevision").GetInt32();
+        using var subOk = await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/carts/{cartId}/submit", tok, new { expectedRevision = rev2, idempotencyKey = "idem-spi2-ok" }));
+        AssertTrue(subOk.StatusCode == HttpStatusCode.Created, "SPI-002 submit after re-eval failed.");
+        var snap1Id = (await subOk.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("snapshot").GetProperty("id").GetGuid();
+
+        using var subReplay = await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/carts/{cartId}/submit", tok, new { expectedRevision = rev2, idempotencyKey = "idem-spi2-ok" }));
+        var snapReplayId = (await subReplay.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("snapshot").GetProperty("id").GetGuid();
+        AssertTrue(snap1Id == snapReplayId, "SPI-002 Idempotent replay created duplicate snapshot!");
+
+        // Same idempotencyKey on a DIFFERENT cart MUST fail 409 SALES_IDEMPOTENCY_CONFLICT
+        var cart2Id = await host.PostAndGetIdAsync("/api/v1/sales/carts", tok, new { legalEntityId = leId, branchId = brId, currencyCode = "IDR" });
+        await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/carts/{cart2Id}/lines", tok, new { productId = prodId, uomId = pcsId, quantity = 5m }));
+        using var evalC2 = await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/carts/{cart2Id}/evaluate", tok, new { }));
+        var revC2 = (await evalC2.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("cartRevision").GetInt32();
+        using var idemConflict = await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/carts/{cart2Id}/submit", tok, new { expectedRevision = revC2, idempotencyKey = "idem-spi2-ok" }));
+        AssertTrue(idemConflict.StatusCode == HttpStatusCode.Conflict && (await idemConflict.Content.ReadAsStringAsync()).Contains("SALES_IDEMPOTENCY_CONFLICT"),
+            $"SPI-002 Expected 409 SALES_IDEMPOTENCY_CONFLICT, got {(int)idemConflict.StatusCode}");
+    }
+
+    private static async Task CheckWaveSpi3ImmutableSnapshotLockAndIsolationAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("SPI-TA", "PT SPI Tenant A", "spi_ta", "ta@nerp.id", "SalesStrongPass!2026");
+        await host.ProvisionTenantAsync("SPI-TB", "PT SPI Tenant B", "spi_tb", "tb@nerp.id", "SalesStrongPass!2026");
+        var tokA = (await host.LoginAsync("SPI-TA", "spi_ta", "SalesStrongPass!2026", "dev-ta", "TA")).AccessToken;
+        var tokB = (await host.LoginAsync("SPI-TB", "spi_tb", "SalesStrongPass!2026", "dev-tb", "TB")).AccessToken;
+
+        var leId = await host.PostAndGetIdAsync("/api/v1/platform/legal-entities", tokA, new { code = "LE-A", name = "PT A" });
+        var brId = await host.PostAndGetIdAsync("/api/v1/platform/branches", tokA, new { legalEntityId = leId, code = "BR-A", name = "Br A" });
+        var pcsId = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", tokA, new { code = "PCS", name = "Pieces" });
+        var catId = await host.PostAndGetIdAsync("/api/v1/masterdata/categories", tokA, new { code = "CAT", name = "Cat" });
+        var brdId = await host.PostAndGetIdAsync("/api/v1/masterdata/brands", tokA, new { code = "BRD", name = "Brd" });
+        var prodId = await host.PostAndGetIdAsync("/api/v1/products", tokA, new { sku = "LOCK-1", name = "Locked Item", categoryId = catId, brandId = brdId, baseUomId = pcsId });
+
+        using var plResp = await host.Client.SendAsync(host.AuthPost("/api/v1/price-lists", tokA, new { legalEntityId = leId, code = "PL-LOCK", name = "Lock List", currencyCode = "IDR" }));
+        var plJson = await plResp.Content.ReadFromJsonAsync<JsonElement>();
+        var plId = plJson.GetProperty("id").GetGuid();
+        var v1Id = plJson.GetProperty("initialVersion").GetProperty("id").GetGuid();
+        await host.PostAndGetIdAsync($"/api/v1/price-lists/versions/{v1Id}/lines", tokA, new { productId = prodId, uomId = pcsId, unitPrice = 100_000m, minQty = 1m });
+        await host.PostAndGetIdAsync($"/api/v1/price-lists/{plId}/assignments", tokA, new { scopeType = "GENERAL" });
+        await host.Client.SendAsync(host.AuthPost($"/api/v1/price-lists/{plId}/publish", tokA, new { }));
+
+        var cartId = await host.PostAndGetIdAsync("/api/v1/sales/carts", tokA, new { legalEntityId = leId, branchId = brId, currencyCode = "IDR" });
+        await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/carts/{cartId}/lines", tokA, new { productId = prodId, uomId = pcsId, quantity = 2m }));
+        using var ev = await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/carts/{cartId}/evaluate", tokA, new { }));
+        var rev = (await ev.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("cartRevision").GetInt32();
+        using var sub = await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/carts/{cartId}/submit", tokA, new { expectedRevision = rev, idempotencyKey = "idem-spi3-lock" }));
+        var snapId = (await sub.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("snapshot").GetProperty("id").GetGuid();
+
+        // Lock snapshot -> Second lock attempt MUST 409 SALES_SNAPSHOT_IMMUTABLE
+        using var lock1 = await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/commercial-snapshots/{snapId}/lock", tokA, new { targetStatus = "Confirmed" }));
+        AssertTrue(lock1.StatusCode == HttpStatusCode.OK, "SPI-003 initial lock failed.");
+        using var lock2 = await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/commercial-snapshots/{snapId}/lock", tokA, new { targetStatus = "Posted" }));
+        AssertTrue(lock2.StatusCode == HttpStatusCode.Conflict && (await lock2.Content.ReadAsStringAsync()).Contains("SALES_SNAPSHOT_IMMUTABLE"),
+            $"SPI-003 Expected 409 SALES_SNAPSHOT_IMMUTABLE, got {(int)lock2.StatusCode}");
+
+        // Publish Price List v2 = 150,000 -> Historical snapshot MUST stay at 100,000 unit / 200,000 net!
+        using var v2Resp = await host.Client.SendAsync(host.AuthPost($"/api/v1/price-lists/{plId}/versions", tokA, new { }));
+        var v2Id = (await v2Resp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        await host.PostAndGetIdAsync($"/api/v1/price-lists/versions/{v2Id}/lines", tokA, new { productId = prodId, uomId = pcsId, unitPrice = 150_000m, minQty = 1m });
+        await host.Client.SendAsync(host.AuthPost($"/api/v1/price-lists/{plId}/publish", tokA, new { versionId = v2Id }));
+
+        using var snapAfter = await host.Client.SendAsync(host.AuthGet($"/api/v1/sales/commercial-snapshots/{snapId}", tokA));
+        var snapJson = await snapAfter.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(snapJson.GetProperty("snapshot").GetProperty("netPayable").GetDecimal() == 200_000m
+                   && snapJson.GetProperty("lines")[0].GetProperty("baseUnitPrice").GetDecimal() == 100_000m,
+            "SPI-003 Historical snapshot mutated after v2 price publish!");
+
+        // Cross-tenant isolation: Tenant B cannot see Tenant A's snapshots
+        using var listB = await host.Client.SendAsync(host.AuthGet("/api/v1/sales/commercial-snapshots", tokB));
+        AssertTrue((await listB.Content.ReadFromJsonAsync<JsonElement>()).GetArrayLength() == 0, "SPI-003 Cross-tenant leakage!");
     }
 
     private static void RunCheck(string name, Action action)
