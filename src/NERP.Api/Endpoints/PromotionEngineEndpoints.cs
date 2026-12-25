@@ -15,6 +15,12 @@ public sealed record AddPromoBenefitRequest(string BenefitType, decimal? Discoun
 public sealed record SubmitPromoApprovalRequest(string? Reason = null);
 public sealed record ReviewPromoApprovalRequest(bool Approve, string? Reason = null);
 public sealed record PublishPromoRequest(Guid? VersionId = null, bool IsEmergency = false, string? EmergencyReason = null);
+public sealed record ConfigurePromoBudgetRequest(Guid PromotionId, decimal? MaxBudgetAmount = null, int? MaxRedemptions = null, int? PerCustomerLimit = null);
+public sealed record ReservePromoUsageRequest(Guid PromotionId, string IdempotencyKey, Guid DocumentId, Guid? CustomerId = null, decimal Amount = 0m, int Qty = 1);
+public sealed record ReversePromoUsageRequest(decimal? ReverseAmount = null);
+public sealed record CreatePromoAllocationSnapshotRequest(string DocumentType, Guid DocumentId, PromotionEvaluateCartRequest Cart);
+public sealed record UpsertPromoRuleCompatRequest(string RuleType, string RuleVersion, bool OfflineSupported, string? LimitationCode = null);
+public sealed record AssignPromoOfflinePackageRequest(string ScopeType, Guid ScopeId);
 
 public static class PromotionEngineEndpoints
 {
@@ -130,6 +136,104 @@ public static class PromotionEngineEndpoints
             await WithAuthAsync(http, PermissionCodes.PromoSimulate, async p =>
             {
                 var res = await svc.EvaluateCartAsync(p.TenantId, req, p.Username, http.TraceIdentifier, persistAudit: false, ct);
+                return res.IsSuccess ? Results.Ok(res.Value) : MapError(http, res.Error!.Code, res.Error.Message);
+            }));
+
+        // Wave DPE-6: Concurrency-Safe Idempotent Budget/Quota & Immutable Allocation Snapshots
+        pe.MapPost("/budgets", async (HttpContext http, ConfigurePromoBudgetRequest req, PromotionEngineService svc, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.PromoBudgetManage, async p =>
+            {
+                var res = await svc.ConfigureBudgetAsync(p.TenantId, req.PromotionId, req.MaxBudgetAmount, req.MaxRedemptions, req.PerCustomerLimit, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "promo.budget.configured", "PromotionBudget", res.Value!.Id.ToString(), res.Value, ct);
+                return Results.Ok(res.Value);
+            }));
+
+        pe.MapGet("/budgets/{promotionId:guid}", async (HttpContext http, Guid promotionId, PromotionEngineService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.PromoRead, async p =>
+            {
+                var b = await svc.GetBudgetByPromotionIdAsync(p.TenantId, promotionId, ct);
+                return b is not null ? Results.Ok(b) : MapError(http, "NOT_FOUND", "Promotion budget not found.");
+            }));
+
+        pe.MapPost("/usage/reserve", async (HttpContext http, ReservePromoUsageRequest req, PromotionEngineService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.PromoEvaluate, async p =>
+            {
+                var res = await svc.ReserveUsageAsync(p.TenantId, req.PromotionId, req.IdempotencyKey, req.DocumentId, req.CustomerId, req.Amount, req.Qty, ct);
+                return res.IsSuccess ? Results.Ok(res.Value) : MapError(http, res.Error!.Code, res.Error.Message);
+            }));
+
+        pe.MapPost("/usage/{reservationId:guid}/consume", async (HttpContext http, Guid reservationId, PromotionEngineService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.PromoEvaluate, async p =>
+            {
+                var res = await svc.ConsumeUsageAsync(p.TenantId, reservationId, ct);
+                return res.IsSuccess ? Results.Ok(res.Value) : MapError(http, res.Error!.Code, res.Error.Message);
+            }));
+
+        pe.MapPost("/usage/{reservationId:guid}/release", async (HttpContext http, Guid reservationId, PromotionEngineService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.PromoEvaluate, async p =>
+            {
+                var res = await svc.ReleaseUsageAsync(p.TenantId, reservationId, ct);
+                return res.IsSuccess ? Results.Ok(res.Value) : MapError(http, res.Error!.Code, res.Error.Message);
+            }));
+
+        pe.MapPost("/usage/{reservationId:guid}/reverse", async (HttpContext http, Guid reservationId, ReversePromoUsageRequest? req, PromotionEngineService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.PromoEvaluate, async p =>
+            {
+                var res = await svc.ReverseUsageAsync(p.TenantId, reservationId, req?.ReverseAmount, ct);
+                return res.IsSuccess ? Results.Ok(res.Value) : MapError(http, res.Error!.Code, res.Error.Message);
+            }));
+
+        pe.MapPost("/allocations/snapshot", async (HttpContext http, CreatePromoAllocationSnapshotRequest req, PromotionEngineService svc, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.PromoEvaluate, async p =>
+            {
+                var res = await svc.CreateAllocationSnapshotAsync(p.TenantId, req.DocumentType, req.DocumentId, req.Cart, p.Username, http.TraceIdentifier, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "promo.allocation.snapshotted", "PromotionAllocation", req.DocumentId.ToString(), new { req.DocumentType, req.DocumentId, res.Value!.TotalDiscount, lineCount = res.Value.Allocations.Count }, ct);
+                return Results.Created($"/api/v1/promo-engine/allocations/{req.DocumentId}", res.Value);
+            }));
+
+        pe.MapGet("/allocations/{documentId:guid}", async (HttpContext http, Guid documentId, PromotionEngineService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.PromoRead, async p =>
+                Results.Ok(await svc.ListDocumentAllocationsAsync(p.TenantId, documentId, ct))));
+
+        // Wave DPE-7: Rule Compatibility & HMAC-SHA256 Signed SFA Offline Promotion Packages
+        pe.MapPost("/rule-compatibility", async (HttpContext http, UpsertPromoRuleCompatRequest req, PromotionEngineService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.PromoOfflineManage, async p =>
+            {
+                var res = await svc.UpsertRuleCompatibilityAsync(p.TenantId, req.RuleType, req.RuleVersion, req.OfflineSupported, req.LimitationCode, ct);
+                return res.IsSuccess ? Results.Ok(res.Value) : MapError(http, res.Error!.Code, res.Error.Message);
+            }));
+
+        pe.MapPost("/offline-packages/build", async (HttpContext http, PromoOfflinePackageBuildRequest req, PromotionEngineService svc, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.PromoOfflineManage, async p =>
+            {
+                var res = await svc.BuildSignedOfflinePackageAsync(p.TenantId, req, p.Username, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "promo.offline_package.built", "PromotionOfflinePackage", res.Value!.Id.ToString(), new { packageId = res.Value.Id, res.Value.Version, res.Value.ContentHash }, ct);
+                return Results.Created($"/api/v1/promo-engine/offline-packages/{res.Value.Id}", res.Value);
+            }));
+
+        pe.MapGet("/offline-packages/{id:guid}", async (HttpContext http, Guid id, PromotionEngineService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.PromoRead, async p =>
+            {
+                var pkg = await svc.GetOfflinePackageAsync(p.TenantId, id, ct);
+                return pkg is not null ? Results.Ok(pkg) : MapError(http, "NOT_FOUND", "Offline promotion package not found.");
+            }));
+
+        pe.MapPost("/offline-packages/{id:guid}/assign", async (HttpContext http, Guid id, AssignPromoOfflinePackageRequest req, PromotionEngineService svc, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.PromoOfflineManage, async p =>
+            {
+                var res = await svc.AssignOfflinePackageAsync(p.TenantId, id, req.ScopeType, req.ScopeId, p.Username, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "promo.offline_package.assigned", "PromotionOfflineAssignment", res.Value!.Id.ToString(), res.Value, ct);
+                return Results.Created($"/api/v1/promo-engine/offline-packages/{id}/assignments/{res.Value.Id}", res.Value);
+            }));
+
+        pe.MapPost("/offline-packages/revalidate", async (HttpContext http, PromoOfflineRevalidationRequest req, PromotionEngineService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.PromoEvaluate, async p =>
+            {
+                var res = await svc.RevalidateOfflineCartAsync(p.TenantId, req, p.Username, http.TraceIdentifier, ct);
                 return res.IsSuccess ? Results.Ok(res.Value) : MapError(http, res.Error!.Code, res.Error.Message);
             }));
     }
