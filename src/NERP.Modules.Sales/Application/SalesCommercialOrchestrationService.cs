@@ -253,6 +253,129 @@ public sealed class SalesCommercialOrchestrationService(
         return (cart, await repo.ListCartLinesAsync(tenantId, cartId, ct));
     }
 
+    // =========================================================================
+    // Wave SPI-5: Governed Manual Override (Maker-Checker SoD) & Return Lineage
+    // =========================================================================
+    public async Task<Result<SalesCommercialOverrideRecord>> RequestCommercialOverrideAsync(
+        Guid tenantId, Guid snapshotId, int lineNo, string overrideType, decimal requestedAmount,
+        string reasonCode, string? comment, string actor, CancellationToken ct = default)
+    {
+        var snap = await repo.GetSnapshotByIdAsync(tenantId, snapshotId, ct);
+        if (snap is null) return Result<SalesCommercialOverrideRecord>.Failure("NOT_FOUND", "Commercial snapshot not found.");
+        if (snap.IsLocked)
+            return Result<SalesCommercialOverrideRecord>.Failure("SALES_SNAPSHOT_IMMUTABLE", "Cannot override a locked/posted commercial snapshot.");
+        if (requestedAmount <= 0m || string.IsNullOrWhiteSpace(reasonCode))
+            return Result<SalesCommercialOverrideRecord>.Failure("SALES_COMMERCIAL_CONTEXT_INVALID", "RequestedAmount > 0 and ReasonCode are required.");
+
+        var snapLine = (await repo.ListSnapshotLinesAsync(tenantId, snapshotId, ct)).FirstOrDefault(l => l.LineNo == lineNo);
+        if (snapLine is null)
+            return Result<SalesCommercialOverrideRecord>.Failure("NOT_FOUND", $"Snapshot line {lineNo} not found.");
+
+        var ov = new SalesCommercialOverrideRecord(
+            Guid.NewGuid(), tenantId, snapshotId, lineNo,
+            string.IsNullOrWhiteSpace(overrideType) ? "UNIT_PRICE" : overrideType.Trim().ToUpperInvariant(),
+            snapLine.BaseUnitPrice, decimal.Round(requestedAmount, 4, MidpointRounding.AwayFromZero),
+            reasonCode.Trim().ToUpperInvariant(), comment?.Trim(), "Pending", actor, null, clock.UtcNow);
+        await repo.SaveOverrideAsync(ov, ct);
+        return Result<SalesCommercialOverrideRecord>.Success(ov);
+    }
+
+    public async Task<Result<(SalesCommercialOverrideRecord Override, SalesSnapshotDetailDto? UpdatedSnapshot)>> ReviewCommercialOverrideAsync(
+        Guid tenantId, Guid overrideId, bool approve, string reviewerActor, string? correlationId, CancellationToken ct = default)
+    {
+        var ov = await repo.GetOverrideByIdAsync(tenantId, overrideId, ct);
+        if (ov is null) return Result<(SalesCommercialOverrideRecord, SalesSnapshotDetailDto?)>.Failure("NOT_FOUND", "Commercial override request not found.");
+        if (!ov.Status.Equals("Pending", StringComparison.OrdinalIgnoreCase))
+            return Result<(SalesCommercialOverrideRecord, SalesSnapshotDetailDto?)>.Failure("CONFLICT", $"Override is already '{ov.Status}'.");
+
+        var snap = await repo.GetSnapshotByIdAsync(tenantId, ov.SnapshotId, ct);
+        if (snap is null) return Result<(SalesCommercialOverrideRecord, SalesSnapshotDetailDto?)>.Failure("NOT_FOUND", "Commercial snapshot not found.");
+        if (snap.IsLocked)
+            return Result<(SalesCommercialOverrideRecord, SalesSnapshotDetailDto?)>.Failure("SALES_SNAPSHOT_IMMUTABLE", "Cannot review override for a locked snapshot.");
+        if (reviewerActor.Equals(ov.RequestedBy, StringComparison.OrdinalIgnoreCase))
+            return Result<(SalesCommercialOverrideRecord, SalesSnapshotDetailDto?)>.Failure("SALES_SOD_VIOLATION", "Requester cannot approve or reject their own commercial override (Maker-Checker SoD).");
+
+        var decided = ov with { Status = approve ? "Approved" : "Rejected", ReviewedBy = reviewerActor, DecidedAtUtc = clock.UtcNow };
+        await repo.SaveOverrideAsync(decided, ct);
+        if (!approve)
+            return Result<(SalesCommercialOverrideRecord, SalesSnapshotDetailDto?)>.Success((decided, null));
+
+        // Mandatory recalculation of Promotion & Tax after override approval (SPI-FR-013 / Section 10)
+        var cartLines = await repo.ListCartLinesAsync(tenantId, snap.CartId, ct);
+        var targetCartLine = cartLines.FirstOrDefault(l => l.LineNo == ov.LineNo);
+        if (targetCartLine is not null)
+            await repo.SaveCartLineAsync(targetCartLine with { OverrideUnitPrice = ov.RequestedAmount }, ct);
+
+        var recalc = await EvaluateCartAsync(tenantId, snap.CartId, reviewerActor, correlationId, persistPromotionAudit: true, ct);
+        if (!recalc.IsSuccess)
+            return Result<(SalesCommercialOverrideRecord, SalesSnapshotDetailDto?)>.Failure(recalc.Error!.Code, recalc.Error.Message);
+
+        var e = recalc.Value!;
+        var updatedSnap = snap with
+        {
+            InputHash = e.InputHash,
+            ResultHash = e.ResultHash,
+            GrossSubtotal = e.GrossSubtotal,
+            TotalDiscount = e.TotalDiscount,
+            TaxableBase = e.TaxableBase,
+            TotalTax = e.TotalTax,
+            NetPayable = e.NetPayable,
+            TotalBonusQty = e.TotalBonusQty,
+            TraceJson = e.TraceJson
+        };
+        await repo.SaveSnapshotAsync(updatedSnap, ct);
+
+        var existingSnapLines = await repo.ListSnapshotLinesAsync(tenantId, snap.Id, ct);
+        var updatedLines = new List<SalesCommercialSnapshotLineRecord>(e.Lines.Count);
+        foreach (var l in e.Lines)
+        {
+            var oldLine = existingSnapLines.FirstOrDefault(x => x.LineNo == l.LineNo);
+            var updatedLine = new SalesCommercialSnapshotLineRecord(
+                oldLine?.Id ?? Guid.NewGuid(), tenantId, snap.Id, l.LineNo, l.ProductId, l.UomId, l.Quantity, l.ConversionFactor,
+                l.BaseUnitPrice, l.PriceSourceType, l.PriceListId, l.PriceListVersionNo, l.GrossAmount, l.AllocatedDiscount,
+                l.NetBeforeTax, l.TaxRatePercent, l.TaxAmount, l.LineNetPayable, l.BonusQty, l.RewardProductId,
+                string.Join(",", l.AppliedPromoCodes));
+            await repo.SaveSnapshotLineAsync(updatedLine, ct);
+            updatedLines.Add(updatedLine);
+        }
+
+        return Result<(SalesCommercialOverrideRecord, SalesSnapshotDetailDto?)>.Success((decided, new SalesSnapshotDetailDto(updatedSnap, updatedLines)));
+    }
+
+    public async Task<Result<SalesReturnCommercialLinkRecord>> CreateCommercialReturnLinkAsync(
+        Guid tenantId, Guid originalSnapshotId, int originalLineNo, Guid returnDocumentId, decimal returnedQty, string actor, CancellationToken ct = default)
+    {
+        if (returnDocumentId == Guid.Empty || returnedQty <= 0m)
+            return Result<SalesReturnCommercialLinkRecord>.Failure("SALES_COMMERCIAL_CONTEXT_INVALID", "ReturnDocumentId and ReturnedQty > 0 are required.");
+
+        var snap = await repo.GetSnapshotByIdAsync(tenantId, originalSnapshotId, ct);
+        if (snap is null) return Result<SalesReturnCommercialLinkRecord>.Failure("NOT_FOUND", "Original commercial snapshot not found.");
+        var origLine = (await repo.ListSnapshotLinesAsync(tenantId, originalSnapshotId, ct)).FirstOrDefault(l => l.LineNo == originalLineNo);
+        if (origLine is null) return Result<SalesReturnCommercialLinkRecord>.Failure("NOT_FOUND", $"Original snapshot line {originalLineNo} not found.");
+
+        var priorReturned = (await repo.ListReturnLinksBySnapshotAsync(tenantId, originalSnapshotId, ct))
+            .Where(r => r.OriginalLineNo == originalLineNo)
+            .Sum(r => r.ReturnedQty);
+        if (priorReturned + returnedQty > origLine.Quantity)
+            return Result<SalesReturnCommercialLinkRecord>.Failure("CONFLICT", $"Return quantity ({priorReturned + returnedQty}) exceeds original snapshot line quantity ({origLine.Quantity}).");
+
+        // Exact proportional reversal from original immutable snapshot (NEVER recalculate with today's rules — SPI-OD-015/016)
+        var scale = snap.CurrencyCode.Equals("IDR", StringComparison.OrdinalIgnoreCase) ? 0 : 2;
+        var ratio = returnedQty / origLine.Quantity;
+        var discRev = decimal.Round(origLine.AllocatedDiscount * ratio, scale, MidpointRounding.AwayFromZero);
+        var taxRev = decimal.Round(origLine.TaxAmount * ratio, scale, MidpointRounding.AwayFromZero);
+        var netCredit = decimal.Round(origLine.LineNetPayable * ratio, scale, MidpointRounding.AwayFromZero);
+
+        var link = new SalesReturnCommercialLinkRecord(
+            Guid.NewGuid(), tenantId, returnDocumentId, originalSnapshotId, originalLineNo,
+            decimal.Round(returnedQty, 6, MidpointRounding.AwayFromZero), discRev, taxRev, netCredit, clock.UtcNow, actor);
+        await repo.SaveReturnLinkAsync(link, ct);
+        return Result<SalesReturnCommercialLinkRecord>.Success(link);
+    }
+
+    public Task<IReadOnlyList<SalesReturnCommercialLinkRecord>> ListReturnLinksAsync(Guid tenantId, Guid originalSnapshotId, CancellationToken ct = default)
+        => repo.ListReturnLinksBySnapshotAsync(tenantId, originalSnapshotId, ct);
+
     private static string ComputeInputHash(SalesCartRecord cart, IReadOnlyList<SalesCartLineRecord> lines)
     {
         var linesStr = string.Join(";", lines.OrderBy(l => l.LineNo).Select(l => $"{l.LineNo}:{l.ProductId}:{l.UomId}:{l.Quantity.ToString(CultureInfo.InvariantCulture)}:{l.OverrideUnitPrice?.ToString(CultureInfo.InvariantCulture) ?? ""}"));

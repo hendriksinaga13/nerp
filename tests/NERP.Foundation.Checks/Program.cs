@@ -202,6 +202,9 @@ public static class Program
         await RunAsyncCheck("SPI-001: Waves SPI-1..3 End-to-End Orchestration (Pricing Engine V3 -> Promotion Pro-Rata -> PPN Tax Engine, Zero Algorithm Duplication)", CheckWaveSpi1EndToEndOrchestrationAsync);
         await RunAsyncCheck("SPI-002: Wave SPI-3 Stale Cart Revision Guard (409 SALES_CALCULATION_STALE) & Commit Idempotency (Replay OK / Payload Mismatch 409)", CheckWaveSpi2StaleRevisionAndIdempotencyAsync);
         await RunAsyncCheck("SPI-003: Wave SPI-4 Immutable Commercial Snapshot Lock (409 SALES_SNAPSHOT_IMMUTABLE), Historical Preservation & Cross-Tenant Isolation", CheckWaveSpi3ImmutableSnapshotLockAndIsolationAsync);
+        await RunAsyncCheck("SPI-004: Wave SPI-5 Governed Commercial Override Maker-Checker SoD (403 Self -> 200 Peer) & Mandatory Promo/Tax Recalculation", CheckWaveSpi4OverrideSodAndMandatoryRecalcAsync);
+        await RunAsyncCheck("SPI-005: Wave SPI-5 Sales Return Lineage to Original Immutable Snapshot (Exact Proportional Discount/Tax/Credit Reversal & Over-Return Guard)", CheckWaveSpi5ProportionalReturnLineageAsync);
+        await RunAsyncCheck("DESK-025: Wave SPI-6 Desktop WPF SalesO2cView Commercial Orchestration V3 (Zero-GUID, 100% DynamicResource & Live Cart Evaluation)", CheckWaveSpi6DesktopSalesCommercialViewAsync);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -4032,6 +4035,11 @@ public static class Program
             var pgEvalRev = (await pgCartEval.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("cartRevision").GetInt32();
             using var pgCartSub = await host1.Client.SendAsync(host1.AuthPost($"/api/v1/sales/carts/{pgCartId}/submit", refreshedAccessToken, new { expectedRevision = pgEvalRev, idempotencyKey = $"pg16-spi-{Guid.NewGuid():N}", documentType = "SALES_ORDER" }));
             AssertTrue(pgCartSub.StatusCode == HttpStatusCode.Created, $"Live PG16 sales_commercial_snapshots failed: {(int)pgCartSub.StatusCode}");
+            var pgSalesSnapId = (await pgCartSub.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("snapshot").GetProperty("id").GetGuid();
+            using var pgOvResp = await host1.Client.SendAsync(host1.AuthPost($"/api/v1/sales/commercial-snapshots/{pgSalesSnapId}/overrides", refreshedAccessToken, new { lineNo = 1, overrideType = "UNIT_PRICE", requestedAmount = 14_000m, reasonCode = "PG16_TEST" }));
+            AssertTrue(pgOvResp.StatusCode == HttpStatusCode.Created, $"Live PG16 sales_commercial_overrides failed: {(int)pgOvResp.StatusCode}");
+            using var pgRetResp = await host1.Client.SendAsync(host1.AuthPost("/api/v1/sales/commercial-returns", refreshedAccessToken, new { originalSnapshotId = pgSalesSnapId, originalLineNo = 1, returnedQty = 1m }));
+            AssertTrue(pgRetResp.StatusCode == HttpStatusCode.Created, $"Live PG16 sales_return_commercial_links failed: {(int)pgRetResp.StatusCode}");
         }
 
         // Instance #2 (Simulated Server Restart!): FirstRunSetupGate MUST remain permanently locked via DB (BUG-P0-06)
@@ -8694,6 +8702,192 @@ public static class Program
         // Cross-tenant isolation: Tenant B cannot see Tenant A's snapshots
         using var listB = await host.Client.SendAsync(host.AuthGet("/api/v1/sales/commercial-snapshots", tokB));
         AssertTrue((await listB.Content.ReadFromJsonAsync<JsonElement>()).GetArrayLength() == 0, "SPI-003 Cross-tenant leakage!");
+    }
+
+    private static async Task CheckWaveSpi4OverrideSodAndMandatoryRecalcAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("SPI-004", "PT Sales Override SoD", "spi4_maker", "maker@nerp.id", "SalesStrongPass!2026");
+        var makerTok = (await host.LoginAsync("SPI-004", "spi4_maker", "SalesStrongPass!2026", "dev-spi4", "SPI4")).AccessToken;
+
+        var leId = await host.PostAndGetIdAsync("/api/v1/platform/legal-entities", makerTok, new { code = "LE-S4", name = "PT S4" });
+        var brId = await host.PostAndGetIdAsync("/api/v1/platform/branches", makerTok, new { legalEntityId = leId, code = "BR-S4", name = "Br S4" });
+        var pcsId = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", makerTok, new { code = "PCS", name = "Pieces" });
+        var catId = await host.PostAndGetIdAsync("/api/v1/masterdata/categories", makerTok, new { code = "CAT", name = "Cat" });
+        var brdId = await host.PostAndGetIdAsync("/api/v1/masterdata/brands", makerTok, new { code = "BRD", name = "Brd" });
+        var prodId = await host.PostAndGetIdAsync("/api/v1/products", makerTok, new { sku = "OV-1", name = "Override Item", categoryId = catId, brandId = brdId, baseUomId = pcsId });
+
+        using var plResp = await host.Client.SendAsync(host.AuthPost("/api/v1/price-lists", makerTok, new { legalEntityId = leId, code = "PL-S4", name = "S4 List", currencyCode = "IDR" }));
+        var plJson = await plResp.Content.ReadFromJsonAsync<JsonElement>();
+        var plId = plJson.GetProperty("id").GetGuid();
+        var vId = plJson.GetProperty("initialVersion").GetProperty("id").GetGuid();
+        await host.PostAndGetIdAsync($"/api/v1/price-lists/versions/{vId}/lines", makerTok, new { productId = prodId, uomId = pcsId, unitPrice = 100_000m, minQty = 1m });
+        await host.PostAndGetIdAsync($"/api/v1/price-lists/{plId}/assignments", makerTok, new { scopeType = "GENERAL" });
+        await host.Client.SendAsync(host.AuthPost($"/api/v1/price-lists/{plId}/publish", makerTok, new { }));
+
+        var campId = await host.PostAndGetIdAsync("/api/v1/campaigns", makerTok, new { code = "CAMP-S4", name = "S4 10%" });
+        using var prResp = await host.Client.SendAsync(host.AuthPost("/api/v1/promo-engine/promotions", makerTok, new { campaignId = campId, code = "S4-10", name = "10% Off", promotionType = "PERCENTAGE", priority = 1 }));
+        var prJson = await prResp.Content.ReadFromJsonAsync<JsonElement>();
+        var promoId = prJson.GetProperty("id").GetGuid();
+        var pvId = prJson.GetProperty("initialVersion").GetProperty("id").GetGuid();
+        await host.PostAndGetIdAsync($"/api/v1/promo-engine/versions/{pvId}/benefits", makerTok, new { benefitType = "PERCENTAGE", discountPercent = 10m });
+        await host.Client.SendAsync(host.AuthPost($"/api/v1/promo-engine/promotions/{promoId}/publish", makerTok, new { versionId = pvId, isEmergency = true, emergencyReason = "S4" }));
+
+        await host.Client.SendAsync(host.AuthPost("/api/v1/tax/rules", makerTok, new
+        {
+            code = "PPN11", name = "PPN 11%", taxType = 0, ratePercent = 11m,
+            dppFactorNumerator = 1m, dppFactorDenominator = 1m,
+            effectiveFromUtc = DateTimeOffset.UtcNow.AddDays(-1), effectiveToUtc = (DateTimeOffset?)null
+        }));
+
+        var cartId = await host.PostAndGetIdAsync("/api/v1/sales/carts", makerTok, new { legalEntityId = leId, branchId = brId, currencyCode = "IDR" });
+        await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/carts/{cartId}/lines", makerTok, new { productId = prodId, uomId = pcsId, quantity = 1m }));
+        using var ev = await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/carts/{cartId}/evaluate", makerTok, new { }));
+        var rev = (await ev.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("cartRevision").GetInt32();
+        using var sub = await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/carts/{cartId}/submit", makerTok, new { expectedRevision = rev, idempotencyKey = "idem-spi4-1" }));
+        var snapId = (await sub.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("snapshot").GetProperty("id").GetGuid();
+
+        // Request override to 80,000 -> Self-approval MUST fail 403 SALES_SOD_VIOLATION
+        using var ovResp = await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/commercial-snapshots/{snapId}/overrides", makerTok, new { lineNo = 1, overrideType = "UNIT_PRICE", requestedAmount = 80_000m, reasonCode = "KEY_ACCOUNT" }));
+        AssertTrue(ovResp.StatusCode == HttpStatusCode.Created, "SPI-004 request override failed.");
+        var ovId = (await ovResp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+
+        using var selfRev = await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/commercial-overrides/{ovId}/review", makerTok, new { approve = true }));
+        AssertTrue(selfRev.StatusCode == HttpStatusCode.Forbidden && (await selfRev.Content.ReadAsStringAsync()).Contains("SALES_SOD_VIOLATION"),
+            $"SPI-004 Expected 403 SALES_SOD_VIOLATION, got {(int)selfRev.StatusCode}");
+
+        // Peer manager approves -> Mandatory Recalc: 80k gross -> 8k promo -> 72k DPP -> 7,920 PPN -> 79,920 NetPayable!
+        using var mgrResp = await host.Client.SendAsync(host.AuthPost("/api/v1/iam/users", makerTok, new
+        {
+            username = "spi4_mgr", email = "mgr@nerp.id", password = "MgrStrongPass!2026",
+            roleCode = "SALES_MGR", permissions = new[] { "sales:read", "sales:discount:approve" }
+        }));
+        AssertTrue(mgrResp.StatusCode == HttpStatusCode.Created, "SPI-004 create peer manager failed.");
+        var mgrTok = (await host.LoginAsync("SPI-004", "spi4_mgr", "MgrStrongPass!2026", "dev-mgr", "MGR")).AccessToken;
+
+        using var peerRev = await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/commercial-overrides/{ovId}/review", mgrTok, new { approve = true }));
+        AssertTrue(peerRev.StatusCode == HttpStatusCode.OK, "SPI-004 peer approval failed.");
+        var pj = await peerRev.Content.ReadFromJsonAsync<JsonElement>();
+        var updSnap = pj.GetProperty("updatedSnapshot").GetProperty("snapshot");
+        AssertTrue(updSnap.GetProperty("grossSubtotal").GetDecimal() == 80_000m
+                   && updSnap.GetProperty("totalDiscount").GetDecimal() == 8_000m
+                   && updSnap.GetProperty("totalTax").GetDecimal() == 7_920m
+                   && updSnap.GetProperty("netPayable").GetDecimal() == 79_920m,
+            $"SPI-004 Mandatory recalculation after override failed: {updSnap}");
+    }
+
+    private static async Task CheckWaveSpi5ProportionalReturnLineageAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("SPI-005", "PT Sales Return Lineage", "spi5_admin", "spi5@nerp.id", "SalesStrongPass!2026");
+        var tok = (await host.LoginAsync("SPI-005", "spi5_admin", "SalesStrongPass!2026", "dev-spi5", "SPI5")).AccessToken;
+
+        var leId = await host.PostAndGetIdAsync("/api/v1/platform/legal-entities", tok, new { code = "LE-S5", name = "PT S5" });
+        var brId = await host.PostAndGetIdAsync("/api/v1/platform/branches", tok, new { legalEntityId = leId, code = "BR-S5", name = "Br S5" });
+        var pcsId = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", tok, new { code = "PCS", name = "Pieces" });
+        var catId = await host.PostAndGetIdAsync("/api/v1/masterdata/categories", tok, new { code = "CAT", name = "Cat" });
+        var brdId = await host.PostAndGetIdAsync("/api/v1/masterdata/brands", tok, new { code = "BRD", name = "Brd" });
+        var prodId = await host.PostAndGetIdAsync("/api/v1/products", tok, new { sku = "RET-1", name = "Return Item", categoryId = catId, brandId = brdId, baseUomId = pcsId });
+
+        using var plResp = await host.Client.SendAsync(host.AuthPost("/api/v1/price-lists", tok, new { legalEntityId = leId, code = "PL-S5", name = "S5 List", currencyCode = "IDR" }));
+        var plJson = await plResp.Content.ReadFromJsonAsync<JsonElement>();
+        var plId = plJson.GetProperty("id").GetGuid();
+        var v1Id = plJson.GetProperty("initialVersion").GetProperty("id").GetGuid();
+        await host.PostAndGetIdAsync($"/api/v1/price-lists/versions/{v1Id}/lines", tok, new { productId = prodId, uomId = pcsId, unitPrice = 100_000m, minQty = 1m });
+        await host.PostAndGetIdAsync($"/api/v1/price-lists/{plId}/assignments", tok, new { scopeType = "GENERAL" });
+        await host.Client.SendAsync(host.AuthPost($"/api/v1/price-lists/{plId}/publish", tok, new { }));
+
+        var campId = await host.PostAndGetIdAsync("/api/v1/campaigns", tok, new { code = "CAMP-S5", name = "S5 10%" });
+        using var prResp = await host.Client.SendAsync(host.AuthPost("/api/v1/promo-engine/promotions", tok, new { campaignId = campId, code = "S5-10", name = "10% Off", promotionType = "PERCENTAGE", priority = 1 }));
+        var prJson = await prResp.Content.ReadFromJsonAsync<JsonElement>();
+        var promoId = prJson.GetProperty("id").GetGuid();
+        var pvId = prJson.GetProperty("initialVersion").GetProperty("id").GetGuid();
+        await host.PostAndGetIdAsync($"/api/v1/promo-engine/versions/{pvId}/benefits", tok, new { benefitType = "PERCENTAGE", discountPercent = 10m });
+        await host.Client.SendAsync(host.AuthPost($"/api/v1/promo-engine/promotions/{promoId}/publish", tok, new { versionId = pvId, isEmergency = true, emergencyReason = "S5" }));
+
+        await host.Client.SendAsync(host.AuthPost("/api/v1/tax/rules", tok, new
+        {
+            code = "PPN11", name = "PPN 11%", taxType = 0, ratePercent = 11m,
+            dppFactorNumerator = 1m, dppFactorDenominator = 1m,
+            effectiveFromUtc = DateTimeOffset.UtcNow.AddDays(-1), effectiveToUtc = (DateTimeOffset?)null
+        }));
+
+        // Qty 4 @ 100k = 400k gross -> 40k promo -> 360k DPP -> 39,600 PPN -> 399,600 NetPayable
+        var cartId = await host.PostAndGetIdAsync("/api/v1/sales/carts", tok, new { legalEntityId = leId, branchId = brId, currencyCode = "IDR" });
+        await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/carts/{cartId}/lines", tok, new { productId = prodId, uomId = pcsId, quantity = 4m }));
+        using var ev = await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/carts/{cartId}/evaluate", tok, new { }));
+        var rev = (await ev.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("cartRevision").GetInt32();
+        using var sub = await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/carts/{cartId}/submit", tok, new { expectedRevision = rev, idempotencyKey = "idem-spi5-ret" }));
+        var snapId = (await sub.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("snapshot").GetProperty("id").GetGuid();
+        await host.Client.SendAsync(host.AuthPost($"/api/v1/sales/commercial-snapshots/{snapId}/lock", tok, new { targetStatus = "Invoiced" }));
+
+        // Mutate today's rules: Price List v2 = 200k + Suspend Promo
+        using var v2Resp = await host.Client.SendAsync(host.AuthPost($"/api/v1/price-lists/{plId}/versions", tok, new { }));
+        var v2Id = (await v2Resp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+        await host.PostAndGetIdAsync($"/api/v1/price-lists/versions/{v2Id}/lines", tok, new { productId = prodId, uomId = pcsId, unitPrice = 200_000m, minQty = 1m });
+        await host.Client.SendAsync(host.AuthPost($"/api/v1/price-lists/{plId}/publish", tok, new { versionId = v2Id }));
+        await host.Client.SendAsync(host.AuthPost($"/api/v1/promo-engine/promotions/{promoId}/suspend", tok, new { }));
+
+        // Return qty 1 (25% of original qty 4) -> MUST reverse exactly 10,000 discount, 9,900 tax, 99,900 net credit!
+        using var ret1 = await host.Client.SendAsync(host.AuthPost("/api/v1/sales/commercial-returns", tok, new { originalSnapshotId = snapId, originalLineNo = 1, returnedQty = 1m }));
+        AssertTrue(ret1.StatusCode == HttpStatusCode.Created, "SPI-005 return link creation failed.");
+        var rj = await ret1.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(rj.GetProperty("proportionalDiscountReversal").GetDecimal() == 10_000m
+                   && rj.GetProperty("proportionalTaxReversal").GetDecimal() == 9_900m
+                   && rj.GetProperty("proportionalNetCredit").GetDecimal() == 99_900m,
+            $"SPI-005 Proportional return lineage mismatch: {rj}");
+
+        // Over-return (qty 4 more -> total 5 > 4) MUST fail with 409 CONFLICT
+        using var overRet = await host.Client.SendAsync(host.AuthPost("/api/v1/sales/commercial-returns", tok, new { originalSnapshotId = snapId, originalLineNo = 1, returnedQty = 4m }));
+        AssertTrue(overRet.StatusCode == HttpStatusCode.Conflict, $"SPI-005 Expected 409 on over-return, got {(int)overRet.StatusCode}");
+    }
+
+    private static async Task CheckWaveSpi6DesktopSalesCommercialViewAsync()
+    {
+        var repoRoot = FindRepoRoot();
+        var xaml = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Desktop.Wpf", "Views", "SalesO2cView.xaml"));
+        AssertTrue(xaml.Contains("EvaluateCommercialCartCommand") && xaml.Contains("CommercialEvalSummary") && xaml.Contains("Evaluasi Harga+Promo+PPN V3")
+                   && !System.Text.RegularExpressions.Regex.IsMatch(xaml, @"#[0-9A-Fa-f]{6}\b"),
+            "DESK-025 SalesO2cView.xaml missing Commercial Cart V3 controls or contains hardcoded hex color.");
+
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DESK-SPI6", "PT Desktop SPI V3", "desk_spi6", "spi6@nerp.id", "DeskStrongPass!2026");
+
+        var tokenStore = new InMemoryTokenStore();
+        var api = new NerpDesktopApiClient(host.Client, tokenStore);
+        var shell = new ShellViewModel(api, tokenStore);
+        shell.Login.ServerUrl = host.Client.BaseAddress!.ToString();
+        shell.Login.TenantCode = "DESK-SPI6";
+        shell.Login.Username = "desk_spi6";
+        shell.Login.Password = "DeskStrongPass!2026";
+        AssertTrue(await shell.Login.LoginAsync(), "Desktop login failed for DESK-025.");
+
+        var tok = (await host.LoginAsync("DESK-SPI6", "desk_spi6", "DeskStrongPass!2026", "dev-spi6", "SPI6")).AccessToken;
+        var leId = await host.PostAndGetIdAsync("/api/v1/platform/legal-entities", tok, new { code = "LE-DS6", name = "PT DS6" });
+        var brId = await host.PostAndGetIdAsync("/api/v1/platform/branches", tok, new { legalEntityId = leId, code = "BR-DS6", name = "Br DS6" });
+        var pcsId = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", tok, new { code = "PCS", name = "Pieces" });
+        var catId = await host.PostAndGetIdAsync("/api/v1/masterdata/categories", tok, new { code = "CAT", name = "Cat" });
+        var brdId = await host.PostAndGetIdAsync("/api/v1/masterdata/brands", tok, new { code = "BRD", name = "Brd" });
+        var prodId = await host.PostAndGetIdAsync("/api/v1/products", tok, new { sku = "DSPI-1", name = "Desktop SPI Item", categoryId = catId, brandId = brdId, baseUomId = pcsId });
+
+        using var plResp = await host.Client.SendAsync(host.AuthPost("/api/v1/price-lists", tok, new { legalEntityId = leId, code = "PL-DS6", name = "DS6 List", currencyCode = "IDR" }));
+        var plJson = await plResp.Content.ReadFromJsonAsync<JsonElement>();
+        var plId = plJson.GetProperty("id").GetGuid();
+        var vId = plJson.GetProperty("initialVersion").GetProperty("id").GetGuid();
+        await host.PostAndGetIdAsync($"/api/v1/price-lists/versions/{vId}/lines", tok, new { productId = prodId, uomId = pcsId, unitPrice = 50_000m, minQty = 1m });
+        await host.PostAndGetIdAsync($"/api/v1/price-lists/{plId}/assignments", tok, new { scopeType = "GENERAL" });
+        await host.Client.SendAsync(host.AuthPost($"/api/v1/price-lists/{plId}/publish", tok, new { }));
+
+        var salesTab = (SalesO2cTabViewModel)shell.OpenOrFocusTab("sales")!;
+        await salesTab.LoadLookupsAsync();
+        salesTab.LegalEntityId = leId;
+        salesTab.BranchId = brId;
+        salesTab.ProductId = prodId;
+        salesTab.Quantity = 2m;
+        AssertTrue(await salesTab.EvaluateCommercialCartV3Async()
+                   && salesTab.CommercialEvalSummary.Contains("[SPI-V3 Rev")
+                   && salesTab.CommercialEvalSummary.Contains("Net Payable:"),
+            $"DESK-025 EvaluateCommercialCartV3Async failed: {salesTab.CommercialEvalSummary}");
     }
 
     private static void RunCheck(string name, Action action)
