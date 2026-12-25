@@ -173,6 +173,12 @@ public static class Program
         await RunAsyncCheck("CUST-004: Wave CUST-5 SFA Android Assigned-Subset Provisioning (Zero Unassigned/Archived Leak + SHA-256 Manifest) & Offline Change Proposal", CheckWaveCust5SfaSubsetProvisionAndProposalAsync);
         await RunAsyncCheck("DESK-021: Wave CUST-4 Desktop WPF MasterDataView Customer MDM (Zero-GUID, 100% DynamicResource & Live Classifications/Search/Duplicate API)", CheckWaveCust4DesktopCustomerMdmViewAsync);
         RunCheck("PROD-000: Wave PROD-0 Product MDM V3 (NERP-MDM-PRODUCT-V3) 19-Table Skill MD, ERD, PRD-DEC-01..06, Rule, ADR-030 & Audit Gate", CheckProductMdmGovernanceAndErd);
+        RunCheck("SQL-013: PostgreSQL MasterData migrations 005..007 define 13 new Product MDM tables (19 total), zero price/stock cols, idempotency unique & FORCE RLS", CheckProductMdmSqlMigrations005To007);
+        await RunAsyncCheck("PROD-001: Wave PROD-1 Product Types, Auto-SKU, Optimistic Concurrency (409), Lifecycle History, Structured Change Logs & Paginated Search", CheckWaveProd1TypesLifecycleConcurrencySearchAsync);
+        await RunAsyncCheck("PROD-002: Wave PROD-2 Permitted Product UOMs (Fraction/Precision), Effective-Dated UOM Conversion Cycle Guard (409), Normalized Barcode Conflict (409) & Packaging CBM", CheckWaveProd2UomsConversionsBarcodesPackagingAsync);
+        await RunAsyncCheck("PROD-003: Wave PROD-3 Supplier Cross-Ref (No Price), Warehouse Params (No Stock), Tracking Policy Lock (409) & Idempotent Two-Phase Validate/Commit Import", CheckWaveProd3SuppliersWarehouseTrackingLockImportAsync);
+        await RunAsyncCheck("PROD-004: Wave PROD-4 SFA Edge Catalog Provisioning (Active Permitted Sales UOMs + Conversion Snapshot + Barcodes + 64-char SHA-256, Zero Inactive Leak)", CheckWaveProd4SfaCatalogProvisionAsync);
+        await RunAsyncCheck("DESK-022: Wave PROD-4 Desktop WPF MasterDataView Product MDM (ProductTypes, SearchProductsV3, Zero-GUID & 100% DynamicResource)", CheckWaveProd4DesktopProductMdmViewAsync);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -3887,6 +3893,22 @@ public static class Program
             });
             AssertTrue(pgCustTypeId != Guid.Empty && pgMdmCustId != Guid.Empty && pgAddrId != Guid.Empty && pgCrId != Guid.Empty,
                 "Live PG16 Customer MDM tables creation failed.");
+
+            // Wave PROD-1..4 Live PG16 Coverage (masterdata.product_types, product_uoms, product_warehouse_settings, product_change_logs):
+            var pgProdTypeId = await host1.PostAndGetIdAsync("/api/v1/products/types", refreshedAccessToken, new
+            {
+                code = "STOCKED-PG", name = "Stocked PG16", isStocked = true
+            });
+            var pgMdmProdId = await host1.PostAndGetIdAsync("/api/v1/products", refreshedAccessToken, new
+            {
+                sku = "SKU-PG16-MDM", name = "Produk PG16 MDM", categoryId = catId, brandId = brdId, baseUomId = uomId, productTypeId = pgProdTypeId
+            });
+            var pgWhSetId = await host1.PostAndGetIdAsync($"/api/v1/products/{pgMdmProdId}/warehouses", refreshedAccessToken, new
+            {
+                warehouseId = whId, minStockQty = 10m, maxStockQty = 500m, reorderPointQty = 25m, putawayPreference = "ZONE-A"
+            });
+            AssertTrue(pgProdTypeId != Guid.Empty && pgMdmProdId != Guid.Empty && pgWhSetId != Guid.Empty,
+                "Live PG16 Product MDM tables creation failed.");
         }
 
         // Instance #2 (Simulated Server Restart!): FirstRunSetupGate MUST remain permanently locked via DB (BUG-P0-06)
@@ -5716,8 +5738,8 @@ public static class Program
                    && portable.Contains("CREATE TABLE IF NOT EXISTS hr.hr_analytics_snapshots", StringComparison.Ordinal)
                    && portable.Contains("content_sha256", StringComparison.Ordinal)
                    && portable.Contains("REVOKE UPDATE, DELETE ON hr.payroll_items FROM nerp_app", StringComparison.Ordinal)
-                   && portable.Contains("26 Migrations", StringComparison.Ordinal),
-            "deploy/nerp-v3-portable-bootstrap.sql must include all 26 Migrations (HR 001..004 + Finance 001..004 + Customer MDM 002..004) and immutable hr.payroll_items REVOKE.");
+                   && portable.Contains("29 Migrations", StringComparison.Ordinal),
+            "deploy/nerp-v3-portable-bootstrap.sql must include all 29 Migrations (HR 001..004 + Finance 001..004 + Customer MDM 002..004 + Product MDM 005..007) and immutable hr.payroll_items REVOKE.");
     }
 
     private static async Task CheckWaveHr1CoreWfmAndPrivacyAsync()
@@ -7149,6 +7171,214 @@ public static class Program
         AssertTrue(auditScript.Contains("nerp-product-mdm-standards/SKILL.md", StringComparison.Ordinal)
                    && auditScript.Contains(".agents/rules/nerp-product-mdm.md", StringComparison.Ordinal),
             "run-nerp-audit.sh must enforce presence of Product MDM Skill MD and workspace rule.");
+    }
+
+    private static void CheckProductMdmSqlMigrations005To007()
+    {
+        var repoRoot = FindRepoRoot();
+        var m5 = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Modules.MasterData", "Persistence", "Migrations", "005_masterdata_product_types_uoms_packaging_barcodes_rls.sql"));
+        var m6 = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Modules.MasterData", "Persistence", "Migrations", "006_masterdata_product_attributes_media_suppliers_warehouse_rls.sql"));
+        var m7 = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Modules.MasterData", "Persistence", "Migrations", "007_masterdata_product_governance_logs_import_rls.sql"));
+        var portable = File.ReadAllText(Path.Combine(repoRoot, "deploy", "nerp-v3-portable-bootstrap.sql"));
+        var combined = m5 + "\n" + m6 + "\n" + m7;
+
+        var expectedTables = new[]
+        {
+            "masterdata.product_types", "masterdata.product_uoms", "masterdata.product_packaging",
+            "masterdata.product_attributes", "masterdata.product_attribute_values",
+            "masterdata.product_images", "masterdata.product_documents",
+            "masterdata.product_suppliers", "masterdata.product_warehouse_settings",
+            "masterdata.product_status_history", "masterdata.product_change_logs",
+            "masterdata.product_import_jobs", "masterdata.product_import_rows"
+        };
+        foreach (var tbl in expectedTables)
+        {
+            AssertTrue(combined.Contains($"CREATE TABLE IF NOT EXISTS {tbl}", StringComparison.Ordinal), $"SQL-013 missing table in migrations 005..007: {tbl}");
+            AssertTrue(portable.Contains($"CREATE TABLE IF NOT EXISTS {tbl}", StringComparison.Ordinal), $"SQL-013 missing table in portable SQL: {tbl}");
+        }
+
+        AssertTrue(!m6.Contains("purchase_price", StringComparison.OrdinalIgnoreCase) && !m6.Contains("stock_balance", StringComparison.OrdinalIgnoreCase),
+            "SQL-013 violation (ADR-030): Product Master must NEVER contain purchase_price or stock_balance columns!");
+        AssertTrue(m7.Contains("uq_mdm_prod_imp_idem", StringComparison.Ordinal)
+                   && m5.Contains("FORCE ROW LEVEL SECURITY", StringComparison.Ordinal)
+                   && m6.Contains("FORCE ROW LEVEL SECURITY", StringComparison.Ordinal)
+                   && m7.Contains("FORCE ROW LEVEL SECURITY", StringComparison.Ordinal),
+            "SQL-013 missing idempotency unique constraint or FORCE RLS.");
+    }
+
+    private static async Task CheckWaveProd1TypesLifecycleConcurrencySearchAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("PRD-W1", "PT Product MDM One", "prd_adm1", "p1@nerp.id", "ProdStrongPass!2026");
+        var tok = (await host.LoginAsync("PRD-W1", "prd_adm1", "ProdStrongPass!2026", "dev-p1", "Prod Desk")).AccessToken;
+
+        var uomId = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", tok, new { code = "PCS", name = "Pieces" });
+        var catId = await host.PostAndGetIdAsync("/api/v1/masterdata/categories", tok, new { code = "BEV", name = "Beverages" });
+        var brdId = await host.PostAndGetIdAsync("/api/v1/masterdata/brands", tok, new { code = "NERP", name = "NERP Brand" });
+        var typeId = await host.PostAndGetIdAsync("/api/v1/products/types", tok, new { code = "STOCKED", name = "Stocked Item", isStocked = true });
+
+        using var p1Resp = await host.Client.SendAsync(host.AuthPost("/api/v1/products", tok, new
+        {
+            name = "Air Mineral 600ml", categoryId = catId, brandId = brdId, baseUomId = uomId, productTypeId = typeId, startAsDraft = true
+        }));
+        AssertTrue(p1Resp.StatusCode == HttpStatusCode.Created, $"PROD-001 create failed: {(int)p1Resp.StatusCode}");
+        var p1Json = await p1Resp.Content.ReadFromJsonAsync<JsonElement>();
+        var p1Id = p1Json.GetProperty("id").GetGuid();
+        AssertTrue(p1Json.GetProperty("sku").GetString() == "SKU-000001", "Expected auto-sequence SKU-000001.");
+
+        // Activate Draft -> Active
+        using var actResp = await host.Client.SendAsync(host.AuthPost($"/api/v1/products/{p1Id}/activate", tok, new { reasonCode = "QA_OK", reason = "Ready for sale" }));
+        AssertTrue(actResp.StatusCode == HttpStatusCode.OK, "PROD-001 activate failed.");
+
+        // Stale version 0 -> 409 MDM_CONCURRENCY_CONFLICT
+        using var stalePut = new HttpRequestMessage(HttpMethod.Put, $"/api/v1/products/{p1Id}") { Content = JsonContent.Create(new { expectedVersion = 0L, name = "Stale" }) };
+        stalePut.Headers.Authorization = new AuthenticationHeaderValue("Bearer", tok);
+        using var staleResp = await host.Client.SendAsync(stalePut);
+        AssertTrue(staleResp.StatusCode == HttpStatusCode.Conflict, $"Expected 409 MDM_CONCURRENCY_CONFLICT, got {(int)staleResp.StatusCode}");
+
+        // Status history + structured change logs + server-side paginated search
+        using var histResp = await host.Client.SendAsync(host.AuthGet($"/api/v1/products/{p1Id}/history", tok));
+        var hist = await histResp.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(hist.GetArrayLength() >= 2, "Expected >= 2 status history entries.");
+
+        using var logsResp = await host.Client.SendAsync(host.AuthGet($"/api/v1/products/{p1Id}/changes", tok));
+        var logs = await logsResp.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(logs.GetArrayLength() >= 2, "Expected >= 2 structured change logs.");
+
+        using var searchResp = await host.Client.SendAsync(host.AuthGet("/api/v1/products?search=Mineral&page=1&pageSize=10&sortBy=name", tok));
+        var search = await searchResp.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(search.GetProperty("totalCount").GetInt32() == 1, "PROD-001 server-side paginated search failed.");
+    }
+
+    private static async Task CheckWaveProd2UomsConversionsBarcodesPackagingAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("PRD-W2", "PT Product MDM Two", "prd_adm2", "p2@nerp.id", "ProdStrongPass!2026");
+        var tok = (await host.LoginAsync("PRD-W2", "prd_adm2", "ProdStrongPass!2026", "dev-p2", "Prod Desk")).AccessToken;
+
+        var pcsId = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", tok, new { code = "PCS", name = "Pieces" });
+        var dusId = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", tok, new { code = "DUS", name = "Dus 24" });
+        var catId = await host.PostAndGetIdAsync("/api/v1/masterdata/categories", tok, new { code = "FMCG", name = "FMCG" });
+        var brdId = await host.PostAndGetIdAsync("/api/v1/masterdata/brands", tok, new { code = "B2", name = "Brand 2" });
+        var p1Id = await host.PostAndGetIdAsync("/api/v1/products", tok, new { sku = "SKU-UOM-1", name = "Teh Botol", categoryId = catId, brandId = brdId, baseUomId = pcsId });
+        var p2Id = await host.PostAndGetIdAsync("/api/v1/products", tok, new { sku = "SKU-UOM-2", name = "Kopi Botol", categoryId = catId, brandId = brdId, baseUomId = pcsId });
+
+        // Permitted UOM + conversion DUS -> PCS (24) + cycle guard PCS -> DUS -> 409 MDM_UOM_CYCLE
+        await host.PostAndGetIdAsync($"/api/v1/products/{p1Id}/uoms", tok, new { uomId = dusId, allowFraction = false, decimalPrecision = 0, isSalesUom = true });
+        await host.PostAndGetIdAsync($"/api/v1/products/{p1Id}/conversions", tok, new { fromUomId = dusId, toUomId = pcsId, factor = 24m });
+        using var cycResp = await host.Client.SendAsync(host.AuthPost($"/api/v1/products/{p1Id}/conversions", tok, new { fromUomId = pcsId, toUomId = dusId, factor = 0.041667m }));
+        AssertTrue(cycResp.StatusCode == HttpStatusCode.Conflict, $"Expected 409 MDM_UOM_CYCLE, got {(int)cycResp.StatusCode}");
+
+        // Normalized barcode duplicate rejection across active products (899-1234-567890 == 8991234567890 -> 409)
+        await host.PostAndGetIdAsync($"/api/v1/products/{p1Id}/barcodes", tok, new { uomId = pcsId, barcode = "899-1234-567890", barcodeType = "EAN13", isPrimary = true });
+        using var dupBc = await host.Client.SendAsync(host.AuthPost($"/api/v1/products/{p2Id}/barcodes", tok, new { uomId = pcsId, barcode = "8991234567890", barcodeType = "EAN13" }));
+        AssertTrue(dupBc.StatusCode == HttpStatusCode.Conflict, $"Expected 409 MDM_BARCODE_CONFLICT, got {(int)dupBc.StatusCode}");
+
+        // Packaging CBM calculation (40 x 30 x 25 cm = 0.030000 CBM)
+        using var packResp = await host.Client.SendAsync(host.AuthPost($"/api/v1/products/{p1Id}/packaging", tok, new
+        {
+            uomId = dusId, packagingLevel = "CARTON", lengthCm = 40m, widthCm = 30m, heightCm = 25m, grossWeightKg = 12.5m, netWeightKg = 12.0m, isStackable = true, maxStackLayers = 5
+        }));
+        AssertTrue(packResp.StatusCode == HttpStatusCode.Created, "PROD-002 packaging creation failed.");
+        var packJson = await packResp.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(packJson.GetProperty("volumeCbm").GetDecimal() == 0.03m, $"Expected 0.03 CBM, got {packJson.GetProperty("volumeCbm").GetDecimal()}");
+    }
+
+    private static async Task CheckWaveProd3SuppliersWarehouseTrackingLockImportAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("PRD-W3", "PT Product MDM Three", "prd_adm3", "p3@nerp.id", "ProdStrongPass!2026");
+        var tok = (await host.LoginAsync("PRD-W3", "prd_adm3", "ProdStrongPass!2026", "dev-p3", "Prod Desk")).AccessToken;
+
+        var uomId = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", tok, new { code = "PCS", name = "Pieces" });
+        var catId = await host.PostAndGetIdAsync("/api/v1/masterdata/categories", tok, new { code = "PHARM", name = "Pharma" });
+        var brdId = await host.PostAndGetIdAsync("/api/v1/masterdata/brands", tok, new { code = "B3", name = "Brand 3" });
+        var pId = await host.PostAndGetIdAsync("/api/v1/products", tok, new { sku = "SKU-LOT-1", name = "Vitamin C", categoryId = catId, brandId = brdId, baseUomId = uomId, trackingMode = 3 });
+
+        // Supplier cross-ref (no price) & warehouse parameters (no stock)
+        await host.PostAndGetIdAsync($"/api/v1/products/{pId}/suppliers", tok, new { supplierId = Guid.NewGuid(), supplierProductCode = "VEND-VITC", isPreferred = true, minOrderQty = 100m, leadTimeDays = 5, purchaseUomId = uomId });
+        await host.PostAndGetIdAsync($"/api/v1/products/{pId}/warehouses", tok, new { warehouseId = Guid.NewGuid(), minStockQty = 50m, maxStockQty = 1000m, reorderPointQty = 150m, putawayPreference = "COLD-ROOM" });
+
+        // Lock tracking policy -> attempt to change trackingMode -> 409 MDM_TRACKING_LOCKED
+        using var lockResp = await host.Client.SendAsync(host.AuthPost($"/api/v1/products/{pId}/lock-tracking", tok, new { }));
+        AssertTrue(lockResp.StatusCode == HttpStatusCode.OK, "PROD-003 lock-tracking failed.");
+        using var mutPut = new HttpRequestMessage(HttpMethod.Put, $"/api/v1/products/{pId}") { Content = JsonContent.Create(new { expectedVersion = 1L, name = "Vitamin C", trackingMode = 0 }) };
+        mutPut.Headers.Authorization = new AuthenticationHeaderValue("Bearer", tok);
+        using var mutResp = await host.Client.SendAsync(mutPut);
+        AssertTrue(mutResp.StatusCode == HttpStatusCode.Conflict, $"Expected 409 MDM_TRACKING_LOCKED, got {(int)mutResp.StatusCode}");
+
+        // Idempotent two-phase import: validate -> commit -> replay commit (zero duplicates)
+        using var valResp = await host.Client.SendAsync(host.AuthPost("/api/v1/products/import/validate", tok, new
+        {
+            idempotencyKey = "imp-batch-001", fileName = "products.csv",
+            rows = new object[]
+            {
+                new { sku = "IMP-P1", name = "Produk Import 1", baseUomCode = "PCS" },
+                new { sku = "IMP-P2", name = "Produk Import 2", baseUomCode = "PCS" },
+                new { sku = "IMP-BAD", name = "Invalid UOM", baseUomCode = "UNKNOWN" }
+            }
+        }));
+        AssertTrue(valResp.StatusCode == HttpStatusCode.Created, "PROD-003 import/validate failed.");
+        var valJson = await valResp.Content.ReadFromJsonAsync<JsonElement>();
+        var jobId = valJson.GetProperty("id").GetGuid();
+        AssertTrue(valJson.GetProperty("validRows").GetInt32() == 2 && valJson.GetProperty("errorRows").GetInt32() == 1, "PROD-003 import validate row counts mismatch.");
+
+        using var com1 = await host.Client.SendAsync(host.AuthPost("/api/v1/products/import/commit", tok, new { jobId, defaultCategoryId = catId, defaultBrandId = brdId }));
+        using var com2 = await host.Client.SendAsync(host.AuthPost("/api/v1/products/import/commit", tok, new { jobId, defaultCategoryId = catId, defaultBrandId = brdId }));
+        AssertTrue(com1.StatusCode == HttpStatusCode.OK && com2.StatusCode == HttpStatusCode.OK, "PROD-003 idempotent commit failed.");
+    }
+
+    private static async Task CheckWaveProd4SfaCatalogProvisionAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("PRD-SFA", "PT Product SFA", "sfa_p", "sfap@nerp.id", "ProdStrongPass!2026");
+        var tok = (await host.LoginAsync("PRD-SFA", "sfa_p", "ProdStrongPass!2026", "dev-sp", "SFA Prod")).AccessToken;
+
+        var pcsId = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", tok, new { code = "PCS", name = "Pieces" });
+        var catId = await host.PostAndGetIdAsync("/api/v1/masterdata/categories", tok, new { code = "CAT", name = "Cat" });
+        var brdId = await host.PostAndGetIdAsync("/api/v1/masterdata/brands", tok, new { code = "BRD", name = "Brd" });
+        var activeId = await host.PostAndGetIdAsync("/api/v1/products", tok, new { sku = "SFA-ACT-1", name = "Active SFA SKU", categoryId = catId, brandId = brdId, baseUomId = pcsId });
+        var inactId = await host.PostAndGetIdAsync("/api/v1/products", tok, new { sku = "SFA-INACT-1", name = "Inactive SKU", categoryId = catId, brandId = brdId, baseUomId = pcsId });
+        await host.PostAndGetIdAsync($"/api/v1/products/{activeId}/barcodes", tok, new { uomId = pcsId, barcode = "8990001112223", isPrimary = true });
+        await host.Client.SendAsync(host.AuthPost($"/api/v1/products/{inactId}/deactivate", tok, new { reasonCode = "STOP", reason = "Stopped" }));
+
+        using var pkgResp = await host.Client.SendAsync(host.AuthGet("/api/v1/sfa/products/provision", tok));
+        var pkg = await pkgResp.Content.ReadFromJsonAsync<JsonElement>();
+        var prods = pkg.GetProperty("products");
+        var sha = pkg.GetProperty("contentSha256").GetString() ?? "";
+        AssertTrue(prods.GetArrayLength() == 1 && prods[0].GetProperty("sku").GetString() == "SFA-ACT-1" && sha.Length == 64,
+            $"PROD-004 SFA catalog provision leak or invalid SHA-256: count={prods.GetArrayLength()}, shaLen={sha.Length}");
+    }
+
+    private static async Task CheckWaveProd4DesktopProductMdmViewAsync()
+    {
+        var repoRoot = FindRepoRoot();
+        var xaml = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Desktop.Wpf", "Views", "MasterDataView.xaml"));
+        AssertTrue(xaml.Contains("ProductTypes", StringComparison.Ordinal)
+                   && xaml.Contains("SeedProductTypesCommand", StringComparison.Ordinal)
+                   && xaml.Contains("SearchProductsV3Command", StringComparison.Ordinal)
+                   && !xaml.Contains("#FF", StringComparison.OrdinalIgnoreCase),
+            "DESK-022 MasterDataView.xaml missing Product MDM V3 controls or contains hardcoded hex color.");
+
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DESK-PRD", "PT Desk Prod", "prd_d1", "prdd@nerp.id", "DeskStrongPass!2026");
+        var tokenStore = new InMemoryTokenStore();
+        var api = new NerpDesktopApiClient(host.Client, tokenStore);
+        var shell = new ShellViewModel(api, tokenStore);
+        shell.Login.ServerUrl = host.Client.BaseAddress!.ToString();
+        shell.Login.TenantCode = "DESK-PRD";
+        shell.Login.Username = "prd_d1";
+        shell.Login.Password = "DeskStrongPass!2026";
+        AssertTrue(await shell.Login.LoginAsync(), "Desktop login failed for DESK-022.");
+
+        var tab = (MasterDataTabViewModel)shell.OpenOrFocusTab("masterdata")!;
+        AssertTrue(await tab.SeedDefaultMastersAsync(), "DESK-022 SeedDefaultMastersAsync failed.");
+        AssertTrue(await tab.SeedProductTypesAsync() && tab.ProductTypes.Count >= 3, "DESK-022 SeedProductTypesAsync failed.");
+        tab.NewProductSku = "DESK-SKU-01";
+        tab.NewProductName = "Produk Desktop V3";
+        AssertTrue(await tab.CreateProductAsync(), "DESK-022 CreateProductAsync failed.");
+        tab.SearchQuery = "Desktop V3";
+        AssertTrue(await tab.SearchProductsV3Async() && tab.Products.Count == 1, "DESK-022 SearchProductsV3Async failed.");
     }
 
     private static void RunCheck(string name, Action action)

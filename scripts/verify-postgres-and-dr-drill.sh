@@ -69,6 +69,9 @@ MIGRATIONS=(
   "src/NERP.Modules.MasterData/Persistence/Migrations/002_masterdata_customer_core_classifications_addr_contact_rls.sql"
   "src/NERP.Modules.MasterData/Persistence/Migrations/003_masterdata_customer_identifiers_docs_assignments_rls.sql"
   "src/NERP.Modules.MasterData/Persistence/Migrations/004_masterdata_customer_governance_merge_import_rls.sql"
+  "src/NERP.Modules.MasterData/Persistence/Migrations/005_masterdata_product_types_uoms_packaging_barcodes_rls.sql"
+  "src/NERP.Modules.MasterData/Persistence/Migrations/006_masterdata_product_attributes_media_suppliers_warehouse_rls.sql"
+  "src/NERP.Modules.MasterData/Persistence/Migrations/007_masterdata_product_governance_logs_import_rls.sql"
 )
 
 for mig in "${MIGRATIONS[@]}"; do

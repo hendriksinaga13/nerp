@@ -39,13 +39,16 @@ MIGRATIONS=(
   "src/NERP.Modules.MasterData/Persistence/Migrations/002_masterdata_customer_core_classifications_addr_contact_rls.sql"
   "src/NERP.Modules.MasterData/Persistence/Migrations/003_masterdata_customer_identifiers_docs_assignments_rls.sql"
   "src/NERP.Modules.MasterData/Persistence/Migrations/004_masterdata_customer_governance_merge_import_rls.sql"
+  "src/NERP.Modules.MasterData/Persistence/Migrations/005_masterdata_product_types_uoms_packaging_barcodes_rls.sql"
+  "src/NERP.Modules.MasterData/Persistence/Migrations/006_masterdata_product_attributes_media_suppliers_warehouse_rls.sql"
+  "src/NERP.Modules.MasterData/Persistence/Migrations/007_masterdata_product_governance_logs_import_rls.sql"
 )
 
 cat > "$TMP_FILE" <<'HEADER'
 -- =============================================================================
 -- NERP Enterprise V3 — 100% Portable, Idempotent PostgreSQL 16 Bootstrap SQL
 -- =============================================================================
--- Vendor-neutral standard PostgreSQL 16 DDL (13 Schemas, 26 Migrations, ZERO vendor lock-in):
+-- Vendor-neutral standard PostgreSQL 16 DDL (13 Schemas, 29 Migrations, ZERO vendor lock-in):
 --   Works identically on Supabase, AWS RDS, Neon, Railway, Render, VPS Linux,
 --   Docker, and Windows PostgreSQL — and is safe to re-run idempotently.
 --

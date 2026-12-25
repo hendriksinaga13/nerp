@@ -121,6 +121,11 @@ public sealed class ProductRecordConfiguration : IEntityTypeConfiguration<Produc
         b.Property(x => x.CreatedBy).HasColumnName("created_by").HasMaxLength(128).IsRequired();
         b.Property(x => x.UpdatedAtUtc).HasColumnName("updated_at_utc");
         b.Property(x => x.UpdatedBy).HasColumnName("updated_by").HasMaxLength(128);
+        b.Property(x => x.ProductTypeId).HasColumnName("product_type_id");
+        b.Property(x => x.Description).HasColumnName("description");
+        b.Property(x => x.Status).HasColumnName("status").HasConversion<string>().HasMaxLength(20);
+        b.Property(x => x.TrackingPolicyLocked).HasColumnName("tracking_policy_locked");
+        b.Property(x => x.MetadataJson).HasColumnName("metadata").HasColumnType("jsonb");
     }
 }
 
@@ -136,6 +141,11 @@ public sealed class ProductUomConversionConfiguration : IEntityTypeConfiguration
         b.Property(x => x.FromUomId).HasColumnName("from_uom_id");
         b.Property(x => x.ToUomId).HasColumnName("to_uom_id");
         b.Property(x => x.Factor).HasColumnName("factor").HasColumnType("numeric(18,6)");
+        b.Property(x => x.EffectiveFrom).HasColumnName("effective_from");
+        b.Property(x => x.EffectiveTo).HasColumnName("effective_to");
+        b.Property(x => x.Status).HasColumnName("status").HasMaxLength(20).IsRequired();
+        b.Property(x => x.CreatedAtUtc).HasColumnName("created_at_utc");
+        b.Property(x => x.CreatedBy).HasColumnName("created_by").HasMaxLength(128);
     }
 }
 
@@ -151,6 +161,11 @@ public sealed class ProductBarcodeConfiguration : IEntityTypeConfiguration<Produ
         b.Property(x => x.UomId).HasColumnName("uom_id");
         b.Property(x => x.Barcode).HasColumnName("barcode").HasMaxLength(128).IsRequired();
         b.Property(x => x.IsPrimary).HasColumnName("is_primary");
+        b.Property(x => x.BarcodeType).HasColumnName("barcode_type").HasMaxLength(30).IsRequired();
+        b.Property(x => x.PackagingId).HasColumnName("packaging_id");
+        b.Property(x => x.IsActive).HasColumnName("is_active");
+        b.Property(x => x.CreatedAtUtc).HasColumnName("created_at_utc");
+        b.Property(x => x.CreatedBy).HasColumnName("created_by").HasMaxLength(128);
     }
 }
 

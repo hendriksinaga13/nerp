@@ -145,6 +145,20 @@ public sealed class NerpPostgresDbContext : DbContext
     public DbSet<CustomerMergeHistoryRecord> CustomerMergeHistories => Set<CustomerMergeHistoryRecord>();
     public DbSet<CustomerImportJobRecord> CustomerImportJobs => Set<CustomerImportJobRecord>();
     public DbSet<CustomerImportRowRecord> CustomerImportRows => Set<CustomerImportRowRecord>();
+    // Product MDM V3 (Waves PROD-1..PROD-4 — 13 Relational Tables)
+    public DbSet<ProductTypeRecord> ProductTypes => Set<ProductTypeRecord>();
+    public DbSet<ProductUomRecord> ProductUoms => Set<ProductUomRecord>();
+    public DbSet<ProductPackagingRecord> ProductPackagings => Set<ProductPackagingRecord>();
+    public DbSet<ProductAttributeRecord> ProductAttributes => Set<ProductAttributeRecord>();
+    public DbSet<ProductAttributeValueRecord> ProductAttributeValues => Set<ProductAttributeValueRecord>();
+    public DbSet<ProductImageRecord> ProductImages => Set<ProductImageRecord>();
+    public DbSet<ProductDocumentRecord> ProductDocuments => Set<ProductDocumentRecord>();
+    public DbSet<ProductSupplierRecord> ProductSuppliers => Set<ProductSupplierRecord>();
+    public DbSet<ProductWarehouseSettingRecord> ProductWarehouseSettings => Set<ProductWarehouseSettingRecord>();
+    public DbSet<ProductStatusHistoryRecord> ProductStatusHistories => Set<ProductStatusHistoryRecord>();
+    public DbSet<ProductChangeLogRecord> ProductChangeLogs => Set<ProductChangeLogRecord>();
+    public DbSet<ProductImportJobRecord> ProductImportJobs => Set<ProductImportJobRecord>();
+    public DbSet<ProductImportRowRecord> ProductImportRows => Set<ProductImportRowRecord>();
 
     // Inventory (Direct Relational Tables — Wave DB-1)
     public DbSet<StockLedgerEntry> StockLedgerEntries => Set<StockLedgerEntry>();

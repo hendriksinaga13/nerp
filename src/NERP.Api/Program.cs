@@ -103,8 +103,10 @@ public static class Program
 
         builder.Services.AddSingleton<IMasterDataRepository, InMemoryMasterDataRepository>();
         builder.Services.AddSingleton<ICustomerMdmRepository, InMemoryCustomerMdmRepository>();
+        builder.Services.AddSingleton<IProductMdmRepository, InMemoryProductMdmRepository>();
         builder.Services.AddSingleton<MasterDataService>();
         builder.Services.AddSingleton<CustomerMdmService>();
+        builder.Services.AddSingleton<ProductMdmService>();
 
         builder.Services.AddSingleton<IInventoryRepository, InMemoryInventoryRepository>();
         builder.Services.AddSingleton<InventoryService>();
@@ -333,6 +335,7 @@ public static class Program
         v1.MapPhase2Endpoints();
         v1.MapPhase3MasterDataEndpoints();
         v1.MapCustomerMdmEndpoints();
+        v1.MapProductMdmEndpoints();
         v1.MapPhase4InventoryEndpoints();
         v1.MapPhase5ProcurementEndpoints();
         v1.MapPhase6SalesEndpoints();
