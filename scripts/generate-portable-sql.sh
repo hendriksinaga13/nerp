@@ -32,13 +32,14 @@ MIGRATIONS=(
   "src/NERP.Modules.Hr/Persistence/Migrations/001_hr_core_wfm_attendance_leave_rls.sql"
   "src/NERP.Modules.Hr/Persistence/Migrations/002_hr_payroll_benefits_rls.sql"
   "src/NERP.Modules.Hr/Persistence/Migrations/003_hr_recruitment_lifecycle_perf_lms_rls.sql"
+  "src/NERP.Modules.Hr/Persistence/Migrations/004_hr_talent_succession_wellness_analytics_rls.sql"
 )
 
 cat > "$TMP_FILE" <<'HEADER'
 -- =============================================================================
 -- NERP Enterprise V3 — 100% Portable, Idempotent PostgreSQL 16 Bootstrap SQL
 -- =============================================================================
--- Vendor-neutral standard PostgreSQL 16 DDL (13 Schemas, 19 Migrations, ZERO vendor lock-in):
+-- Vendor-neutral standard PostgreSQL 16 DDL (13 Schemas, 20 Migrations, ZERO vendor lock-in):
 --   Works identically on Supabase, AWS RDS, Neon, Railway, Render, VPS Linux,
 --   Docker, and Windows PostgreSQL — and is safe to re-run idempotently.
 --

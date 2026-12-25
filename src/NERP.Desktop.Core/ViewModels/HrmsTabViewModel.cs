@@ -55,6 +55,8 @@ public sealed class HrmsTabViewModel : WorkspaceTabViewModel
     private string _newReqTitle = "Logistics Specialist";
     private string _newCourseCode = "K3-2026";
     private string _newCourseTitle = "Pelatihan K3 & SOP Gudang";
+    private string _newIdpSummary = "Leadership & Cloud Architecture Track";
+    private string _newPulseComment = "Tim solid dan beban kerja seimbang";
 
     public HrmsTabViewModel(
         NerpDesktopApiClient api,
@@ -85,6 +87,9 @@ public sealed class HrmsTabViewModel : WorkspaceTabViewModel
         StartOffboardingCommand = new AsyncRelayCommand(StartOffboardingAsync);
         CompleteLifecycleCaseCommand = new AsyncRelayCommand(CompleteSelectedLifecycleCaseAsync);
         CreateCourseCommand = new AsyncRelayCommand(CreateCourseAsync);
+        SaveTalentProfileCommand = new AsyncRelayCommand(SaveTalentProfileAsync);
+        SubmitAnonymousPulseCommand = new AsyncRelayCommand(SubmitAnonymousPulseAsync);
+        GenerateAnalyticsSnapshotCommand = new AsyncRelayCommand(GenerateAnalyticsSnapshotAsync);
     }
 
     public bool CanRunPayroll { get; }
@@ -102,6 +107,9 @@ public sealed class HrmsTabViewModel : WorkspaceTabViewModel
     public ObservableCollection<HrJobRequisitionDto> JobRequisitions { get; } = [];
     public ObservableCollection<HrLifecycleCaseDto> LifecycleCases { get; } = [];
     public ObservableCollection<HrTrainingCourseDto> TrainingCourses { get; } = [];
+    public ObservableCollection<HrTalentProfileDto> TalentProfiles { get; } = [];
+    public ObservableCollection<HrKeyPositionPlanDto> SuccessionPlans { get; } = [];
+    public ObservableCollection<HrAnalyticsSnapshotDto> AnalyticsSnapshots { get; } = [];
 
     public AsyncRelayCommand RefreshCommand { get; }
     public AsyncRelayCommand CreateTerritoryCommand { get; }
@@ -120,11 +128,16 @@ public sealed class HrmsTabViewModel : WorkspaceTabViewModel
     public AsyncRelayCommand StartOffboardingCommand { get; }
     public AsyncRelayCommand CompleteLifecycleCaseCommand { get; }
     public AsyncRelayCommand CreateCourseCommand { get; }
+    public AsyncRelayCommand SaveTalentProfileCommand { get; }
+    public AsyncRelayCommand SubmitAnonymousPulseCommand { get; }
+    public AsyncRelayCommand GenerateAnalyticsSnapshotCommand { get; }
 
     public string NewReqCode { get => _newReqCode; set => SetProperty(ref _newReqCode, value); }
     public string NewReqTitle { get => _newReqTitle; set => SetProperty(ref _newReqTitle, value); }
     public string NewCourseCode { get => _newCourseCode; set => SetProperty(ref _newCourseCode, value); }
     public string NewCourseTitle { get => _newCourseTitle; set => SetProperty(ref _newCourseTitle, value); }
+    public string NewIdpSummary { get => _newIdpSummary; set => SetProperty(ref _newIdpSummary, value); }
+    public string NewPulseComment { get => _newPulseComment; set => SetProperty(ref _newPulseComment, value); }
     public HrLifecycleCaseDto? SelectedLifecycleCase { get => _selectedLifecycleCase; set => SetProperty(ref _selectedLifecycleCase, value); }
 
     public string StatusMessage { get => _statusMessage; private set => SetProperty(ref _statusMessage, value); }
@@ -261,7 +274,28 @@ public sealed class HrmsTabViewModel : WorkspaceTabViewModel
             foreach (var item in crsRes.Value) TrainingCourses.Add(item);
         }
 
-        StatusMessage = $"HRMS dimuat: {Territories.Count} wilayah, {Employees.Count} karyawan, {PayrollRuns.Count} payroll run, {JobRequisitions.Count} lowongan, {TrainingCourses.Count} kursus LMS.";
+        var tpRes = await _api.ListHrTalentProfilesAsync();
+        if (tpRes.IsSuccess && tpRes.Value is not null)
+        {
+            TalentProfiles.Clear();
+            foreach (var item in tpRes.Value) TalentProfiles.Add(item);
+        }
+
+        var spRes = await _api.ListHrSuccessionPlansAsync();
+        if (spRes.IsSuccess && spRes.Value is not null)
+        {
+            SuccessionPlans.Clear();
+            foreach (var item in spRes.Value) SuccessionPlans.Add(item);
+        }
+
+        var snRes = await _api.ListHrAnalyticsSnapshotsAsync();
+        if (snRes.IsSuccess && snRes.Value is not null)
+        {
+            AnalyticsSnapshots.Clear();
+            foreach (var item in snRes.Value) AnalyticsSnapshots.Add(item);
+        }
+
+        StatusMessage = $"HRMS dimuat: {Territories.Count} wilayah, {Employees.Count} karyawan, {PayrollRuns.Count} payroll run, {TalentProfiles.Count} profil talenta, {AnalyticsSnapshots.Count} snapshot analitik.";
     }
 
     public async Task CreateTerritoryAsync()
@@ -448,5 +482,32 @@ public sealed class HrmsTabViewModel : WorkspaceTabViewModel
         if (!res.IsSuccess) { StatusMessage = res.Problem?.Detail ?? "Gagal membuat kursus LMS."; return; }
         await RefreshTabAsync();
         StatusMessage = $"Kursus LMS '{NewCourseCode}' berhasil ditambahkan.";
+    }
+
+    public async Task SaveTalentProfileAsync()
+    {
+        if (SelectedEmployee is null) { StatusMessage = "Pilih karyawan terlebih dahulu."; return; }
+        var res = await _api.UpsertHrTalentProfileAsync(SelectedEmployee.Id, 3, 3, 1, NewIdpSummary);
+        if (!res.IsSuccess) { StatusMessage = res.Problem?.Detail ?? "Gagal menyimpan profil talenta 9-Box."; return; }
+        await RefreshTabAsync();
+        StatusMessage = $"Profil 9-Box Star (HiPo) tersimpan untuk {SelectedEmployee.EmployeeCode}.";
+    }
+
+    public async Task SubmitAnonymousPulseAsync()
+    {
+        var deptCode = SelectedDepartment?.Code ?? "OPS";
+        var terrCode = SelectedTerritory?.Code ?? "ID-DKI";
+        var res = await _api.SubmitHrAnonymousPulseAsync(PayrollPeriodCode, deptCode, terrCode, 5, 4, NewPulseComment);
+        if (!res.IsSuccess) { StatusMessage = res.Problem?.Detail ?? "Gagal mengirim survei pulse anonim."; return; }
+        StatusMessage = $"Survei pulse anonim periode '{PayrollPeriodCode}' terkirim (100% tanpa EmployeeId/UserId).";
+    }
+
+    public async Task GenerateAnalyticsSnapshotAsync()
+    {
+        var now = DateTime.UtcNow;
+        var res = await _api.GenerateHrAnalyticsSnapshotAsync(PayrollPeriodCode, SelectedTerritory?.Id, now.Year, now.Month);
+        if (!res.IsSuccess) { StatusMessage = res.Problem?.Detail ?? "Gagal membuat snapshot analitik HR."; return; }
+        await RefreshTabAsync();
+        StatusMessage = $"Governed HR Analytics Snapshot '{PayrollPeriodCode}' (SHA-256) berhasil dibuat.";
     }
 }

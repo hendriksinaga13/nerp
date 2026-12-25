@@ -658,3 +658,155 @@ public sealed class TrainingEnrollmentRecordConfiguration : IEntityTypeConfigura
         b.Property(x => x.CertificateExpiresAtUtc).HasColumnName("certificate_expires_at_utc");
     }
 }
+
+public sealed class EmployeeSkillRecordConfiguration : IEntityTypeConfiguration<EmployeeSkillRecord>
+{
+    public void Configure(EntityTypeBuilder<EmployeeSkillRecord> b)
+    {
+        b.ToTable("employee_skills", "hr");
+        b.HasKey(x => x.Id);
+        b.Property(x => x.Id).HasColumnName("id");
+        b.Property(x => x.TenantId).HasColumnName("tenant_id");
+        b.Property(x => x.EmployeeId).HasColumnName("employee_id");
+        b.Property(x => x.SkillName).HasColumnName("skill_name").HasMaxLength(128).IsRequired();
+        b.Property(x => x.ProficiencyLevel).HasColumnName("proficiency_level");
+        b.Property(x => x.VerifiedBy).HasColumnName("verified_by").HasMaxLength(128);
+        b.Property(x => x.UpdatedAtUtc).HasColumnName("updated_at_utc");
+    }
+}
+
+public sealed class TalentProfileRecordConfiguration : IEntityTypeConfiguration<TalentProfileRecord>
+{
+    public void Configure(EntityTypeBuilder<TalentProfileRecord> b)
+    {
+        b.ToTable("talent_profiles", "hr");
+        b.HasKey(x => x.Id);
+        b.Property(x => x.Id).HasColumnName("id");
+        b.Property(x => x.TenantId).HasColumnName("tenant_id");
+        b.Property(x => x.EmployeeId).HasColumnName("employee_id");
+        b.Property(x => x.PerformanceTier).HasColumnName("performance_tier").HasConversion<string>().HasMaxLength(16);
+        b.Property(x => x.PotentialTier).HasColumnName("potential_tier").HasConversion<string>().HasMaxLength(16);
+        b.Property(x => x.NineBoxLabel).HasColumnName("nine_box_label").HasMaxLength(64).IsRequired();
+        b.Property(x => x.IsHiPo).HasColumnName("is_hipo");
+        b.Property(x => x.FlightRisk).HasColumnName("flight_risk").HasConversion<string>().HasMaxLength(16);
+        b.Property(x => x.IdpSummary).HasColumnName("idp_summary");
+        b.Property(x => x.AssessedBy).HasColumnName("assessed_by").HasMaxLength(128).IsRequired();
+        b.Property(x => x.UpdatedAtUtc).HasColumnName("updated_at_utc");
+    }
+}
+
+public sealed class KeyPositionPlanRecordConfiguration : IEntityTypeConfiguration<KeyPositionPlanRecord>
+{
+    public void Configure(EntityTypeBuilder<KeyPositionPlanRecord> b)
+    {
+        b.ToTable("key_position_plans", "hr");
+        b.HasKey(x => x.Id);
+        b.Property(x => x.Id).HasColumnName("id");
+        b.Property(x => x.TenantId).HasColumnName("tenant_id");
+        b.Property(x => x.PositionId).HasColumnName("position_id");
+        b.Property(x => x.Criticality).HasColumnName("criticality").HasConversion<string>().HasMaxLength(16);
+        b.Property(x => x.IncumbentEmployeeId).HasColumnName("incumbent_employee_id");
+        b.Property(x => x.BenchStrengthStatus).HasColumnName("bench_strength_status").HasMaxLength(32).IsRequired();
+        b.Property(x => x.ReviewDate).HasColumnName("review_date");
+        b.Property(x => x.CreatedBy).HasColumnName("created_by").HasMaxLength(128).IsRequired();
+        b.Property(x => x.CreatedAtUtc).HasColumnName("created_at_utc");
+    }
+}
+
+public sealed class SuccessionCandidateRecordConfiguration : IEntityTypeConfiguration<SuccessionCandidateRecord>
+{
+    public void Configure(EntityTypeBuilder<SuccessionCandidateRecord> b)
+    {
+        b.ToTable("succession_candidates", "hr");
+        b.HasKey(x => x.Id);
+        b.Property(x => x.Id).HasColumnName("id");
+        b.Property(x => x.TenantId).HasColumnName("tenant_id");
+        b.Property(x => x.KeyPositionPlanId).HasColumnName("key_position_plan_id");
+        b.Property(x => x.CandidateEmployeeId).HasColumnName("candidate_employee_id");
+        b.Property(x => x.Readiness).HasColumnName("readiness").HasConversion<string>().HasMaxLength(32);
+        b.Property(x => x.IsEmergencyBackup).HasColumnName("is_emergency_backup");
+        b.Property(x => x.DevelopmentNotes).HasColumnName("development_notes");
+        b.Property(x => x.UpdatedAtUtc).HasColumnName("updated_at_utc");
+    }
+}
+
+public sealed class WellnessProgramRecordConfiguration : IEntityTypeConfiguration<WellnessProgramRecord>
+{
+    public void Configure(EntityTypeBuilder<WellnessProgramRecord> b)
+    {
+        b.ToTable("wellness_programs", "hr");
+        b.HasKey(x => x.Id);
+        b.Property(x => x.Id).HasColumnName("id");
+        b.Property(x => x.TenantId).HasColumnName("tenant_id");
+        b.Property(x => x.Code).HasColumnName("code").HasMaxLength(32).IsRequired();
+        b.Property(x => x.Name).HasColumnName("name").HasMaxLength(160).IsRequired();
+        b.Property(x => x.Category).HasColumnName("category").HasMaxLength(64).IsRequired();
+        b.Property(x => x.StartDate).HasColumnName("start_date");
+        b.Property(x => x.EndDate).HasColumnName("end_date");
+        b.Property(x => x.BudgetAmount).HasColumnName("budget_amount").HasColumnType("numeric(18,4)");
+        b.Property(x => x.CurrencyCode).HasColumnName("currency_code").HasMaxLength(8).IsRequired();
+        b.Property(x => x.IsActive).HasColumnName("is_active");
+        b.Property(x => x.CreatedAtUtc).HasColumnName("created_at_utc");
+    }
+}
+
+public sealed class WellnessCheckupRecordConfiguration : IEntityTypeConfiguration<WellnessCheckupRecord>
+{
+    public void Configure(EntityTypeBuilder<WellnessCheckupRecord> b)
+    {
+        b.ToTable("wellness_checkups", "hr");
+        b.HasKey(x => x.Id);
+        b.Property(x => x.Id).HasColumnName("id");
+        b.Property(x => x.TenantId).HasColumnName("tenant_id");
+        b.Property(x => x.EmployeeId).HasColumnName("employee_id");
+        b.Property(x => x.CheckupDate).HasColumnName("checkup_date");
+        b.Property(x => x.FitToWorkStatus).HasColumnName("fit_to_work_status").HasConversion<string>().HasMaxLength(32);
+        b.Property(x => x.ProviderName).HasColumnName("provider_name").HasMaxLength(160).IsRequired();
+        b.Property(x => x.MedicalDiagnosisNote).HasColumnName("medical_diagnosis_note");
+        b.Property(x => x.RecordedBy).HasColumnName("recorded_by").HasMaxLength(128).IsRequired();
+        b.Property(x => x.RecordedAtUtc).HasColumnName("recorded_at_utc");
+    }
+}
+
+public sealed class WellnessPulseResponseRecordConfiguration : IEntityTypeConfiguration<WellnessPulseResponseRecord>
+{
+    public void Configure(EntityTypeBuilder<WellnessPulseResponseRecord> b)
+    {
+        b.ToTable("wellness_pulse_responses", "hr");
+        b.HasKey(x => x.Id);
+        b.Property(x => x.Id).HasColumnName("id");
+        b.Property(x => x.TenantId).HasColumnName("tenant_id");
+        b.Property(x => x.SurveyPeriod).HasColumnName("survey_period").HasMaxLength(16).IsRequired();
+        b.Property(x => x.DepartmentCode).HasColumnName("department_code").HasMaxLength(32).IsRequired();
+        b.Property(x => x.TerritoryCode).HasColumnName("territory_code").HasMaxLength(32).IsRequired();
+        b.Property(x => x.WellbeingScore).HasColumnName("wellbeing_score");
+        b.Property(x => x.WorkloadScore).HasColumnName("workload_score");
+        b.Property(x => x.AnonymousComment).HasColumnName("anonymous_comment");
+        b.Property(x => x.SubmittedAtUtc).HasColumnName("submitted_at_utc");
+    }
+}
+
+public sealed class HrAnalyticsSnapshotRecordConfiguration : IEntityTypeConfiguration<HrAnalyticsSnapshotRecord>
+{
+    public void Configure(EntityTypeBuilder<HrAnalyticsSnapshotRecord> b)
+    {
+        b.ToTable("hr_analytics_snapshots", "hr");
+        b.HasKey(x => x.Id);
+        b.Property(x => x.Id).HasColumnName("id");
+        b.Property(x => x.TenantId).HasColumnName("tenant_id");
+        b.Property(x => x.PeriodCode).HasColumnName("period_code").HasMaxLength(16).IsRequired();
+        b.Property(x => x.TerritoryId).HasColumnName("territory_id");
+        b.Property(x => x.ActiveHeadcount).HasColumnName("active_headcount");
+        b.Property(x => x.NewHiresCount).HasColumnName("new_hires_count");
+        b.Property(x => x.TerminationsCount).HasColumnName("terminations_count");
+        b.Property(x => x.TurnoverRatePercent).HasColumnName("turnover_rate_percent").HasColumnType("numeric(18,4)");
+        b.Property(x => x.TotalPayrollGross).HasColumnName("total_payroll_gross").HasColumnType("numeric(18,4)");
+        b.Property(x => x.TotalPph21Tax).HasColumnName("total_pph21_tax").HasColumnType("numeric(18,4)");
+        b.Property(x => x.TotalBpjsContribution).HasColumnName("total_bpjs_contribution").HasColumnType("numeric(18,4)");
+        b.Property(x => x.AvgWellbeingScore).HasColumnName("avg_wellbeing_score").HasColumnType("numeric(18,4)");
+        b.Property(x => x.OvertimeFatigueCount).HasColumnName("overtime_fatigue_count");
+        b.Property(x => x.ContentSha256).HasColumnName("content_sha256").HasMaxLength(64).IsRequired();
+        b.Property(x => x.GeneratedBy).HasColumnName("generated_by").HasMaxLength(128).IsRequired();
+        b.Property(x => x.GeneratedAtUtc).HasColumnName("generated_at_utc");
+    }
+}

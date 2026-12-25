@@ -33,7 +33,8 @@ else
     "NERP.Modules.Platform/Persistence/Migrations/005_wave_db2_relational_parity_fks_indexes_grants.sql" \
     "NERP.Modules.Hr/Persistence/Migrations/001_hr_core_wfm_attendance_leave_rls.sql" \
     "NERP.Modules.Hr/Persistence/Migrations/002_hr_payroll_benefits_rls.sql" \
-    "NERP.Modules.Hr/Persistence/Migrations/003_hr_recruitment_lifecycle_perf_lms_rls.sql"
+    "NERP.Modules.Hr/Persistence/Migrations/003_hr_recruitment_lifecycle_perf_lms_rls.sql" \
+    "NERP.Modules.Hr/Persistence/Migrations/004_hr_talent_succession_wellness_analytics_rls.sql"
   do
     echo "  -> $rel"
     psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" < "${MIG_ROOT}/${rel}" >/dev/null
@@ -48,4 +49,4 @@ GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA platform, iam, masterdata, invent
 REVOKE UPDATE, DELETE ON platform.audit_logs, inventory.stock_ledger_entries, finance.journal_entries, finance.journal_lines, hr.payroll_items FROM :"app_user";
 SQL
 
-echo "[NERP-INIT] Zero-touch PostgreSQL 16 bootstrap complete (19 migrations, 13 schemas, append-only grants enforced)."
+echo "[NERP-INIT] Zero-touch PostgreSQL 16 bootstrap complete (20 migrations, 13 schemas, append-only grants enforced)."

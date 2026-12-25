@@ -543,6 +543,117 @@ public sealed class InMemoryHrRepository : IHrRepository
         return Task.CompletedTask;
     }
 
+    // Pillar 12-15 InMemory Stores
+    private readonly ConcurrentDictionary<(Guid TenantId, Guid Id), EmployeeSkillRecord> _skills = new();
+    private readonly ConcurrentDictionary<(Guid TenantId, Guid Id), TalentProfileRecord> _talentProfiles = new();
+    private readonly ConcurrentDictionary<(Guid TenantId, Guid Id), KeyPositionPlanRecord> _keyPositions = new();
+    private readonly ConcurrentDictionary<(Guid TenantId, Guid Id), SuccessionCandidateRecord> _successors = new();
+    private readonly ConcurrentDictionary<(Guid TenantId, Guid Id), WellnessProgramRecord> _wellnessPrograms = new();
+    private readonly ConcurrentDictionary<(Guid TenantId, Guid Id), WellnessCheckupRecord> _wellnessCheckups = new();
+    private readonly ConcurrentDictionary<(Guid TenantId, Guid Id), WellnessPulseResponseRecord> _wellnessPulses = new();
+    private readonly ConcurrentDictionary<(Guid TenantId, Guid Id), HrAnalyticsSnapshotRecord> _analyticsSnapshots = new();
+
+    public Task<IReadOnlyList<EmployeeSkillRecord>> ListEmployeeSkillsAsync(Guid tenantId, Guid? employeeId, CancellationToken ct = default)
+    {
+        var q = _skills.Values.Where(x => x.TenantId == tenantId);
+        if (employeeId.HasValue) q = q.Where(x => x.EmployeeId == employeeId.Value);
+        return Task.FromResult<IReadOnlyList<EmployeeSkillRecord>>(q.OrderBy(x => x.SkillName).ToList());
+    }
+
+    public Task SaveEmployeeSkillAsync(EmployeeSkillRecord skill, CancellationToken ct = default)
+    {
+        _skills[(skill.TenantId, skill.Id)] = skill;
+        return Task.CompletedTask;
+    }
+
+    public Task<TalentProfileRecord?> GetTalentProfileByEmployeeAsync(Guid tenantId, Guid employeeId, CancellationToken ct = default)
+        => Task.FromResult(_talentProfiles.Values.FirstOrDefault(x => x.TenantId == tenantId && x.EmployeeId == employeeId));
+
+    public Task<IReadOnlyList<TalentProfileRecord>> ListTalentProfilesAsync(Guid tenantId, CancellationToken ct = default)
+        => Task.FromResult<IReadOnlyList<TalentProfileRecord>>(_talentProfiles.Values.Where(x => x.TenantId == tenantId).OrderByDescending(x => x.UpdatedAtUtc).ToList());
+
+    public Task SaveTalentProfileAsync(TalentProfileRecord profile, CancellationToken ct = default)
+    {
+        _talentProfiles[(profile.TenantId, profile.Id)] = profile;
+        return Task.CompletedTask;
+    }
+
+    public Task<KeyPositionPlanRecord?> GetKeyPositionPlanByIdAsync(Guid tenantId, Guid id, CancellationToken ct = default)
+        => Task.FromResult(_keyPositions.TryGetValue((tenantId, id), out var v) ? v : null);
+
+    public Task<IReadOnlyList<KeyPositionPlanRecord>> ListKeyPositionPlansAsync(Guid tenantId, CancellationToken ct = default)
+        => Task.FromResult<IReadOnlyList<KeyPositionPlanRecord>>(_keyPositions.Values.Where(x => x.TenantId == tenantId).OrderByDescending(x => x.Criticality).ToList());
+
+    public Task SaveKeyPositionPlanAsync(KeyPositionPlanRecord plan, CancellationToken ct = default)
+    {
+        _keyPositions[(plan.TenantId, plan.Id)] = plan;
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<SuccessionCandidateRecord>> ListSuccessionCandidatesAsync(Guid tenantId, Guid? keyPositionPlanId, CancellationToken ct = default)
+    {
+        var q = _successors.Values.Where(x => x.TenantId == tenantId);
+        if (keyPositionPlanId.HasValue) q = q.Where(x => x.KeyPositionPlanId == keyPositionPlanId.Value);
+        return Task.FromResult<IReadOnlyList<SuccessionCandidateRecord>>(q.OrderBy(x => x.Readiness).ToList());
+    }
+
+    public Task SaveSuccessionCandidateAsync(SuccessionCandidateRecord candidate, CancellationToken ct = default)
+    {
+        _successors[(candidate.TenantId, candidate.Id)] = candidate;
+        return Task.CompletedTask;
+    }
+
+    public Task<WellnessProgramRecord?> GetWellnessProgramByCodeAsync(Guid tenantId, string code, CancellationToken ct = default)
+        => Task.FromResult(_wellnessPrograms.Values.FirstOrDefault(x => x.TenantId == tenantId && x.Code.Equals(code, StringComparison.OrdinalIgnoreCase)));
+
+    public Task<IReadOnlyList<WellnessProgramRecord>> ListWellnessProgramsAsync(Guid tenantId, CancellationToken ct = default)
+        => Task.FromResult<IReadOnlyList<WellnessProgramRecord>>(_wellnessPrograms.Values.Where(x => x.TenantId == tenantId).OrderBy(x => x.Code).ToList());
+
+    public Task SaveWellnessProgramAsync(WellnessProgramRecord program, CancellationToken ct = default)
+    {
+        _wellnessPrograms[(program.TenantId, program.Id)] = program;
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<WellnessCheckupRecord>> ListWellnessCheckupsAsync(Guid tenantId, Guid? employeeId, CancellationToken ct = default)
+    {
+        var q = _wellnessCheckups.Values.Where(x => x.TenantId == tenantId);
+        if (employeeId.HasValue) q = q.Where(x => x.EmployeeId == employeeId.Value);
+        return Task.FromResult<IReadOnlyList<WellnessCheckupRecord>>(q.OrderByDescending(x => x.CheckupDate).ToList());
+    }
+
+    public Task SaveWellnessCheckupAsync(WellnessCheckupRecord checkup, CancellationToken ct = default)
+    {
+        _wellnessCheckups[(checkup.TenantId, checkup.Id)] = checkup;
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<WellnessPulseResponseRecord>> ListWellnessPulseResponsesAsync(Guid tenantId, string? surveyPeriod, CancellationToken ct = default)
+    {
+        var q = _wellnessPulses.Values.Where(x => x.TenantId == tenantId);
+        if (!string.IsNullOrWhiteSpace(surveyPeriod)) q = q.Where(x => x.SurveyPeriod.Equals(surveyPeriod.Trim(), StringComparison.OrdinalIgnoreCase));
+        return Task.FromResult<IReadOnlyList<WellnessPulseResponseRecord>>(q.OrderByDescending(x => x.SubmittedAtUtc).ToList());
+    }
+
+    public Task SaveWellnessPulseResponseAsync(WellnessPulseResponseRecord response, CancellationToken ct = default)
+    {
+        _wellnessPulses[(response.TenantId, response.Id)] = response;
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<HrAnalyticsSnapshotRecord>> ListHrAnalyticsSnapshotsAsync(Guid tenantId, string? periodCode, CancellationToken ct = default)
+    {
+        var q = _analyticsSnapshots.Values.Where(x => x.TenantId == tenantId);
+        if (!string.IsNullOrWhiteSpace(periodCode)) q = q.Where(x => x.PeriodCode.Equals(periodCode.Trim(), StringComparison.OrdinalIgnoreCase));
+        return Task.FromResult<IReadOnlyList<HrAnalyticsSnapshotRecord>>(q.OrderByDescending(x => x.GeneratedAtUtc).ToList());
+    }
+
+    public Task SaveHrAnalyticsSnapshotAsync(HrAnalyticsSnapshotRecord snapshot, CancellationToken ct = default)
+    {
+        _analyticsSnapshots[(snapshot.TenantId, snapshot.Id)] = snapshot;
+        return Task.CompletedTask;
+    }
+
     public Task AddOutboxAsync(OutboxMessage message, CancellationToken ct = default)
     {
         _outbox.Enqueue(message);

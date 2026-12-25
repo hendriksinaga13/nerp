@@ -480,6 +480,126 @@ public static class HrEndpoints
                 await AuditAsync(http, p, platform, "hr.lms_enrollment.completed", "TrainingEnrollment", res.Value!.Id.ToString(), res.Value, ct);
                 return Results.Ok(res.Value);
             }));
+
+        // Pillar 12: Talent Management (Skill Matrix, 9-Box Grid, IDP)
+        hr.MapGet("/talent/skills", async (HttpContext http, Guid? employeeId, HrTalentWellnessAnalyticsService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrRead, async p =>
+                Results.Ok(await svc.ListEmployeeSkillsAsync(p.TenantId, employeeId, ct))));
+
+        hr.MapPost("/talent/skills", async (HttpContext http, RecordEmployeeSkillCommand req, HrTalentWellnessAnalyticsService svc, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrTalentManage, async p =>
+            {
+                var res = await svc.RecordEmployeeSkillAsync(p.TenantId, req, p.Username, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "hr.talent_skill.recorded", "EmployeeSkill", res.Value!.Id.ToString(), res.Value, ct);
+                return Results.Created($"/api/v1/hr/talent/skills/{res.Value.Id}", res.Value);
+            }));
+
+        hr.MapGet("/talent/profiles", async (HttpContext http, HrTalentWellnessAnalyticsService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrTalentManage, async p =>
+                Results.Ok(await svc.ListTalentProfilesAsync(p.TenantId, ct))));
+
+        hr.MapPost("/talent/profiles", async (HttpContext http, UpsertTalentProfileCommand req, HrTalentWellnessAnalyticsService svc, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrTalentManage, async p =>
+            {
+                var res = await svc.UpsertTalentProfileAsync(p.TenantId, req, p.Username, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "hr.talent_profile.upserted", "TalentProfile", res.Value!.Id.ToString(), res.Value, ct);
+                return Results.Created($"/api/v1/hr/talent/profiles/{res.Value.Id}", res.Value);
+            }));
+
+        // Pillar 13: Succession Planning
+        hr.MapGet("/succession/plans", async (HttpContext http, HrTalentWellnessAnalyticsService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrSuccessionManage, async p =>
+                Results.Ok(await svc.ListKeyPositionPlansAsync(p.TenantId, ct))));
+
+        hr.MapPost("/succession/plans", async (HttpContext http, CreateKeyPositionPlanCommand req, HrTalentWellnessAnalyticsService svc, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrSuccessionManage, async p =>
+            {
+                var res = await svc.CreateKeyPositionPlanAsync(p.TenantId, req, p.Username, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "hr.succession_plan.created", "KeyPositionPlan", res.Value!.Id.ToString(), res.Value, ct);
+                return Results.Created($"/api/v1/hr/succession/plans/{res.Value.Id}", res.Value);
+            }));
+
+        hr.MapGet("/succession/candidates", async (HttpContext http, Guid? keyPositionPlanId, HrTalentWellnessAnalyticsService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrSuccessionManage, async p =>
+                Results.Ok(await svc.ListSuccessionCandidatesAsync(p.TenantId, keyPositionPlanId, ct))));
+
+        hr.MapPost("/succession/candidates", async (HttpContext http, AddSuccessionCandidateCommand req, HrTalentWellnessAnalyticsService svc, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrSuccessionManage, async p =>
+            {
+                var res = await svc.AddSuccessionCandidateAsync(p.TenantId, req, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "hr.succession_candidate.added", "SuccessionCandidate", res.Value!.Id.ToString(), res.Value, ct);
+                return Results.Created($"/api/v1/hr/succession/candidates/{res.Value.Id}", res.Value);
+            }));
+
+        // Pillar 14: Employee Wellness (Programs, MCU, Strictly Anonymous Pulse & Overtime Fatigue Alerts)
+        hr.MapGet("/wellness/programs", async (HttpContext http, HrTalentWellnessAnalyticsService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrRead, async p =>
+                Results.Ok(await svc.ListWellnessProgramsAsync(p.TenantId, ct))));
+
+        hr.MapPost("/wellness/programs", async (HttpContext http, CreateWellnessProgramCommand req, HrTalentWellnessAnalyticsService svc, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrWellnessManage, async p =>
+            {
+                var res = await svc.CreateWellnessProgramAsync(p.TenantId, req, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "hr.wellness_program.created", "WellnessProgram", res.Value!.Id.ToString(), res.Value, ct);
+                return Results.Created($"/api/v1/hr/wellness/programs/{res.Value.Id}", res.Value);
+            }));
+
+        hr.MapGet("/wellness/checkups", async (HttpContext http, Guid? employeeId, HrTalentWellnessAnalyticsService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrWellnessManage, async p =>
+                Results.Ok(await svc.ListWellnessCheckupsAsync(p.TenantId, employeeId, ct))));
+
+        hr.MapPost("/wellness/checkups", async (HttpContext http, RecordWellnessCheckupCommand req, HrTalentWellnessAnalyticsService svc, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrWellnessManage, async p =>
+            {
+                var res = await svc.RecordWellnessCheckupAsync(p.TenantId, req, p.Username, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "hr.wellness_checkup.recorded", "WellnessCheckup", res.Value!.Id.ToString(), res.Value, ct);
+                return Results.Created($"/api/v1/hr/wellness/checkups/{res.Value.Id}", res.Value);
+            }));
+
+        hr.MapGet("/wellness/pulse", async (HttpContext http, string? surveyPeriod, HrTalentWellnessAnalyticsService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrWellnessManage, async p =>
+                Results.Ok(await svc.ListWellnessPulseResponsesAsync(p.TenantId, surveyPeriod, ct))));
+
+        hr.MapPost("/wellness/pulse", async (HttpContext http, SubmitAnonymousPulseCommand req, HrTalentWellnessAnalyticsService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrRead, async p =>
+            {
+                // Intentionally does NOT log employee/user identity into audit logs to preserve strict pulse anonymity
+                var res = await svc.SubmitAnonymousPulseAsync(p.TenantId, req, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                return Results.Created($"/api/v1/hr/wellness/pulse/{res.Value!.Id}", res.Value);
+            }));
+
+        hr.MapGet("/wellness/fatigue-alerts", async (HttpContext http, int year, int month, decimal? thresholdHours, HrTalentWellnessAnalyticsService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrWellnessManage, async p =>
+                Results.Ok(await svc.GetOvertimeFatigueAlertsAsync(p.TenantId, year, month, thresholdHours ?? 40m, ct))));
+
+        // Pillar 15: HR Analytics & Compliance (Governed SHA-256 Snapshot & Safe Statutory CSV)
+        hr.MapGet("/analytics/snapshots", async (HttpContext http, string? periodCode, HrTalentWellnessAnalyticsService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrAnalyticsRead, async p =>
+                Results.Ok(await svc.ListAnalyticsSnapshotsAsync(p.TenantId, periodCode, ct))));
+
+        hr.MapPost("/analytics/snapshots", async (HttpContext http, GenerateHrAnalyticsSnapshotCommand req, HrTalentWellnessAnalyticsService svc, PlatformService platform, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrAnalyticsRead, async p =>
+            {
+                var res = await svc.GenerateAnalyticsSnapshotAsync(p.TenantId, req, p.Username, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                await AuditAsync(http, p, platform, "hr.analytics_snapshot.generated", "HrAnalyticsSnapshot", res.Value!.Id.ToString(), res.Value, ct);
+                return Results.Created($"/api/v1/hr/analytics/snapshots/{res.Value.Id}", res.Value);
+            }));
+
+        hr.MapGet("/analytics/statutory-csv/{payrollRunId:guid}", async (HttpContext http, Guid payrollRunId, HrTalentWellnessAnalyticsService svc, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.HrAnalyticsRead, async p =>
+            {
+                var res = await svc.ExportStatutoryPayrollCsvAsync(p.TenantId, payrollRunId, ct);
+                if (!res.IsSuccess) return MapError(http, res.Error!.Code, res.Error.Message);
+                return Results.Text(res.Value!, "text/csv; charset=utf-8");
+            }));
     }
 
     private static async Task<IResult> WithAuthAsync(HttpContext http, string permission, Func<AuthenticatedPrincipal, Task<IResult>> action)
