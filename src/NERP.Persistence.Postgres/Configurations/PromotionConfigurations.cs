@@ -74,7 +74,7 @@ public sealed class PromotionVersionConfiguration : IEntityTypeConfiguration<Pro
     }
 }
 
-public sealed class PromotionRuleConfiguration : IEntityTypeConfiguration<PromotionRuleRecord>
+public sealed class PromoEngineRuleConfiguration : IEntityTypeConfiguration<PromotionRuleRecord>
 {
     public void Configure(EntityTypeBuilder<PromotionRuleRecord> b)
     {
