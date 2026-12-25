@@ -172,6 +172,7 @@ public static class Program
         await RunAsyncCheck("CUST-003: Wave CUST-3 Change Request SoD (403 Self-Approval), Duplicate Detection Scoring (100/85), Transaction-Safe Merge (Archive + Snapshot) & Controlled Batch Import", CheckWaveCust3ChangeRequestSodDuplicateMergeImportAsync);
         await RunAsyncCheck("CUST-004: Wave CUST-5 SFA Android Assigned-Subset Provisioning (Zero Unassigned/Archived Leak + SHA-256 Manifest) & Offline Change Proposal", CheckWaveCust5SfaSubsetProvisionAndProposalAsync);
         await RunAsyncCheck("DESK-021: Wave CUST-4 Desktop WPF MasterDataView Customer MDM (Zero-GUID, 100% DynamicResource & Live Classifications/Search/Duplicate API)", CheckWaveCust4DesktopCustomerMdmViewAsync);
+        RunCheck("PROD-000: Wave PROD-0 Product MDM V3 (NERP-MDM-PRODUCT-V3) 19-Table Skill MD, ERD, PRD-DEC-01..06, Rule, ADR-030 & Audit Gate", CheckProductMdmGovernanceAndErd);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -7116,6 +7117,38 @@ public static class Program
         AssertTrue(await tab.SearchCustomersV3Async() && tab.Customers.Count == 1, "DESK-021 SearchCustomersV3Async failed.");
         tab.NewCustomerName = "Toko Desktop MDM";
         AssertTrue(await tab.CheckCustomerDuplicatesAsync() && tab.DuplicateCandidates.Count >= 1, "DESK-021 CheckCustomerDuplicatesAsync failed.");
+    }
+
+    private static void CheckProductMdmGovernanceAndErd()
+    {
+        var repoRoot = FindRepoRoot();
+        var skillPath = Path.Combine(repoRoot, ".agents", "skills", "nerp-product-mdm-standards", "SKILL.md");
+        var erdRefPath = Path.Combine(repoRoot, ".agents", "skills", "nerp-product-mdm-standards", "references", "product-mdm-19-table-erd-and-dictionary.md");
+        var decRefPath = Path.Combine(repoRoot, ".agents", "skills", "nerp-product-mdm-standards", "references", "product-mdm-decision-register-and-rules.md");
+        var rulePath = Path.Combine(repoRoot, ".agents", "rules", "nerp-product-mdm.md");
+        var archErdPath = Path.Combine(repoRoot, "docs", "architecture", "PRODUCT_MDM_ERD.md");
+        var adrPath = Path.Combine(repoRoot, "docs", "adr", "ADR-030-product-master-data-v3-relational-mdm.md");
+        var auditScriptPath = Path.Combine(repoRoot, ".agents", "skills", "nerp-enterprise-v3-application-audit", "scripts", "run-nerp-audit.sh");
+
+        foreach (var path in new[] { skillPath, erdRefPath, decRefPath, rulePath, archErdPath, adrPath })
+            AssertTrue(File.Exists(path), $"PROD-000 missing mandatory Product MDM governance doc: {path}");
+
+        var skill = File.ReadAllText(skillPath);
+        AssertTrue(skill.Contains("ADR-030", StringComparison.Ordinal)
+                   && skill.Contains("NERP-MDM-PRODUCT-V3", StringComparison.Ordinal)
+                   && skill.Contains("MDM_UOM_CYCLE", StringComparison.Ordinal)
+                   && skill.Contains("MDM_TRACKING_LOCKED", StringComparison.Ordinal)
+                   && skill.Contains("FORCE ROW LEVEL SECURITY", StringComparison.Ordinal),
+            "nerp-product-mdm-standards SKILL.md missing core ADR-030/UOM/Tracking/RLS invariants.");
+
+        var decDoc = File.ReadAllText(decRefPath);
+        for (var i = 1; i <= 6; i++)
+            AssertTrue(decDoc.Contains($"PRD-DEC-{i:D2}", StringComparison.Ordinal), $"Missing PRD-DEC-{i:D2} in decision register.");
+
+        var auditScript = File.ReadAllText(auditScriptPath);
+        AssertTrue(auditScript.Contains("nerp-product-mdm-standards/SKILL.md", StringComparison.Ordinal)
+                   && auditScript.Contains(".agents/rules/nerp-product-mdm.md", StringComparison.Ordinal),
+            "run-nerp-audit.sh must enforce presence of Product MDM Skill MD and workspace rule.");
     }
 
     private static void RunCheck(string name, Action action)
