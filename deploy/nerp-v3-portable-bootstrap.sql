@@ -1,7 +1,7 @@
 -- =============================================================================
 -- NERP Enterprise V3 — 100% Portable, Idempotent PostgreSQL 16 Bootstrap SQL
 -- =============================================================================
--- Vendor-neutral standard PostgreSQL 16 DDL (13 Schemas, 29 Migrations, ZERO vendor lock-in):
+-- Vendor-neutral standard PostgreSQL 16 DDL (14 Schemas, 32 Migrations, ZERO vendor lock-in):
 --   Works identically on Supabase, AWS RDS, Neon, Railway, Render, VPS Linux,
 --   Docker, and Windows PostgreSQL — and is safe to re-run idempotently.
 --
@@ -12,8 +12,8 @@
 -- After running this schema file, create your least-privilege runtime role
 -- (NOSUPERUSER NOBYPASSRLS) with your own strong password:
 --   CREATE ROLE nerp_app LOGIN PASSWORD '<STRONG_PASSWORD>' NOSUPERUSER NOBYPASSRLS;
---   GRANT USAGE ON SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi, hr TO nerp_app;
---   GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi, hr TO nerp_app;
+--   GRANT USAGE ON SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi, hr, pricing TO nerp_app;
+--   GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA platform, iam, masterdata, inventory, procurement, sales, finance, wms, distribution, sfa, compliance_promo, integrations_bi, hr, pricing TO nerp_app;
 --   REVOKE UPDATE, DELETE ON platform.audit_logs, inventory.stock_ledger_entries, finance.journal_entries, finance.journal_lines, hr.payroll_items FROM nerp_app;
 -- =============================================================================
 
@@ -4392,6 +4392,295 @@ BEGIN
         EXECUTE format('DROP POLICY IF EXISTS rls_masterdata_%I_tenant ON masterdata.%I;', tbl, tbl);
         EXECUTE format(
             'CREATE POLICY rls_masterdata_%I_tenant ON masterdata.%I USING (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid);',
+            tbl, tbl
+        );
+    END LOOP;
+END $$;
+
+
+-- -----------------------------------------------------------------------------
+-- Source: src/NERP.Modules.Pricing/Persistence/Migrations/001_pricing_price_lists_versions_lines_assignments_rls.sql
+-- -----------------------------------------------------------------------------
+-- NERP Enterprise V3 — Wave PE-1 (NERP-PRICING-ENGINE-V3 / ADR-031):
+-- Dedicated Schema pricing (14th Schema) — Price Lists, Immutable Published Versions, Lines, Assignments & Contract Prices
+-- 100% Idempotent PostgreSQL 16 DDL with Composite Tenant FKs, Semi-Open [from, to) & Universal FORCE RLS
+
+CREATE SCHEMA IF NOT EXISTS pricing;
+
+CREATE TABLE IF NOT EXISTS pricing.price_lists (
+    id               UUID PRIMARY KEY,
+    tenant_id        UUID NOT NULL,
+    legal_entity_id  UUID NOT NULL,
+    code             VARCHAR(64) NOT NULL,
+    name             VARCHAR(180) NOT NULL,
+    currency_code    CHAR(3) NOT NULL DEFAULT 'IDR',
+    is_tax_inclusive BOOLEAN NOT NULL DEFAULT FALSE,
+    status           VARCHAR(20) NOT NULL DEFAULT 'Draft',
+    effective_from   TIMESTAMPTZ NOT NULL,
+    effective_to     TIMESTAMPTZ,
+    version          BIGINT NOT NULL DEFAULT 0,
+    created_at_utc   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by       VARCHAR(128) NOT NULL,
+    updated_at_utc   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_by       VARCHAR(128) NOT NULL,
+    CONSTRAINT uq_prc_pl_tid_id UNIQUE (tenant_id, id),
+    CONSTRAINT uq_prc_pl_code UNIQUE (tenant_id, code),
+    CONSTRAINT ck_prc_pl_dates CHECK (effective_to IS NULL OR effective_to > effective_from)
+);
+
+CREATE TABLE IF NOT EXISTS pricing.price_list_versions (
+    id               UUID PRIMARY KEY,
+    tenant_id        UUID NOT NULL,
+    price_list_id    UUID NOT NULL,
+    version_no       INT NOT NULL CHECK (version_no >= 1),
+    status           VARCHAR(20) NOT NULL DEFAULT 'Draft',
+    published_at_utc TIMESTAMPTZ,
+    published_by     VARCHAR(128),
+    content_hash     CHAR(64),
+    created_at_utc   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by       VARCHAR(128) NOT NULL,
+    CONSTRAINT uq_prc_plv_tid_id UNIQUE (tenant_id, id),
+    CONSTRAINT uq_prc_plv_no UNIQUE (tenant_id, price_list_id, version_no),
+    FOREIGN KEY (tenant_id, price_list_id) REFERENCES pricing.price_lists(tenant_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS pricing.price_list_lines (
+    id          UUID PRIMARY KEY,
+    tenant_id   UUID NOT NULL,
+    version_id  UUID NOT NULL,
+    product_id  UUID NOT NULL,
+    uom_id      UUID NOT NULL,
+    unit_price  NUMERIC(18,4) NOT NULL CHECK (unit_price > 0),
+    min_qty     NUMERIC(18,6) NOT NULL DEFAULT 1 CHECK (min_qty >= 0),
+    max_qty     NUMERIC(18,6) CHECK (max_qty IS NULL OR max_qty >= min_qty),
+    line_status VARCHAR(20) NOT NULL DEFAULT 'Active',
+    FOREIGN KEY (tenant_id, version_id) REFERENCES pricing.price_list_versions(tenant_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS pricing.price_assignments (
+    id             UUID PRIMARY KEY,
+    tenant_id      UUID NOT NULL,
+    price_list_id  UUID NOT NULL,
+    scope_type     VARCHAR(32) NOT NULL,
+    scope_id       UUID,
+    priority       INT NOT NULL DEFAULT 10,
+    effective_from TIMESTAMPTZ NOT NULL,
+    effective_to   TIMESTAMPTZ,
+    status         VARCHAR(20) NOT NULL DEFAULT 'Active',
+    CONSTRAINT ck_prc_assign_dates CHECK (effective_to IS NULL OR effective_to > effective_from),
+    FOREIGN KEY (tenant_id, price_list_id) REFERENCES pricing.price_lists(tenant_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS pricing.customer_contract_prices (
+    id             UUID PRIMARY KEY,
+    tenant_id      UUID NOT NULL,
+    contract_id    UUID NOT NULL,
+    customer_id    UUID NOT NULL,
+    product_id     UUID NOT NULL,
+    uom_id         UUID NOT NULL,
+    currency_code  CHAR(3) NOT NULL DEFAULT 'IDR',
+    unit_price     NUMERIC(18,4) NOT NULL CHECK (unit_price > 0),
+    effective_from TIMESTAMPTZ NOT NULL,
+    effective_to   TIMESTAMPTZ,
+    status         VARCHAR(20) NOT NULL DEFAULT 'Active',
+    created_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by     VARCHAR(128) NOT NULL,
+    CONSTRAINT ck_prc_contract_dates CHECK (effective_to IS NULL OR effective_to > effective_from)
+);
+
+CREATE INDEX IF NOT EXISTS idx_prc_pl_lines_lookup ON pricing.price_list_lines (tenant_id, version_id, product_id, uom_id);
+CREATE INDEX IF NOT EXISTS idx_prc_assign_lookup ON pricing.price_assignments (tenant_id, scope_type, scope_id, status);
+CREATE INDEX IF NOT EXISTS idx_prc_contract_lookup ON pricing.customer_contract_prices (tenant_id, customer_id, product_id, status);
+
+DO $$
+DECLARE
+    tbl TEXT;
+BEGIN
+    FOREACH tbl IN ARRAY ARRAY[
+        'price_lists', 'price_list_versions', 'price_list_lines',
+        'price_assignments', 'customer_contract_prices'
+    ]
+    LOOP
+        EXECUTE format('ALTER TABLE pricing.%I ENABLE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('ALTER TABLE pricing.%I FORCE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('DROP POLICY IF EXISTS rls_pricing_%I_tenant ON pricing.%I;', tbl, tbl);
+        EXECUTE format(
+            'CREATE POLICY rls_pricing_%I_tenant ON pricing.%I USING (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid);',
+            tbl, tbl
+        );
+    END LOOP;
+END $$;
+
+
+-- -----------------------------------------------------------------------------
+-- Source: src/NERP.Modules.Pricing/Persistence/Migrations/002_pricing_policies_rounding_publications_rls.sql
+-- -----------------------------------------------------------------------------
+-- NERP Enterprise V3 — Wave PE-2/PE-3 (NERP-PRICING-ENGINE-V3 / ADR-031):
+-- Pricing Policies, Rules, Rounding Policies & Immutable Publications
+-- 100% Idempotent PostgreSQL 16 DDL with Composite Tenant FKs & Universal FORCE RLS
+
+CREATE TABLE IF NOT EXISTS pricing.pricing_policies (
+    id               UUID PRIMARY KEY,
+    tenant_id        UUID NOT NULL,
+    code             VARCHAR(64) NOT NULL,
+    name             VARCHAR(180) NOT NULL,
+    version_no       INT NOT NULL DEFAULT 1 CHECK (version_no >= 1),
+    status           VARCHAR(20) NOT NULL DEFAULT 'Draft',
+    effective_from   TIMESTAMPTZ NOT NULL,
+    effective_to     TIMESTAMPTZ,
+    published_at_utc TIMESTAMPTZ,
+    published_by     VARCHAR(128),
+    CONSTRAINT uq_prc_pol_tid_id UNIQUE (tenant_id, id),
+    CONSTRAINT uq_prc_pol_code_ver UNIQUE (tenant_id, code, version_no),
+    CONSTRAINT ck_prc_pol_dates CHECK (effective_to IS NULL OR effective_to > effective_from)
+);
+
+CREATE TABLE IF NOT EXISTS pricing.pricing_policy_rules (
+    id             UUID PRIMARY KEY,
+    tenant_id      UUID NOT NULL,
+    policy_id      UUID NOT NULL,
+    rule_code      VARCHAR(64) NOT NULL,
+    priority       INT NOT NULL DEFAULT 10,
+    condition_type VARCHAR(40) NOT NULL,
+    action_type    VARCHAR(40) NOT NULL,
+    config_json    JSONB NOT NULL DEFAULT '{}'::jsonb,
+    FOREIGN KEY (tenant_id, policy_id) REFERENCES pricing.pricing_policies(tenant_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS pricing.rounding_policies (
+    id            UUID PRIMARY KEY,
+    tenant_id     UUID NOT NULL,
+    currency_code CHAR(3) NOT NULL DEFAULT 'IDR',
+    scale         INT NOT NULL DEFAULT 0 CHECK (scale >= 0 AND scale <= 6),
+    rounding_mode VARCHAR(32) NOT NULL DEFAULT 'AwayFromZero',
+    scope         VARCHAR(32) NOT NULL DEFAULT 'LINE',
+    is_active     BOOLEAN NOT NULL DEFAULT TRUE,
+    CONSTRAINT uq_prc_round_curr_scope UNIQUE (tenant_id, currency_code, scope)
+);
+
+CREATE TABLE IF NOT EXISTS pricing.pricing_publications (
+    id               UUID PRIMARY KEY,
+    tenant_id        UUID NOT NULL,
+    aggregate_type   VARCHAR(40) NOT NULL,
+    aggregate_id     UUID NOT NULL,
+    version_id       UUID NOT NULL,
+    content_hash     CHAR(64) NOT NULL,
+    published_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    actor_id         VARCHAR(128) NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_prc_pub_lookup ON pricing.pricing_publications (tenant_id, aggregate_type, aggregate_id, published_at_utc DESC);
+
+DO $$
+DECLARE
+    tbl TEXT;
+BEGIN
+    FOREACH tbl IN ARRAY ARRAY[
+        'pricing_policies', 'pricing_policy_rules',
+        'rounding_policies', 'pricing_publications'
+    ]
+    LOOP
+        EXECUTE format('ALTER TABLE pricing.%I ENABLE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('ALTER TABLE pricing.%I FORCE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('DROP POLICY IF EXISTS rls_pricing_%I_tenant ON pricing.%I;', tbl, tbl);
+        EXECUTE format(
+            'CREATE POLICY rls_pricing_%I_tenant ON pricing.%I USING (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid);',
+            tbl, tbl
+        );
+    END LOOP;
+END $$;
+
+
+-- -----------------------------------------------------------------------------
+-- Source: src/NERP.Modules.Pricing/Persistence/Migrations/003_pricing_evaluations_candidates_offline_packages_rls.sql
+-- -----------------------------------------------------------------------------
+-- NERP Enterprise V3 — Wave PE-4/PE-5 (NERP-PRICING-ENGINE-V3 / ADR-031):
+-- Evaluation Audit Trace, Candidate Decisions, Signed Offline Rule Packages & Compatibility
+-- 100% Idempotent PostgreSQL 16 DDL with Composite Tenant FKs & Universal FORCE RLS
+
+CREATE TABLE IF NOT EXISTS pricing.pricing_evaluations (
+    id               UUID PRIMARY KEY,
+    tenant_id        UUID NOT NULL,
+    context_hash     CHAR(64) NOT NULL,
+    policy_version_id UUID,
+    result_status    VARCHAR(32) NOT NULL,
+    error_code       VARCHAR(64),
+    currency_code    CHAR(3) NOT NULL DEFAULT 'IDR',
+    unit_price       NUMERIC(18,4),
+    net_amount       NUMERIC(18,4),
+    correlation_id   VARCHAR(128),
+    evaluated_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    evaluated_by     VARCHAR(128) NOT NULL,
+    CONSTRAINT uq_prc_eval_tid_id UNIQUE (tenant_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS pricing.pricing_evaluation_candidates (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL,
+    evaluation_id   UUID NOT NULL,
+    source_type     VARCHAR(32) NOT NULL,
+    source_id       UUID NOT NULL,
+    candidate_price NUMERIC(18,4) NOT NULL,
+    priority        INT NOT NULL,
+    decision        VARCHAR(20) NOT NULL,
+    reason_code     VARCHAR(64) NOT NULL,
+    FOREIGN KEY (tenant_id, evaluation_id) REFERENCES pricing.pricing_evaluations(tenant_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS pricing.offline_rule_packages (
+    id             UUID PRIMARY KEY,
+    tenant_id      UUID NOT NULL,
+    version        VARCHAR(40) NOT NULL,
+    schema_version VARCHAR(20) NOT NULL DEFAULT '3.4',
+    valid_from_utc TIMESTAMPTZ NOT NULL,
+    valid_to_utc   TIMESTAMPTZ NOT NULL,
+    content_hash   CHAR(64) NOT NULL,
+    signature_ref  VARCHAR(128) NOT NULL,
+    payload_json   JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    created_by     VARCHAR(128) NOT NULL,
+    CONSTRAINT uq_prc_offpkg_tid_id UNIQUE (tenant_id, id),
+    CONSTRAINT ck_prc_offpkg_dates CHECK (valid_to_utc > valid_from_utc)
+);
+
+CREATE TABLE IF NOT EXISTS pricing.offline_package_assignments (
+    id              UUID PRIMARY KEY,
+    tenant_id       UUID NOT NULL,
+    package_id      UUID NOT NULL,
+    scope_type      VARCHAR(32) NOT NULL,
+    scope_id        UUID NOT NULL,
+    assigned_at_utc TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    assigned_by     VARCHAR(128) NOT NULL,
+    FOREIGN KEY (tenant_id, package_id) REFERENCES pricing.offline_rule_packages(tenant_id, id)
+);
+
+CREATE TABLE IF NOT EXISTS pricing.pricing_rule_compatibility (
+    id                UUID PRIMARY KEY,
+    tenant_id         UUID NOT NULL,
+    rule_type         VARCHAR(40) NOT NULL,
+    rule_version      VARCHAR(20) NOT NULL DEFAULT '1.0',
+    offline_supported BOOLEAN NOT NULL DEFAULT TRUE,
+    limitation_code   VARCHAR(64),
+    CONSTRAINT uq_prc_compat UNIQUE (tenant_id, rule_type, rule_version)
+);
+
+CREATE INDEX IF NOT EXISTS idx_prc_eval_lookup ON pricing.pricing_evaluations (tenant_id, evaluated_at_utc DESC);
+CREATE INDEX IF NOT EXISTS idx_prc_eval_cand ON pricing.pricing_evaluation_candidates (tenant_id, evaluation_id);
+
+DO $$
+DECLARE
+    tbl TEXT;
+BEGIN
+    FOREACH tbl IN ARRAY ARRAY[
+        'pricing_evaluations', 'pricing_evaluation_candidates',
+        'offline_rule_packages', 'offline_package_assignments', 'pricing_rule_compatibility'
+    ]
+    LOOP
+        EXECUTE format('ALTER TABLE pricing.%I ENABLE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('ALTER TABLE pricing.%I FORCE ROW LEVEL SECURITY;', tbl);
+        EXECUTE format('DROP POLICY IF EXISTS rls_pricing_%I_tenant ON pricing.%I;', tbl, tbl);
+        EXECUTE format(
+            'CREATE POLICY rls_pricing_%I_tenant ON pricing.%I USING (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid) WITH CHECK (tenant_id = NULLIF(current_setting(''app.current_tenant_id'', true), '''')::uuid);',
             tbl, tbl
         );
     END LOOP;

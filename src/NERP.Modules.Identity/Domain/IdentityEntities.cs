@@ -101,6 +101,16 @@ public static class PermissionCodes
     public const string MdmProductExport = "mdm:product:export";
     public const string MdmProductManageUom = "mdm:product:manage_uom";
     public const string MdmProductManageTracking = "mdm:product:manage_tracking";
+    public const string PricingRead = "pricing:read";
+    public const string PricingWrite = "pricing:write";
+    public const string PricingPublish = "pricing:publish";
+    public const string PricingRetire = "pricing:retire";
+    public const string PricingEvaluate = "pricing:evaluate";
+    public const string PricingSimulate = "pricing:simulate";
+    public const string PricingContractRead = "pricing:contract:read";
+    public const string PricingOverrideRequest = "pricing:override:request";
+    public const string PricingOverrideApprove = "pricing:override:approve";
+    public const string PricingOfflineManage = "pricing:offline:manage";
 
     public static readonly IReadOnlyList<string> TenantAdminDefaults =
     [
@@ -197,7 +207,17 @@ public static class PermissionCodes
         MdmProductImport,
         MdmProductExport,
         MdmProductManageUom,
-        MdmProductManageTracking
+        MdmProductManageTracking,
+        PricingRead,
+        PricingWrite,
+        PricingPublish,
+        PricingRetire,
+        PricingEvaluate,
+        PricingSimulate,
+        PricingContractRead,
+        PricingOverrideRequest,
+        PricingOverrideApprove,
+        PricingOfflineManage
     ];
 }
 

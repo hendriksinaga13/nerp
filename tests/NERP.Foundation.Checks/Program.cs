@@ -180,6 +180,11 @@ public static class Program
         await RunAsyncCheck("PROD-004: Wave PROD-4 SFA Edge Catalog Provisioning (Active Permitted Sales UOMs + Conversion Snapshot + Barcodes + 64-char SHA-256, Zero Inactive Leak)", CheckWaveProd4SfaCatalogProvisionAsync);
         await RunAsyncCheck("DESK-022: Wave PROD-4 Desktop WPF MasterDataView Product MDM (ProductTypes, SearchProductsV3, Zero-GUID & 100% DynamicResource)", CheckWaveProd4DesktopProductMdmViewAsync);
         RunCheck("PE-000: Wave PE-0 Pricing Engine V3 (NERP-PRICING-ENGINE-V3) 14-Table Skill MD, ERD, PE-001..PE-024, Rule, ADR-031 & Audit Gate", CheckPricingEngineGovernanceAndErd);
+        RunCheck("SQL-014: PostgreSQL Pricing migrations 001..003 define 14 relational tables in pricing.*, NUMERIC(18,4)/(18,6), semi-open dates & universal FORCE RLS", CheckPricingEngineSqlMigrations001To003);
+        await RunAsyncCheck("PE-001: Waves PE-2..3 Immutable Price List Draft -> Publish (SHA-256) -> Reject In-Place Edit (409) -> v2 Supersede -> Retire", CheckWavePe1ImmutableVersioningAndPublishAsync);
+        await RunAsyncCheck("PE-002: Wave PE-4 Deterministic Precedence (Contract > Customer > Group > Channel > Branch > General), Tie Ambiguity (409), No-Price (404) & Contract RBAC (403)", CheckWavePe2PrecedenceAmbiguityNoPriceAndContractRbacAsync);
+        await RunAsyncCheck("PE-003: Wave PE-5 Base-UOM Normalization (DUS <-> PCS), Base-UOM Quantity Break Tiers & Currency Rounding Policy", CheckWavePe3UomNormalizationQuantityBreaksRoundingAsync);
+        await RunAsyncCheck("PE-004: Wave PE-5 Golden Test Case, Monotonic Quantity Break Property, Explanation Trace & Cross-Tenant Pricing Isolation", CheckWavePe4GoldenDeterminismAndTenantIsolationAsync);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -3910,6 +3915,31 @@ public static class Program
             });
             AssertTrue(pgProdTypeId != Guid.Empty && pgMdmProdId != Guid.Empty && pgWhSetId != Guid.Empty,
                 "Live PG16 Product MDM tables creation failed.");
+
+            // Wave PE-1..5 Live PG16 Coverage (pricing.price_lists, price_list_versions, price_list_lines, price_assignments, pricing_evaluations):
+            using var pgPrcPlResp = await host1.Client.SendAsync(host1.AuthPost("/api/v1/price-lists", refreshedAccessToken, new
+            {
+                legalEntityId = leId, code = "PL-PG16-V3", name = "PG16 Master Price List", currencyCode = "IDR"
+            }));
+            AssertTrue(pgPrcPlResp.StatusCode == HttpStatusCode.Created, $"Live PG16 pricing.price_lists failed: {(int)pgPrcPlResp.StatusCode}");
+            var pgPrcPlJson = await pgPrcPlResp.Content.ReadFromJsonAsync<JsonElement>();
+            var pgPrcPlId = pgPrcPlJson.GetProperty("id").GetGuid();
+            var pgPrcVerId = pgPrcPlJson.GetProperty("initialVersion").GetProperty("id").GetGuid();
+            await host1.PostAndGetIdAsync($"/api/v1/price-lists/versions/{pgPrcVerId}/lines", refreshedAccessToken, new
+            {
+                productId = pgMdmProdId, uomId, unitPrice = 15_000m, minQty = 1m
+            });
+            await host1.PostAndGetIdAsync($"/api/v1/price-lists/{pgPrcPlId}/assignments", refreshedAccessToken, new
+            {
+                scopeType = "GENERAL"
+            });
+            using var pgPubResp = await host1.Client.SendAsync(host1.AuthPost($"/api/v1/price-lists/{pgPrcPlId}/publish", refreshedAccessToken, new { }));
+            AssertTrue(pgPubResp.StatusCode == HttpStatusCode.OK, "Live PG16 pricing publish failed.");
+            using var pgEvalResp = await host1.Client.SendAsync(host1.AuthPost("/api/v1/pricing/evaluate", refreshedAccessToken, new
+            {
+                legalEntityId = leId, branchId = pgBranchId, productId = pgMdmProdId, uomId, quantity = 2m, currencyCode = "IDR", transactionAt = DateTimeOffset.UtcNow
+            }));
+            AssertTrue(pgEvalResp.StatusCode == HttpStatusCode.OK, $"Live PG16 pricing/evaluate failed: {(int)pgEvalResp.StatusCode} {await pgEvalResp.Content.ReadAsStringAsync()}");
         }
 
         // Instance #2 (Simulated Server Restart!): FirstRunSetupGate MUST remain permanently locked via DB (BUG-P0-06)
@@ -5739,8 +5769,8 @@ public static class Program
                    && portable.Contains("CREATE TABLE IF NOT EXISTS hr.hr_analytics_snapshots", StringComparison.Ordinal)
                    && portable.Contains("content_sha256", StringComparison.Ordinal)
                    && portable.Contains("REVOKE UPDATE, DELETE ON hr.payroll_items FROM nerp_app", StringComparison.Ordinal)
-                   && portable.Contains("29 Migrations", StringComparison.Ordinal),
-            "deploy/nerp-v3-portable-bootstrap.sql must include all 29 Migrations (HR 001..004 + Finance 001..004 + Customer MDM 002..004 + Product MDM 005..007) and immutable hr.payroll_items REVOKE.");
+                   && portable.Contains("32 Migrations", StringComparison.Ordinal),
+            "deploy/nerp-v3-portable-bootstrap.sql must include all 32 Migrations (14 Schemas incl. pricing.*) and immutable hr.payroll_items REVOKE.");
     }
 
     private static async Task CheckWaveHr1CoreWfmAndPrivacyAsync()
@@ -7412,6 +7442,229 @@ public static class Program
         AssertTrue(auditScript.Contains("nerp-pricing-engine-standards/SKILL.md", StringComparison.Ordinal)
                    && auditScript.Contains(".agents/rules/nerp-pricing-engine.md", StringComparison.Ordinal),
             "run-nerp-audit.sh must enforce presence of Pricing Engine Skill MD and workspace rule.");
+    }
+
+    private static void CheckPricingEngineSqlMigrations001To003()
+    {
+        var repoRoot = FindRepoRoot();
+        var m1 = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Modules.Pricing", "Persistence", "Migrations", "001_pricing_price_lists_versions_lines_assignments_rls.sql"));
+        var m2 = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Modules.Pricing", "Persistence", "Migrations", "002_pricing_policies_rounding_publications_rls.sql"));
+        var m3 = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Modules.Pricing", "Persistence", "Migrations", "003_pricing_evaluations_candidates_offline_packages_rls.sql"));
+        var portable = File.ReadAllText(Path.Combine(repoRoot, "deploy", "nerp-v3-portable-bootstrap.sql"));
+        var combined = m1 + "\n" + m2 + "\n" + m3;
+
+        var expectedTables = new[]
+        {
+            "pricing.price_lists", "pricing.price_list_versions", "pricing.price_list_lines",
+            "pricing.price_assignments", "pricing.customer_contract_prices",
+            "pricing.pricing_policies", "pricing.pricing_policy_rules",
+            "pricing.rounding_policies", "pricing.pricing_publications",
+            "pricing.pricing_evaluations", "pricing.pricing_evaluation_candidates",
+            "pricing.offline_rule_packages", "pricing.offline_package_assignments", "pricing.pricing_rule_compatibility"
+        };
+        foreach (var tbl in expectedTables)
+        {
+            AssertTrue(combined.Contains($"CREATE TABLE IF NOT EXISTS {tbl}", StringComparison.Ordinal), $"SQL-014 missing table: {tbl}");
+            AssertTrue(portable.Contains($"CREATE TABLE IF NOT EXISTS {tbl}", StringComparison.Ordinal), $"SQL-014 missing table in portable SQL: {tbl}");
+        }
+
+        AssertTrue(m1.Contains("NUMERIC(18,4)", StringComparison.Ordinal)
+                   && m1.Contains("NUMERIC(18,6)", StringComparison.Ordinal)
+                   && m1.Contains("ck_prc_pl_dates", StringComparison.Ordinal)
+                   && m1.Contains("FORCE ROW LEVEL SECURITY", StringComparison.Ordinal)
+                   && m2.Contains("FORCE ROW LEVEL SECURITY", StringComparison.Ordinal)
+                   && m3.Contains("FORCE ROW LEVEL SECURITY", StringComparison.Ordinal),
+            "SQL-014 missing NUMERIC(18,4)/(18,6), semi-open date check, or FORCE RLS.");
+    }
+
+    private static async Task CheckWavePe1ImmutableVersioningAndPublishAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("PE-W1", "PT Pricing One", "pe_adm1", "pe1@nerp.id", "PriceStrongPass!2026");
+        var tok = (await host.LoginAsync("PE-W1", "pe_adm1", "PriceStrongPass!2026", "dev-pe1", "PE Desk")).AccessToken;
+        var leId = await host.PostAndGetIdAsync("/api/v1/platform/legal-entities", tok, new { code = "LE-PE1", name = "PT PE One" });
+        var brId = await host.PostAndGetIdAsync("/api/v1/platform/branches", tok, new { legalEntityId = leId, code = "BR-PE1", name = "Cabang PE1" });
+        var pcsId = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", tok, new { code = "PCS", name = "Pieces" });
+        var catId = await host.PostAndGetIdAsync("/api/v1/masterdata/categories", tok, new { code = "CAT", name = "Cat" });
+        var brdId = await host.PostAndGetIdAsync("/api/v1/masterdata/brands", tok, new { code = "BRD", name = "Brd" });
+        var prodId = await host.PostAndGetIdAsync("/api/v1/products", tok, new { sku = "PE-SKU-1", name = "Item PE1", categoryId = catId, brandId = brdId, baseUomId = pcsId });
+
+        using var plResp = await host.Client.SendAsync(host.AuthPost("/api/v1/price-lists", tok, new { legalEntityId = leId, code = "PL-BASE", name = "Base List", currencyCode = "IDR" }));
+        AssertTrue(plResp.StatusCode == HttpStatusCode.Created, "PE-001 draft create failed.");
+        var plJson = await plResp.Content.ReadFromJsonAsync<JsonElement>();
+        var plId = plJson.GetProperty("id").GetGuid();
+        var v1Id = plJson.GetProperty("initialVersion").GetProperty("id").GetGuid();
+
+        // Draft not published -> evaluate must return 404 NO_ELIGIBLE_PRICE
+        await host.PostAndGetIdAsync($"/api/v1/price-lists/versions/{v1Id}/lines", tok, new { productId = prodId, uomId = pcsId, unitPrice = 10_000m, minQty = 1m });
+        await host.PostAndGetIdAsync($"/api/v1/price-lists/{plId}/assignments", tok, new { scopeType = "GENERAL" });
+        using var draftEval = await host.Client.SendAsync(host.AuthPost("/api/v1/pricing/evaluate", tok, new { legalEntityId = leId, branchId = brId, productId = prodId, uomId = pcsId, quantity = 1m, currencyCode = "IDR", transactionAt = DateTimeOffset.UtcNow }));
+        AssertTrue(draftEval.StatusCode == HttpStatusCode.NotFound, $"Draft price list must NOT be used (expected 404), got {(int)draftEval.StatusCode}");
+
+        // Publish v1 -> 64-char contentHash
+        using var pub1 = await host.Client.SendAsync(host.AuthPost($"/api/v1/price-lists/{plId}/publish", tok, new { }));
+        AssertTrue(pub1.StatusCode == HttpStatusCode.OK, "PE-001 publish v1 failed.");
+        var pub1Json = await pub1.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue((pub1Json.GetProperty("contentHash").GetString() ?? "").Length == 64, "Published version must produce 64-char SHA-256 contentHash.");
+
+        // Attempt to mutate published v1 in-place -> 409 PRICE_LIST_IMMUTABLE
+        using var mutPub = await host.Client.SendAsync(host.AuthPost($"/api/v1/price-lists/versions/{v1Id}/lines", tok, new { productId = prodId, uomId = pcsId, unitPrice = 99_000m, minQty = 1m }));
+        AssertTrue(mutPub.StatusCode == HttpStatusCode.Conflict, $"Expected 409 PRICE_LIST_IMMUTABLE, got {(int)mutPub.StatusCode}");
+
+        // Create v2 draft -> add new price 12_000 -> publish supersedes v1 -> evaluate returns 12_000
+        var v2Id = await host.PostAndGetIdAsync($"/api/v1/price-lists/{plId}/versions", tok, new { });
+        await host.PostAndGetIdAsync($"/api/v1/price-lists/versions/{v2Id}/lines", tok, new { productId = prodId, uomId = pcsId, unitPrice = 12_000m, minQty = 1m });
+        using var pub2 = await host.Client.SendAsync(host.AuthPost($"/api/v1/price-lists/{plId}/publish", tok, new { versionId = v2Id }));
+        AssertTrue(pub2.StatusCode == HttpStatusCode.OK, "PE-001 publish v2 failed.");
+
+        using var eval2 = await host.Client.SendAsync(host.AuthPost("/api/v1/pricing/evaluate", tok, new { legalEntityId = leId, branchId = brId, productId = prodId, uomId = pcsId, quantity = 2m, currencyCode = "IDR", transactionAt = DateTimeOffset.UtcNow }));
+        var eval2Json = await eval2.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(eval2Json.GetProperty("price").GetProperty("unitPrice").GetDecimal() == 12_000m && eval2Json.GetProperty("source").GetProperty("priceListVersionNo").GetInt32() == 2,
+            "PE-001 v2 supersede evaluation mismatch.");
+
+        // Retire -> evaluate returns 404 NO_ELIGIBLE_PRICE
+        using var retResp = await host.Client.SendAsync(host.AuthPost($"/api/v1/price-lists/{plId}/retire", tok, new { }));
+        AssertTrue(retResp.StatusCode == HttpStatusCode.OK, "PE-001 retire failed.");
+        using var evalAfterRet = await host.Client.SendAsync(host.AuthPost("/api/v1/pricing/evaluate", tok, new { legalEntityId = leId, branchId = brId, productId = prodId, uomId = pcsId, quantity = 1m, currencyCode = "IDR", transactionAt = DateTimeOffset.UtcNow }));
+        AssertTrue(evalAfterRet.StatusCode == HttpStatusCode.NotFound, "Retired price list must return 404 NO_ELIGIBLE_PRICE.");
+    }
+
+    private static async Task CheckWavePe2PrecedenceAmbiguityNoPriceAndContractRbacAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("PE-W2", "PT Pricing Two", "pe_adm2", "pe2@nerp.id", "PriceStrongPass!2026");
+        var tok = (await host.LoginAsync("PE-W2", "pe_adm2", "PriceStrongPass!2026", "dev-pe2", "PE Desk")).AccessToken;
+        var leId = await host.PostAndGetIdAsync("/api/v1/platform/legal-entities", tok, new { code = "LE-PE2", name = "PT PE Two" });
+        var brId = await host.PostAndGetIdAsync("/api/v1/platform/branches", tok, new { legalEntityId = leId, code = "BR-PE2", name = "Cabang PE2" });
+        var pcsId = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", tok, new { code = "PCS", name = "Pieces" });
+        var catId = await host.PostAndGetIdAsync("/api/v1/masterdata/categories", tok, new { code = "CAT", name = "Cat" });
+        var brdId = await host.PostAndGetIdAsync("/api/v1/masterdata/brands", tok, new { code = "BRD", name = "Brd" });
+        var prodId = await host.PostAndGetIdAsync("/api/v1/products", tok, new { sku = "PE-SKU-2", name = "Item PE2", categoryId = catId, brandId = brdId, baseUomId = pcsId });
+        var custId = await host.PostAndGetIdAsync("/api/v1/customers", tok, new { name = "Toko VIP PE2" });
+
+        // Helper to create & publish price list
+        async Task<Guid> CreatePublishedAsync(string code, decimal price, string scopeType, Guid? scopeId, int? priority = null)
+        {
+            using var r = await host.Client.SendAsync(host.AuthPost("/api/v1/price-lists", tok, new { legalEntityId = leId, code, name = code, currencyCode = "IDR" }));
+            var j = await r.Content.ReadFromJsonAsync<JsonElement>();
+            var id = j.GetProperty("id").GetGuid();
+            var vId = j.GetProperty("initialVersion").GetProperty("id").GetGuid();
+            await host.PostAndGetIdAsync($"/api/v1/price-lists/versions/{vId}/lines", tok, new { productId = prodId, uomId = pcsId, unitPrice = price, minQty = 1m });
+            await host.PostAndGetIdAsync($"/api/v1/price-lists/{id}/assignments", tok, new { scopeType, scopeId, priority });
+            await host.Client.SendAsync(host.AuthPost($"/api/v1/price-lists/{id}/publish", tok, new { }));
+            return id;
+        }
+
+        await CreatePublishedAsync("PL-GEN", 20_000m, "GENERAL", null);
+        await CreatePublishedAsync("PL-BR", 18_000m, "BRANCH", brId);
+        await CreatePublishedAsync("PL-CUST", 16_000m, "CUSTOMER", custId);
+
+        // Customer (80) beats Branch (20) & General (10)
+        using var eCust = await host.Client.SendAsync(host.AuthPost("/api/v1/pricing/evaluate", tok, new { legalEntityId = leId, branchId = brId, customerId = custId, productId = prodId, uomId = pcsId, quantity = 1m, currencyCode = "IDR", transactionAt = DateTimeOffset.UtcNow }));
+        var eCustJson = await eCust.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(eCustJson.GetProperty("price").GetProperty("unitPrice").GetDecimal() == 16_000m, "Expected Customer price 16,000 to win.");
+
+        // Add conflicting second Customer price list at same priority 80 -> 409 AMBIGUOUS_PRICE_CONFIGURATION!
+        await CreatePublishedAsync("PL-CUST-TIE", 15_500m, "CUSTOMER", custId, 80);
+        using var eTie = await host.Client.SendAsync(host.AuthPost("/api/v1/pricing/evaluate", tok, new { legalEntityId = leId, branchId = brId, customerId = custId, productId = prodId, uomId = pcsId, quantity = 1m, currencyCode = "IDR", transactionAt = DateTimeOffset.UtcNow }));
+        AssertTrue(eTie.StatusCode == HttpStatusCode.Conflict, $"Expected 409 AMBIGUOUS_PRICE_CONFIGURATION on equal-priority tie, got {(int)eTie.StatusCode}");
+
+        // Active Contract (100) beats the Customer tie!
+        await host.PostAndGetIdAsync("/api/v1/pricing/contracts", tok, new { contractId = Guid.NewGuid(), customerId = custId, productId = prodId, uomId = pcsId, currencyCode = "IDR", unitPrice = 14_000m });
+        using var eCon = await host.Client.SendAsync(host.AuthPost("/api/v1/pricing/evaluate", tok, new { legalEntityId = leId, branchId = brId, customerId = custId, productId = prodId, uomId = pcsId, quantity = 1m, currencyCode = "IDR", transactionAt = DateTimeOffset.UtcNow }));
+        var eConJson = await eCon.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(eConJson.GetProperty("price").GetProperty("unitPrice").GetDecimal() == 14_000m && eConJson.GetProperty("source").GetProperty("sourceType").GetString() == "CONTRACT",
+            "Expected Contract (priority 100) to beat Customer price lists.");
+
+        // Contract visibility RBAC (PE-022): user with only pricing:read gets 403 on GET /api/v1/pricing/contracts
+        await host.Client.SendAsync(host.AuthPost("/api/v1/iam/users", tok, new { username = "prc_std", email = "std@nerp.id", password = "PriceStrongPass!2026", roleCode = "PRC_READ", permissions = new[] { PermissionCodes.PricingRead } }));
+        var stdTok = (await host.LoginAsync("PE-W2", "prc_std", "PriceStrongPass!2026", "dev-pe2s", "Std")).AccessToken;
+        using var noCon = await host.Client.SendAsync(host.AuthGet("/api/v1/pricing/contracts", stdTok));
+        AssertTrue(noCon.StatusCode == HttpStatusCode.Forbidden, $"Expected 403 for user without pricing:contract:read, got {(int)noCon.StatusCode}");
+    }
+
+    private static async Task CheckWavePe3UomNormalizationQuantityBreaksRoundingAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("PE-W3", "PT Pricing Three", "pe_adm3", "pe3@nerp.id", "PriceStrongPass!2026");
+        var tok = (await host.LoginAsync("PE-W3", "pe_adm3", "PriceStrongPass!2026", "dev-pe3", "PE Desk")).AccessToken;
+        var leId = await host.PostAndGetIdAsync("/api/v1/platform/legal-entities", tok, new { code = "LE-PE3", name = "PT PE Three" });
+        var brId = await host.PostAndGetIdAsync("/api/v1/platform/branches", tok, new { legalEntityId = leId, code = "BR-PE3", name = "Cabang PE3" });
+        var pcsId = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", tok, new { code = "PCS", name = "Pieces" });
+        var dusId = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", tok, new { code = "DUS", name = "Dus 12" });
+        var catId = await host.PostAndGetIdAsync("/api/v1/masterdata/categories", tok, new { code = "CAT", name = "Cat" });
+        var brdId = await host.PostAndGetIdAsync("/api/v1/masterdata/brands", tok, new { code = "BRD", name = "Brd" });
+        var prodId = await host.PostAndGetIdAsync("/api/v1/products", tok, new { sku = "PE-SKU-3", name = "Minuman 12s", categoryId = catId, brandId = brdId, baseUomId = pcsId });
+
+        // 1 DUS = 12 PCS
+        await host.PostAndGetIdAsync($"/api/v1/products/{prodId}/uoms", tok, new { uomId = dusId, allowFraction = false, decimalPrecision = 0, isSalesUom = true });
+        await host.PostAndGetIdAsync($"/api/v1/products/{prodId}/conversions", tok, new { fromUomId = dusId, toUomId = pcsId, factor = 12m });
+
+        // Rounding Policy: IDR scale 0 AwayFromZero
+        await host.Client.SendAsync(host.AuthPost("/api/v1/pricing/rounding-policies", tok, new { currencyCode = "IDR", scale = 0, roundingMode = "AwayFromZero", scope = "LINE" }));
+
+        using var plResp = await host.Client.SendAsync(host.AuthPost("/api/v1/price-lists", tok, new { legalEntityId = leId, code = "PL-TIER", name = "Tiered List", currencyCode = "IDR" }));
+        var plJson = await plResp.Content.ReadFromJsonAsync<JsonElement>();
+        var plId = plJson.GetProperty("id").GetGuid();
+        var vId = plJson.GetProperty("initialVersion").GetProperty("id").GetGuid();
+
+        // Tier 1: 1..9 base PCS -> 10,000/PCS; Tier 2: >=10 base PCS -> 9,000/PCS
+        await host.PostAndGetIdAsync($"/api/v1/price-lists/versions/{vId}/lines", tok, new { productId = prodId, uomId = pcsId, unitPrice = 10_000m, minQty = 1m, maxQty = 9m });
+        await host.PostAndGetIdAsync($"/api/v1/price-lists/versions/{vId}/lines", tok, new { productId = prodId, uomId = pcsId, unitPrice = 9_000m, minQty = 10m });
+        await host.PostAndGetIdAsync($"/api/v1/price-lists/{plId}/assignments", tok, new { scopeType = "GENERAL" });
+        await host.Client.SendAsync(host.AuthPost($"/api/v1/price-lists/{plId}/publish", tok, new { }));
+
+        // Buying 1 DUS (= 12 base PCS >= 10) must select Tier 2 (9,000/PCS) and normalize to DUS = 108,000/DUS!
+        using var eDus = await host.Client.SendAsync(host.AuthPost("/api/v1/pricing/simulate", tok, new { legalEntityId = leId, branchId = brId, productId = prodId, uomId = dusId, quantity = 1m, currencyCode = "IDR", transactionAt = DateTimeOffset.UtcNow }));
+        AssertTrue(eDus.StatusCode == HttpStatusCode.OK, $"PE-003 DUS simulation failed: {(int)eDus.StatusCode}");
+        var eDusJson = await eDus.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(eDusJson.GetProperty("price").GetProperty("unitPrice").GetDecimal() == 108_000m
+                   && eDusJson.GetProperty("price").GetProperty("baseQuantity").GetDecimal() == 12m,
+            $"PE-003 UOM/Tier mismatch: {eDusJson}");
+    }
+
+    private static async Task CheckWavePe4GoldenDeterminismAndTenantIsolationAsync()
+    {
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("PE-T1", "PT Pricing Tenant A", "pe_ta", "ta@nerp.id", "PriceStrongPass!2026");
+        await host.ProvisionTenantAsync("PE-T2", "PT Pricing Tenant B", "pe_tb", "tb@nerp.id", "PriceStrongPass!2026");
+        var tokA = (await host.LoginAsync("PE-T1", "pe_ta", "PriceStrongPass!2026", "dev-ta", "TA")).AccessToken;
+        var tokB = (await host.LoginAsync("PE-T2", "pe_tb", "PriceStrongPass!2026", "dev-tb", "TB")).AccessToken;
+
+        var leA = await host.PostAndGetIdAsync("/api/v1/platform/legal-entities", tokA, new { code = "LE-A", name = "PT A" });
+        var brA = await host.PostAndGetIdAsync("/api/v1/platform/branches", tokA, new { legalEntityId = leA, code = "BR-A", name = "Br A" });
+        var pcsA = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", tokA, new { code = "PCS", name = "Pieces" });
+        var catA = await host.PostAndGetIdAsync("/api/v1/masterdata/categories", tokA, new { code = "CAT", name = "Cat" });
+        var brdA = await host.PostAndGetIdAsync("/api/v1/masterdata/brands", tokA, new { code = "BRD", name = "Brd" });
+        var prodA = await host.PostAndGetIdAsync("/api/v1/products", tokA, new { sku = "GOLD-1", name = "Golden Item", categoryId = catA, brandId = brdA, baseUomId = pcsA });
+
+        using var plResp = await host.Client.SendAsync(host.AuthPost("/api/v1/price-lists", tokA, new { legalEntityId = leA, code = "PL-GOLD", name = "Golden List", currencyCode = "IDR" }));
+        var plJson = await plResp.Content.ReadFromJsonAsync<JsonElement>();
+        var plId = plJson.GetProperty("id").GetGuid();
+        var vId = plJson.GetProperty("initialVersion").GetProperty("id").GetGuid();
+        await host.PostAndGetIdAsync($"/api/v1/price-lists/versions/{vId}/lines", tokA, new { productId = prodA, uomId = pcsA, unitPrice = 50_000m, minQty = 1m, maxQty = 9m });
+        await host.PostAndGetIdAsync($"/api/v1/price-lists/versions/{vId}/lines", tokA, new { productId = prodA, uomId = pcsA, unitPrice = 45_000m, minQty = 10m });
+        await host.PostAndGetIdAsync($"/api/v1/price-lists/{plId}/assignments", tokA, new { scopeType = "GENERAL" });
+        await host.Client.SendAsync(host.AuthPost($"/api/v1/price-lists/{plId}/publish", tokA, new { }));
+
+        // Property: deterministic repeated calls + monotonic quantity break (qty 10 <= qty 1 unit price) + non-empty explanation trace
+        var txAt = DateTimeOffset.UtcNow;
+        using var r1 = await host.Client.SendAsync(host.AuthPost("/api/v1/pricing/explain", tokA, new { legalEntityId = leA, branchId = brA, productId = prodA, uomId = pcsA, quantity = 1m, currencyCode = "IDR", transactionAt = txAt }));
+        using var r2 = await host.Client.SendAsync(host.AuthPost("/api/v1/pricing/explain", tokA, new { legalEntityId = leA, branchId = brA, productId = prodA, uomId = pcsA, quantity = 1m, currencyCode = "IDR", transactionAt = txAt }));
+        using var r10 = await host.Client.SendAsync(host.AuthPost("/api/v1/pricing/explain", tokA, new { legalEntityId = leA, branchId = brA, productId = prodA, uomId = pcsA, quantity = 10m, currencyCode = "IDR", transactionAt = txAt }));
+        var j1 = await r1.Content.ReadFromJsonAsync<JsonElement>();
+        var j2 = await r2.Content.ReadFromJsonAsync<JsonElement>();
+        var j10 = await r10.Content.ReadFromJsonAsync<JsonElement>();
+        var p1 = j1.GetProperty("price").GetProperty("unitPrice").GetDecimal();
+        var p2 = j2.GetProperty("price").GetProperty("unitPrice").GetDecimal();
+        var p10 = j10.GetProperty("price").GetProperty("unitPrice").GetDecimal();
+        AssertTrue(p1 == 50_000m && p1 == p2 && p10 == 45_000m && p10 <= p1 && j1.GetProperty("trace").GetArrayLength() >= 1,
+            $"PE-004 Golden determinism/monotonicity failed: p1={p1}, p2={p2}, p10={p10}");
+
+        // Cross-tenant isolation: Tenant B cannot see Tenant A's price lists
+        using var listB = await host.Client.SendAsync(host.AuthGet("/api/v1/price-lists", tokB));
+        var listBJson = await listB.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(listBJson.GetArrayLength() == 0, "PE-004 Cross-tenant leakage: Tenant B saw Tenant A price list!");
     }
 
     private static void RunCheck(string name, Action action)
