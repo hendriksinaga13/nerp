@@ -197,6 +197,7 @@ public static class Program
         await RunAsyncCheck("DPE-005: Wave DPE-6 Concurrency-Safe Idempotent Budget/Quota Lifecycle (Reserve/Consume/Release/Reverse), Caps (409) & Immutable Allocation Snapshot", CheckWaveDpe5BudgetQuotaConcurrencyAndAllocationSnapshotAsync);
         await RunAsyncCheck("DPE-006: Wave DPE-7 Rule Compatibility ONLINE_ONLY Guard (409), HMAC-SHA256 Signed Offline Promotion Package & Revalidation (Accepted / Drift / Expired)", CheckWaveDpe6SignedOfflinePackagesAndRevalidationAsync);
         await RunAsyncCheck("DESK-024: Wave DPE-8 Desktop WPF MasterDataView Discount & Promotion Engine V3 Simulator (Zero-GUID, 100% DynamicResource & Live Simulation)", CheckWaveDpe8DesktopPromoSimulatorViewAsync);
+        RunCheck("SPI-000: Wave SPI-0 Sales Pricing Integration V3 (NERP-SPI-V3) BRS, 6-Table ERD, SPI-OD-001..024 Skill MD, Rule, ADR-033 & Audit Gate", CheckSalesPricingIntegrationGovernanceAndErd);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -8440,6 +8441,50 @@ public static class Program
         tab.NewItemUnitPrice = 50_000m;
         AssertTrue(await tab.SimulatePromoV3Async() && tab.SimulatedPromoResult.Contains("[PROMO-V3]") && !tab.SimulatedPromoResult.Contains("Diskon Promo: 0 |"),
             $"DESK-024 SimulatePromoV3Async failed: {tab.SimulatedPromoResult}");
+    }
+
+    private static void CheckSalesPricingIntegrationGovernanceAndErd()
+    {
+        var repoRoot = FindRepoRoot();
+        var brsPath = Path.Combine(repoRoot, "docs", "specs", "NERP_SALES_PRICING_INTEGRATION_PHASE_1_BRS.md");
+        var skillPath = Path.Combine(repoRoot, ".agents", "skills", "nerp-sales-pricing-integration-standards", "SKILL.md");
+        var rulePath = Path.Combine(repoRoot, ".agents", "rules", "nerp-sales-pricing-integration.md");
+        var erdPath = Path.Combine(repoRoot, "docs", "architecture", "SALES_PRICING_INTEGRATION_ERD.md");
+        var adrPath = Path.Combine(repoRoot, "docs", "adr", "ADR-033-sales-pricing-integration-v3.md");
+        var auditRunnerPath = Path.Combine(repoRoot, ".agents", "skills", "nerp-enterprise-v3-application-audit", "scripts", "run-nerp-audit.sh");
+
+        foreach (var path in new[] { brsPath, skillPath, rulePath, erdPath, adrPath, auditRunnerPath })
+            AssertTrue(File.Exists(path), $"SPI-000 Missing governance artifact: {path}");
+
+        var brs = File.ReadAllText(brsPath);
+        var skill = File.ReadAllText(skillPath);
+        var rule = File.ReadAllText(rulePath);
+        var erd = File.ReadAllText(erdPath);
+        var adr = File.ReadAllText(adrPath);
+        var auditRunner = File.ReadAllText(auditRunnerPath);
+
+        AssertTrue(brs.Contains("NERP-SPI-BRS-001", StringComparison.Ordinal), "SPI-000 BRS missing NERP-SPI-BRS-001 header.");
+        AssertTrue(skill.Contains("SPI-OD-001", StringComparison.Ordinal)
+                   && skill.Contains("SALES_CALCULATION_STALE", StringComparison.Ordinal)
+                   && skill.Contains("SALES_SNAPSHOT_IMMUTABLE", StringComparison.Ordinal)
+                   && skill.Contains("SALES_IDEMPOTENCY_CONFLICT", StringComparison.Ordinal),
+            "SPI-000 Skill MD missing locked policies or error codes.");
+        AssertTrue(rule.Contains("ISalesPricingPort", StringComparison.Ordinal)
+                   && rule.Contains("FORCE ROW LEVEL SECURITY", StringComparison.Ordinal),
+            "SPI-000 Workspace rule missing port boundary or FORCE RLS constraint.");
+        AssertTrue(adr.Contains("ADR-033", StringComparison.Ordinal) && adr.Contains("sales.*", StringComparison.Ordinal),
+            "SPI-000 ADR-033 missing required lock declarations.");
+        AssertTrue(auditRunner.Contains("nerp-sales-pricing-integration-standards/SKILL.md", StringComparison.Ordinal)
+                   && auditRunner.Contains("nerp-sales-pricing-integration.md", StringComparison.Ordinal),
+            "SPI-000 run-nerp-audit.sh missing Sales Pricing Integration skill/rule gate.");
+
+        string[] requiredTables =
+        [
+            "sales.sales_carts", "sales.sales_cart_lines", "sales.sales_commercial_snapshots",
+            "sales.sales_commercial_snapshot_lines", "sales.sales_commercial_overrides", "sales.sales_return_commercial_links"
+        ];
+        foreach (var tbl in requiredTables)
+            AssertTrue(erd.Contains(tbl, StringComparison.Ordinal), $"SPI-000 SALES_PRICING_INTEGRATION_ERD.md missing table '{tbl}'.");
     }
 
     private static void RunCheck(string name, Action action)
