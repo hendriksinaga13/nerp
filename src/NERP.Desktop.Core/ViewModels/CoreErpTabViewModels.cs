@@ -75,6 +75,7 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
         SearchProductsV3Command = new AsyncRelayCommand(() => SearchProductsV3Async());
         SimulatePricingV3Command = new AsyncRelayCommand(() => SimulatePricingV3Async());
         SimulatePromoV3Command = new AsyncRelayCommand(() => SimulatePromoV3Async());
+        SyncLegacyPriceListToV3Command = new AsyncRelayCommand(() => SyncLegacyPriceListToV3Async());
     }
 
     public ObservableCollection<ProductSummaryDto> Products { get; } = [];
@@ -102,6 +103,7 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
     public string SimulatedPromoResult { get => _simulatedPromoResult; private set => SetProperty(ref _simulatedPromoResult, value); }
     public AsyncRelayCommand SimulatePricingV3Command { get; }
     public AsyncRelayCommand SimulatePromoV3Command { get; }
+    public AsyncRelayCommand SyncLegacyPriceListToV3Command { get; }
 
     public string NewProductSku { get => _newProductSku; set { if (SetProperty(ref _newProductSku, value)) UpdateDirtyState(); } }
     public string NewProductName { get => _newProductName; set { if (SetProperty(ref _newProductName, value)) UpdateDirtyState(); } }
@@ -587,6 +589,35 @@ public sealed class MasterDataTabViewModel : WorkspaceTabViewModel
         var plName = SelectedPriceList.Name;
         await RefreshAsync();
         StatusMessage = $"Harga {prodName} ditetapkan Rp {NewItemUnitPrice:N2} pada {plName}.";
+        return true;
+    }
+
+    public async Task<bool> SyncLegacyPriceListToV3Async()
+    {
+        if (SelectedPriceList is null)
+        {
+            StatusMessage = "Pilih Daftar Harga terlebih dahulu untuk disinkronkan ke Pricing Engine V3.";
+            return false;
+        }
+        var leRes = await _api.ListLegalEntitiesAsync();
+        var legalEntityId = leRes.IsSuccess ? leRes.Value?.FirstOrDefault()?.Id ?? Guid.Empty : Guid.Empty;
+        var brRes = await _api.ListBranchesAsync();
+        var branchId = brRes.IsSuccess ? brRes.Value?.FirstOrDefault()?.Id : null;
+        if (legalEntityId == Guid.Empty)
+        {
+            StatusMessage = "Perusahaan (Legal Entity) belum tersedia.";
+            return false;
+        }
+        var fallbackUomId = SelectedPriceUom?.Id ?? SelectedUom?.Id ?? Uoms.FirstOrDefault()?.Id ?? Guid.Empty;
+        var res = await _api.SyncLegacyPriceListToV3Async(
+            legalEntityId, branchId, SelectedPriceList.Id, SelectedPriceList.Code, SelectedPriceList.Name,
+            Products.ToList(), fallbackUomId);
+        if (!res.IsSuccess || res.Value is null)
+        {
+            StatusMessage = res.Problem?.Detail ?? "Gagal menyinkronkan Daftar Harga ke Pricing Engine V3.";
+            return false;
+        }
+        StatusMessage = $"Sukses! {res.Value.SyncedItemCount} harga produk pada '{SelectedPriceList.Code}' telah di-PUBLISH ke Pricing Engine V3 (siap untuk Evaluasi Sales O2C & Simulator V3).";
         return true;
     }
 
@@ -1149,7 +1180,7 @@ public sealed class ProcurementTabViewModel : WorkspaceTabViewModel
     }
 }
 
-public sealed class SalesO2cTabViewModel : WorkspaceTabViewModel
+public sealed partial class SalesO2cTabViewModel : WorkspaceTabViewModel
 {
     private readonly NerpDesktopApiClient _api;
     private readonly SensitiveActionModalState _reasonModal;
@@ -1185,6 +1216,7 @@ public sealed class SalesO2cTabViewModel : WorkspaceTabViewModel
         RefreshCommand = new AsyncRelayCommand(RefreshTabAsync);
         PreviewSelectedInvoiceCommand = new RelayCommand(PreviewSelectedOrderInvoice, () => SelectedOrder is not null);
         ReleaseCreditHoldCommand = new RelayCommand(() => { if (SelectedOrder is not null) RequestCreditOverride(SelectedOrder.Id); }, () => CanOverrideCredit && SelectedOrder is not null);
+        InitializeEnterpriseO2cCommands();
     }
 
     public bool CanOverrideCredit { get; }
@@ -1251,6 +1283,7 @@ public sealed class SalesO2cTabViewModel : WorkspaceTabViewModel
             {
                 PreviewSelectedInvoiceCommand.RaiseCanExecuteChanged();
                 ReleaseCreditHoldCommand.RaiseCanExecuteChanged();
+                RaiseEnterpriseSelectionChanged();
             }
         }
     }
@@ -1263,36 +1296,29 @@ public sealed class SalesO2cTabViewModel : WorkspaceTabViewModel
 
     public async Task<bool> EvaluateCommercialCartV3Async()
     {
-        if (LegalEntityId == Guid.Empty || BranchId == Guid.Empty || ProductId == Guid.Empty || Quantity <= 0m)
+        var draftLines = await ResolveActiveCartDraftLinesAsync();
+        if (LegalEntityId == Guid.Empty || BranchId == Guid.Empty || draftLines.Count == 0)
         {
             CommercialEvalSummary = "Validasi: Pilih Perusahaan, Cabang, Produk, dan Qty (>0) untuk evaluasi V3.";
             return false;
         }
 
-        var prodRes = await _api.ListProductsAsync();
-        var prod = prodRes.IsSuccess ? prodRes.Value?.FirstOrDefault(p => p.Id == ProductId) : null;
-        var uomId = prod?.BaseUomId ?? Guid.Empty;
-        if (uomId == Guid.Empty)
-        {
-            var uomsRes = await _api.ListUomsAsync();
-            uomId = uomsRes.IsSuccess ? uomsRes.Value?.FirstOrDefault()?.Id ?? Guid.Empty : Guid.Empty;
-        }
-        if (uomId == Guid.Empty)
-        {
-            CommercialEvalSummary = "Satuan (UOM) produk belum tersedia.";
-            return false;
-        }
-
-        var eval = await _api.EvaluateSalesCartV3Async(LegalEntityId, BranchId, CustomerId == Guid.Empty ? null : CustomerId, ProductId, uomId, Quantity);
+        var eval = await _api.EvaluateSalesCartMultiLineV3Async(LegalEntityId, BranchId, CustomerId == Guid.Empty ? null : CustomerId, draftLines);
         if (!eval.IsSuccess || eval.Value is null)
         {
-            CommercialEvalSummary = eval.Problem?.Detail ?? "Evaluasi Harga+Promo+PPN V3 gagal.";
+            var isNotFound = string.Equals(eval.Problem?.Title, "SALES_PRICE_NOT_FOUND", StringComparison.OrdinalIgnoreCase)
+                             || (eval.Problem?.Detail?.Contains("No published price list", StringComparison.OrdinalIgnoreCase) ?? false);
+            CommercialEvalSummary = isNotFound
+                ? "SALES_PRICE_NOT_FOUND: Harga produk belum dipublikasikan di Pricing Engine V3. Buka Master Data -> Daftar Harga lalu klik '1-Klik Sinkron & Publish ke Pricing V3', atau atur di menu Pricing & Promo V3 (Alt+P)."
+                : (eval.Problem?.Detail ?? "Evaluasi Harga+Promo+PPN V3 gagal.");
             StatusMessage = CommercialEvalSummary;
             return false;
         }
 
         var r = eval.Value;
-        CommercialEvalSummary = $"[SPI-V3 Rev {r.CartRevision}] Gross: {r.CurrencyCode} {r.GrossSubtotal:N0} | Promo: -{r.TotalDiscount:N0} | DPP: {r.TaxableBase:N0} | PPN: +{r.TotalTax:N0} | Net Payable: {r.CurrencyCode} {r.NetPayable:N0} | Bonus: {r.TotalBonusQty:N0}";
+        LastEvaluatedCartId = r.CartId;
+        LastEvaluatedCartRevision = r.CartRevision;
+        CommercialEvalSummary = $"[SPI-V3 Rev {r.CartRevision} | {draftLines.Count} Item] Gross: {r.CurrencyCode} {r.GrossSubtotal:N0} | Promo: -{r.TotalDiscount:N0} | DPP: {r.TaxableBase:N0} | PPN: +{r.TotalTax:N0} | Net Payable: {r.CurrencyCode} {r.NetPayable:N0} | Bonus: {r.TotalBonusQty:N0}";
         StatusMessage = CommercialEvalSummary;
         return true;
     }
@@ -1388,7 +1414,8 @@ public sealed class SalesO2cTabViewModel : WorkspaceTabViewModel
 
     public async Task<bool> CreateOrderAsync()
     {
-        if (LegalEntityId == Guid.Empty || BranchId == Guid.Empty || WarehouseId == Guid.Empty || CustomerId == Guid.Empty || PriceListId == Guid.Empty || ProductId == Guid.Empty || Quantity <= 0m)
+        var hasCart = CartLines.Count > 0;
+        if (LegalEntityId == Guid.Empty || BranchId == Guid.Empty || WarehouseId == Guid.Empty || CustomerId == Guid.Empty || PriceListId == Guid.Empty || (!hasCart && (ProductId == Guid.Empty || Quantity <= 0m)))
         {
             StatusMessage = "Validasi gagal: Pilih Perusahaan, Cabang, Gudang, Customer, Price List, Produk, dan Qty (>0).";
             return false;
@@ -1397,13 +1424,28 @@ public sealed class SalesO2cTabViewModel : WorkspaceTabViewModel
         IsLoading = true;
         try
         {
-            var res = await _api.CreateSalesOrderAsync(LegalEntityId, BranchId, WarehouseId, CustomerId, PriceListId, ProductId, Quantity);
-            if (!res.IsSuccess)
+            bool ok;
+            string? errDetail;
+            if (hasCart)
             {
-                StatusMessage = $"Gagal buat Sales Order: {res.Problem?.Detail}";
+                var multiRes = await _api.CreateSalesOrderMultiLineAsync(LegalEntityId, BranchId, WarehouseId, CustomerId, PriceListId,
+                    CartLines.Select(c => new SalesCartDraftLineInput(c.ProductId, c.UomId, c.Quantity, c.DiscountPercent)).ToList());
+                ok = multiRes.IsSuccess;
+                errDetail = multiRes.Problem?.Detail;
+            }
+            else
+            {
+                var singleRes = await _api.CreateSalesOrderAsync(LegalEntityId, BranchId, WarehouseId, CustomerId, PriceListId, ProductId, Quantity);
+                ok = singleRes.IsSuccess;
+                errDetail = singleRes.Problem?.Detail;
+            }
+            if (!ok)
+            {
+                StatusMessage = $"Gagal buat Sales Order: {errDetail}";
                 return false;
             }
 
+            if (hasCart) CartLines.Clear();
             await RefreshAsync();
             PreviewSelectedOrderInvoice();
             StatusMessage = "Sales Order berhasil dibuat.";
@@ -1437,7 +1479,10 @@ public sealed class SalesO2cTabViewModel : WorkspaceTabViewModel
             }
 
             SelectedOrder = SalesOrders.FirstOrDefault();
-            StatusMessage = SalesOrders.Count == 0 ? "Belum ada Sales Order." : $"Dimuat {SalesOrders.Count} Sales Order.";
+            await RefreshEnterpriseO2cCoreAsync(custMap);
+            StatusMessage = SalesOrders.Count == 0
+                ? "Belum ada Sales Order."
+                : $"Dimuat {SalesOrders.Count} SO, {Quotations.Count} Quotation, {Deliveries.Count} DO, {Invoices.Count} Invoice, {Returns.Count} Retur.";
         }
         finally
         {

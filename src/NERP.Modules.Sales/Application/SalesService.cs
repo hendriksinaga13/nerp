@@ -31,6 +31,7 @@ public interface ISalesRepository
 
     Task SaveQuotationAsync(SalesQuotation quotation, CancellationToken ct = default);
     Task<SalesQuotation?> GetQuotationAsync(Guid tenantId, Guid id, CancellationToken ct = default);
+    Task<IReadOnlyList<SalesQuotation>> ListQuotationsAsync(Guid tenantId, CancellationToken ct = default);
 
     Task SaveOrderAsync(SalesOrder order, CancellationToken ct = default);
     Task<SalesOrder?> GetOrderAsync(Guid tenantId, Guid id, CancellationToken ct = default);
@@ -39,12 +40,15 @@ public interface ISalesRepository
 
     Task<DeliveryOrder?> GetDeliveryByIdempotencyAsync(Guid tenantId, string idempotencyKey, CancellationToken ct = default);
     Task SaveDeliveryAsync(DeliveryOrder delivery, CancellationToken ct = default);
+    Task<IReadOnlyList<DeliveryOrder>> ListDeliveriesAsync(Guid tenantId, CancellationToken ct = default);
 
     Task<SalesInvoice?> GetInvoiceByIdempotencyAsync(Guid tenantId, string idempotencyKey, CancellationToken ct = default);
     Task SaveInvoiceAsync(SalesInvoice invoice, CancellationToken ct = default);
+    Task<IReadOnlyList<SalesInvoice>> ListInvoicesAsync(Guid tenantId, CancellationToken ct = default);
 
     Task<SalesReturn?> GetReturnByIdempotencyAsync(Guid tenantId, string idempotencyKey, CancellationToken ct = default);
     Task SaveReturnAsync(SalesReturn salesReturn, CancellationToken ct = default);
+    Task<IReadOnlyList<SalesReturn>> ListReturnsAsync(Guid tenantId, CancellationToken ct = default);
 
     Task EnqueueOutboxAsync(OutboxMessage message, CancellationToken ct = default);
     Task<IReadOnlyList<OutboxMessage>> ListOutboxAsync(Guid tenantId, CancellationToken ct = default);
@@ -777,7 +781,11 @@ public sealed class SalesService(
         }
     }
 
+    public Task<IReadOnlyList<SalesQuotation>> ListQuotationsAsync(Guid tenantId, CancellationToken ct = default) => repository.ListQuotationsAsync(tenantId, ct);
     public Task<IReadOnlyList<SalesOrder>> ListOrdersAsync(Guid tenantId, CancellationToken ct = default) => repository.ListOrdersAsync(tenantId, ct);
+    public Task<IReadOnlyList<DeliveryOrder>> ListDeliveriesAsync(Guid tenantId, CancellationToken ct = default) => repository.ListDeliveriesAsync(tenantId, ct);
+    public Task<IReadOnlyList<SalesInvoice>> ListInvoicesAsync(Guid tenantId, CancellationToken ct = default) => repository.ListInvoicesAsync(tenantId, ct);
+    public Task<IReadOnlyList<SalesReturn>> ListReturnsAsync(Guid tenantId, CancellationToken ct = default) => repository.ListReturnsAsync(tenantId, ct);
     public Task<IReadOnlyList<OutboxMessage>> ListOutboxAsync(Guid tenantId, CancellationToken ct = default) => repository.ListOutboxAsync(tenantId, ct);
 
     private async Task<Result<SalesOrder>> EvaluateCreditAndReserveAsync(

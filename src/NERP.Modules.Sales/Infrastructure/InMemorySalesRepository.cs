@@ -47,6 +47,9 @@ public sealed class InMemorySalesRepository : ISalesRepository
     public Task<SalesQuotation?> GetQuotationAsync(Guid tenantId, Guid id, CancellationToken ct = default) =>
         Task.FromResult(tenantId != Guid.Empty && _quotations.TryGetValue(id, out var q) && q.TenantId == tenantId ? q : null);
 
+    public Task<IReadOnlyList<SalesQuotation>> ListQuotationsAsync(Guid tenantId, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<SalesQuotation>>(tenantId == Guid.Empty ? [] : _quotations.Values.Where(x => x.TenantId == tenantId).OrderBy(x => x.DocNumber).ToList());
+
     public Task SaveOrderAsync(SalesOrder order, CancellationToken ct = default)
     {
         _orders[order.Id] = order;
@@ -81,6 +84,9 @@ public sealed class InMemorySalesRepository : ISalesRepository
         return Task.CompletedTask;
     }
 
+    public Task<IReadOnlyList<DeliveryOrder>> ListDeliveriesAsync(Guid tenantId, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<DeliveryOrder>>(tenantId == Guid.Empty ? [] : _deliveries.Values.Where(x => x.TenantId == tenantId).OrderBy(x => x.DocNumber).ToList());
+
     public Task<SalesInvoice?> GetInvoiceByIdempotencyAsync(Guid tenantId, string idempotencyKey, CancellationToken ct = default) =>
         Task.FromResult(tenantId == Guid.Empty ? null : _invoices.Values.FirstOrDefault(i => i.TenantId == tenantId && string.Equals(i.IdempotencyKey, idempotencyKey, StringComparison.Ordinal)));
 
@@ -90,6 +96,9 @@ public sealed class InMemorySalesRepository : ISalesRepository
         return Task.CompletedTask;
     }
 
+    public Task<IReadOnlyList<SalesInvoice>> ListInvoicesAsync(Guid tenantId, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<SalesInvoice>>(tenantId == Guid.Empty ? [] : _invoices.Values.Where(x => x.TenantId == tenantId).OrderBy(x => x.DocNumber).ToList());
+
     public Task<SalesReturn?> GetReturnByIdempotencyAsync(Guid tenantId, string idempotencyKey, CancellationToken ct = default) =>
         Task.FromResult(tenantId == Guid.Empty ? null : _returns.Values.FirstOrDefault(r => r.TenantId == tenantId && string.Equals(r.IdempotencyKey, idempotencyKey, StringComparison.Ordinal)));
 
@@ -98,6 +107,9 @@ public sealed class InMemorySalesRepository : ISalesRepository
         _returns[salesReturn.Id] = salesReturn;
         return Task.CompletedTask;
     }
+
+    public Task<IReadOnlyList<SalesReturn>> ListReturnsAsync(Guid tenantId, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<SalesReturn>>(tenantId == Guid.Empty ? [] : _returns.Values.Where(x => x.TenantId == tenantId).OrderBy(x => x.DocNumber).ToList());
 
     public Task EnqueueOutboxAsync(OutboxMessage message, CancellationToken ct = default)
     {

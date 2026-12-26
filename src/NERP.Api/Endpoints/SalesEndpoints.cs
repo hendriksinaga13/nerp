@@ -122,6 +122,22 @@ public static class SalesEndpoints
                 return Results.Created($"/api/v1/sales/returns/{res.Value.Id}", res.Value);
             }));
 
+        sales.MapGet("/quotations", async (HttpContext http, SalesService service, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.SalesRead, null, null, async p =>
+                Results.Ok(await service.ListQuotationsAsync(p.TenantId, ct))));
+
+        sales.MapGet("/deliveries", async (HttpContext http, SalesService service, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.SalesRead, null, null, async p =>
+                Results.Ok(await service.ListDeliveriesAsync(p.TenantId, ct))));
+
+        sales.MapGet("/invoices", async (HttpContext http, SalesService service, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.SalesRead, null, null, async p =>
+                Results.Ok(await service.ListInvoicesAsync(p.TenantId, ct))));
+
+        sales.MapGet("/returns", async (HttpContext http, SalesService service, CancellationToken ct) =>
+            await WithAuthAsync(http, PermissionCodes.SalesRead, null, null, async p =>
+                Results.Ok(await service.ListReturnsAsync(p.TenantId, ct))));
+
         sales.MapGet("/outbox", async (HttpContext http, SalesService service, CancellationToken ct) =>
             await WithAuthAsync(http, PermissionCodes.SalesRead, null, null, async p =>
                 Results.Ok(await service.ListOutboxAsync(p.TenantId, ct))));

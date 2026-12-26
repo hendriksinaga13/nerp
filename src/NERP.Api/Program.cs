@@ -181,8 +181,8 @@ public static class Program
         var runtimePersistence = new RuntimePersistenceInfo(
             postgresActive,
             postgresActive ? "PostgreSQL 16 (Permanen)" : "InMemory (Sementara)",
-            postgresActive ? "EF Core 8 + Npgsql (PostgreSQL 16 — 12/12 Relational)" : "InMemory (Set NERP_DB_HOST/NERP_DB_PASSWORD or NERP_DB_CONNECTION_STRING to activate EF Core/Npgsql)",
-            "3.1.1");
+            postgresActive ? "EF Core 8 + Npgsql (PostgreSQL 16 — 15/15 Relational)" : "InMemory (Set NERP_DB_HOST/NERP_DB_PASSWORD or NERP_DB_CONNECTION_STRING to activate EF Core/Npgsql)",
+            "3.4.0");
         builder.Services.AddSingleton(runtimePersistence);
 
         builder.Services.AddProblemDetails(options =>
@@ -331,7 +331,7 @@ public static class Program
             service = "NERP.Api",
             version = persistence.AppVersion,
             architecture = "Modular Monolith",
-            modules = new[] { "NERP.Modules.Platform", "NERP.Modules.Identity", "NERP.Modules.MasterData", "NERP.Modules.Inventory", "NERP.Modules.Procurement", "NERP.Modules.Sales", "NERP.Modules.Finance", "NERP.Modules.Warehouse", "NERP.Modules.Distribution", "NERP.Modules.SfaSync", "NERP.Modules.ComplianceAndPromotions", "NERP.Modules.IntegrationsAndBi" },
+            modules = new[] { "NERP.Modules.Platform", "NERP.Modules.Identity", "NERP.Modules.MasterData", "NERP.Modules.Inventory", "NERP.Modules.Procurement", "NERP.Modules.Sales", "NERP.Modules.Finance", "NERP.Modules.Warehouse", "NERP.Modules.Distribution", "NERP.Modules.SfaSync", "NERP.Modules.ComplianceAndPromotions", "NERP.Modules.IntegrationsAndBi", "NERP.Modules.Hr", "NERP.Modules.Pricing", "NERP.Modules.Promotion" },
             stack = new
             {
                 desktop = "C# WPF (MVVM)",

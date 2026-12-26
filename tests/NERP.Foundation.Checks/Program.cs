@@ -206,6 +206,8 @@ public static class Program
         await RunAsyncCheck("SPI-005: Wave SPI-5 Sales Return Lineage to Original Immutable Snapshot (Exact Proportional Discount/Tax/Credit Reversal & Over-Return Guard)", CheckWaveSpi5ProportionalReturnLineageAsync);
         await RunAsyncCheck("DESK-025: Wave SPI-6 Desktop WPF SalesO2cView Commercial Orchestration V3 (Zero-GUID, 100% DynamicResource & Live Cart Evaluation)", CheckWaveSpi6DesktopSalesCommercialViewAsync);
         RunCheck("O2C-000: Wave O2C-0 Sales (O2C) End-to-End Enterprise Blueprint (NERP-O2C-BRS-001), O2C-OD-001..016, Skill #13, Rule #12, ADR-034 & Audit Gate", CheckSalesO2cEnterpriseGovernance);
+        await RunAsyncCheck("DESK-026: Wave O2C-2 Desktop WPF Pricing & Promo V3 (Alt+P) Workspace (4 Sub-Tabs, Zero-GUID, 100% DynamicResource & Live Publish/Promo/Budget)", CheckWaveO2c2DesktopPricingPromoWorkspaceAsync);
+        await RunAsyncCheck("DESK-027: Wave O2C-1..3 MasterData->Pricing V3 1-Click Publish Bridge & 6-Sub-Tab Sales (O2C) Full Lifecycle (Quotation->Multi-Item SO->DO->Invoice->Return->Policy)", CheckWaveO2c3DesktopSalesFullO2cAndBridgeAsync);
 
         Console.WriteLine($"=== Summary: {_passed} passed, {_failed} failed ===");
         return _failed == 0 ? 0 : 1;
@@ -4041,6 +4043,11 @@ public static class Program
             AssertTrue(pgOvResp.StatusCode == HttpStatusCode.Created, $"Live PG16 sales_commercial_overrides failed: {(int)pgOvResp.StatusCode}");
             using var pgRetResp = await host1.Client.SendAsync(host1.AuthPost("/api/v1/sales/commercial-returns", refreshedAccessToken, new { originalSnapshotId = pgSalesSnapId, originalLineNo = 1, returnedQty = 1m }));
             AssertTrue(pgRetResp.StatusCode == HttpStatusCode.Created, $"Live PG16 sales_return_commercial_links failed: {(int)pgRetResp.StatusCode}");
+            foreach (var salesListRoute in new[] { "/api/v1/sales/quotations", "/api/v1/sales/deliveries", "/api/v1/sales/invoices", "/api/v1/sales/returns" })
+            {
+                using var listResp = await host1.Client.SendAsync(host1.AuthGet(salesListRoute, refreshedAccessToken));
+                AssertTrue(listResp.StatusCode == HttpStatusCode.OK, $"Live PG16 GET {salesListRoute} failed: {(int)listResp.StatusCode}");
+            }
         }
 
         // Instance #2 (Simulated Server Restart!): FirstRunSetupGate MUST remain permanently locked via DB (BUG-P0-06)
@@ -5304,12 +5311,12 @@ public static class Program
             var echoedCorr = healthResp.Headers.GetValues("X-Correlation-Id").First();
             AssertTrue(echoedCorr != "bad<>corr-header" && !echoedCorr.Contains('<'), $"Unsanitized X-Correlation-Id echoed: {echoedCorr}");
             var hJson = await healthResp.Content.ReadFromJsonAsync<JsonElement>();
-            AssertTrue(hJson.GetProperty("version").GetString() == "3.1.1", $"Expected /health version 3.1.1, got {hJson}");
+            AssertTrue(hJson.GetProperty("version").GetString() == "3.4.0", $"Expected /health version 3.4.0, got {hJson}");
         }
         using (var infoResp = await host.Client.GetAsync("/api/v1/system/info"))
         {
             var iJson = await infoResp.Content.ReadFromJsonAsync<JsonElement>();
-            AssertTrue(iJson.GetProperty("version").GetString() == "3.1.1", $"Expected /system/info version 3.1.1, got {iJson}");
+            AssertTrue(iJson.GetProperty("version").GetString() == "3.4.0", $"Expected /system/info version 3.4.0, got {iJson}");
         }
 
         // 4) Platform duplicate/Guid.Empty guards + IAM audit logs + timing-safe unknown login + concurrent device upsert
@@ -8925,6 +8932,132 @@ public static class Program
                    && salesTab.CommercialEvalSummary.Contains("[SPI-V3 Rev")
                    && salesTab.CommercialEvalSummary.Contains("Net Payable:"),
             $"DESK-025 EvaluateCommercialCartV3Async failed: {salesTab.CommercialEvalSummary}");
+    }
+
+    private static async Task CheckWaveO2c2DesktopPricingPromoWorkspaceAsync()
+    {
+        var repoRoot = FindRepoRoot();
+        var xaml = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Desktop.Wpf", "Views", "PricingPromoView.xaml"));
+        var mainXaml = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Desktop.Wpf", "MainWindow.xaml"));
+        AssertTrue(xaml.Contains("CreatePriceListV3Command") && xaml.Contains("PublishPriceListCommand")
+                   && xaml.Contains("CreateCampaignCommand") && xaml.Contains("SavePromoBudgetCommand")
+                   && xaml.Contains("SimulatePricingCommand") && xaml.Contains("SimulatePromoCommand"),
+            "DESK-026 PricingPromoView.xaml missing required V3 commands.");
+        AssertTrue(!System.Text.RegularExpressions.Regex.IsMatch(xaml, @"#[0-9A-Fa-f]{6}\b"),
+            "DESK-026 PricingPromoView.xaml must use 100% DynamicResource (zero hardcoded hex colors).");
+        AssertTrue(mainXaml.Contains("PricingPromoView") && mainXaml.Contains("CommandParameter=\"pricing-promo\""),
+            "DESK-026 MainWindow.xaml missing PricingPromoView DataTemplate or Alt+P KeyBinding.");
+
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DESKO2C2", "PT Desktop O2C2", "desk_o2c2", "o2c2@nerp.id", "DeskStrongPass!2026");
+        var token = (await host.LoginAsync("DESKO2C2", "desk_o2c2", "DeskStrongPass!2026", "dev-o2c2", "O2C2")).AccessToken;
+        var leId = await host.PostAndGetIdAsync("/api/v1/platform/legal-entities", token, new { code = "PT-PP", name = "PT Pricing Promo", baseCurrency = "IDR" });
+        await host.PostAndGetIdAsync("/api/v1/platform/branches", token, new { legalEntityId = leId, code = "BR-PP", name = "Cabang PP" });
+        var uomId = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", token, new { code = "PCS", name = "Pieces" });
+        var catId = await host.PostAndGetIdAsync("/api/v1/masterdata/categories", token, new { code = "CAT-PP", name = "Kategori PP" });
+        var brdId = await host.PostAndGetIdAsync("/api/v1/masterdata/brands", token, new { code = "BRD-PP", name = "Brand PP" });
+        await host.PostAndGetIdAsync("/api/v1/products", token, new { sku = "SKU-PP-1", name = "Produk Pricing Promo", categoryId = catId, brandId = brdId, baseUomId = uomId });
+
+        var api = new NERP.Desktop.Core.Services.NerpDesktopApiClient(host.Client, new NERP.Desktop.Core.Services.InMemoryTokenStore()) { BaseUrl = host.Client.BaseAddress!.ToString() };
+        var loginRes = await api.LoginAsync("DESKO2C2", "desk_o2c2", "DeskStrongPass!2026", "desk-o2c2", "Desktop O2C2");
+        AssertTrue(loginRes.IsSuccess, "DESK-026 desktop login failed.");
+
+        var tab = new NERP.Desktop.Core.ViewModels.PricingPromoTabViewModel(api);
+        await tab.RefreshAsync();
+        tab.NewPlCode = "PL-WP-V3";
+        tab.NewPlName = "Daftar Harga WPF V3";
+        AssertTrue(await tab.CreatePriceListV3Async(), $"DESK-026 CreatePriceListV3Async failed: {tab.StatusMessage}");
+        tab.NewLineUnitPrice = 30_000m;
+        AssertTrue(await tab.AddPricingLineAsync(), $"DESK-026 AddPricingLineAsync failed: {tab.StatusMessage}");
+        AssertTrue(await tab.AssignPriceListAsync(), $"DESK-026 AssignPriceListAsync failed: {tab.StatusMessage}");
+        AssertTrue(await tab.PublishPriceListAsync(), $"DESK-026 PublishPriceListAsync failed: {tab.StatusMessage}");
+        AssertTrue(await tab.SimulatePricingAsync() && (tab.SimPriceResult.Contains("30,000") || tab.SimPriceResult.Contains("30.000")),
+            $"DESK-026 SimulatePricingAsync failed: {tab.SimPriceResult}");
+
+        tab.NewCampaignCode = "CMP-WPF";
+        tab.NewCampaignName = "Campaign WPF";
+        AssertTrue(await tab.CreateCampaignAsync(), $"DESK-026 CreateCampaignAsync failed: {tab.StatusMessage}");
+        tab.NewPromoCode = "PRM-WPF";
+        tab.NewPromoName = "Diskon 10% WPF";
+        tab.PromoDiscountPercent = 10m;
+        AssertTrue(await tab.CreatePromoDraftAsync(), $"DESK-026 CreatePromoDraftAsync failed: {tab.StatusMessage}");
+        AssertTrue(await tab.AddPromoRuleAndBenefitAsync(), $"DESK-026 AddPromoRuleAndBenefitAsync failed: {tab.StatusMessage}");
+        AssertTrue(await tab.SavePromoBudgetAsync(), $"DESK-026 SavePromoBudgetAsync failed: {tab.StatusMessage}");
+    }
+
+    private static async Task CheckWaveO2c3DesktopSalesFullO2cAndBridgeAsync()
+    {
+        var repoRoot = FindRepoRoot();
+        var salesXaml = File.ReadAllText(Path.Combine(repoRoot, "src", "NERP.Desktop.Wpf", "Views", "SalesO2cView.xaml"));
+        AssertTrue(salesXaml.Contains("AddCartLineCommand") && salesXaml.Contains("CreateQuotationCommand")
+                   && salesXaml.Contains("PostDeliveryOrderCommand") && salesXaml.Contains("PostSalesInvoiceCommand")
+                   && salesXaml.Contains("PostSalesReturnCommand") && salesXaml.Contains("SaveSalesPolicyCommand"),
+            "DESK-027 SalesO2cView.xaml missing 6-tab O2C commands.");
+        AssertTrue(!System.Text.RegularExpressions.Regex.IsMatch(salesXaml, @"#[0-9A-Fa-f]{6}\b"),
+            "DESK-027 SalesO2cView.xaml must use 100% DynamicResource (zero hardcoded hex colors).");
+
+        await using var host = await TestApiHost.StartAsync();
+        await host.ProvisionTenantAsync("DESKO2C3", "PT Desktop O2C3", "desk_o2c3", "o2c3@nerp.id", "DeskStrongPass!2026");
+        var token = (await host.LoginAsync("DESKO2C3", "desk_o2c3", "DeskStrongPass!2026", "dev-o2c3", "O2C3")).AccessToken;
+        var leId = await host.PostAndGetIdAsync("/api/v1/platform/legal-entities", token, new { code = "PT-O2C", name = "PT O2C Full", baseCurrency = "IDR" });
+        var brId = await host.PostAndGetIdAsync("/api/v1/platform/branches", token, new { legalEntityId = leId, code = "BR-O2C", name = "Cabang O2C" });
+        var whId = await host.PostAndGetIdAsync("/api/v1/platform/warehouses", token, new { branchId = brId, code = "WH-O2C", name = "Gudang O2C" });
+        var uomId = await host.PostAndGetIdAsync("/api/v1/masterdata/uoms", token, new { code = "PCS", name = "Pieces" });
+        var catId = await host.PostAndGetIdAsync("/api/v1/masterdata/categories", token, new { code = "CAT-O2C", name = "Kategori O2C" });
+        var brdId = await host.PostAndGetIdAsync("/api/v1/masterdata/brands", token, new { code = "BRD-O2C", name = "Brand O2C" });
+        var prodId = await host.PostAndGetIdAsync("/api/v1/products", token, new { sku = "SUN-01", name = "Sunlight 800ml", categoryId = catId, brandId = brdId, baseUomId = uomId });
+        var custId = await host.PostAndGetIdAsync("/api/v1/masterdata/customers", token, new { code = "WR-01", name = "Wr Hendrik", creditLimitAmount = 50_000_000m, paymentTermsDays = 30 });
+        var legacyPlId = await host.PostAndGetIdAsync("/api/v1/masterdata/price-lists", token, new { code = "01-DASAR", name = "DASAR" });
+        using (var addLegacyItem = await host.Client.SendAsync(host.AuthPost($"/api/v1/masterdata/price-lists/{legacyPlId}/items", token, new { productId = prodId, uomId, unitPrice = 25_000m })))
+            AssertTrue(addLegacyItem.StatusCode == HttpStatusCode.Created, "DESK-027 legacy price item setup failed.");
+        // Seed stock so Delivery Order succeeds
+        using (var grn = await host.Client.SendAsync(host.AuthPost("/api/v1/inventory/adjustments", token, new { warehouseId = whId, productId = prodId, qtyDelta = 50m, unitCost = 15_000m, reasonCode = "COUNT_GAIN", idempotencyKey = "o2c3-init-stock" })))
+            AssertTrue(grn.IsSuccessStatusCode, $"DESK-027 opening stock failed: {(int)grn.StatusCode}");
+
+        var api = new NERP.Desktop.Core.Services.NerpDesktopApiClient(host.Client, new NERP.Desktop.Core.Services.InMemoryTokenStore()) { BaseUrl = host.Client.BaseAddress!.ToString() };
+        var loginRes = await api.LoginAsync("DESKO2C3", "desk_o2c3", "DeskStrongPass!2026", "desk-o2c3", "Desktop O2C3");
+        AssertTrue(loginRes.IsSuccess, "DESK-027 desktop login failed.");
+
+        // 1. Before 1-Click Sync: EvaluateCommercialCartV3Async MUST show helpful SALES_PRICE_NOT_FOUND guidance
+        var salesTab = new NERP.Desktop.Core.ViewModels.SalesO2cTabViewModel(api, true, new NERP.Desktop.Core.ViewModels.SensitiveActionModalState());
+        await salesTab.RefreshTabAsync();
+        AssertTrue(!await salesTab.EvaluateCommercialCartV3Async() && salesTab.CommercialEvalSummary.Contains("SALES_PRICE_NOT_FOUND"),
+            $"DESK-027 expected strict SALES_PRICE_NOT_FOUND before publish, got: {salesTab.CommercialEvalSummary}");
+
+        // 2. Run 1-Click Sinkron & Publish ke Pricing V3 in MasterDataTabViewModel
+        var mdTab = new NERP.Desktop.Core.ViewModels.MasterDataTabViewModel(api);
+        await mdTab.RefreshAsync();
+        mdTab.SelectedPriceList = mdTab.PriceLists.First(p => p.Id == legacyPlId);
+        AssertTrue(await mdTab.SyncLegacyPriceListToV3Async(), $"DESK-027 1-Click SyncLegacyPriceListToV3Async failed: {mdTab.StatusMessage}");
+
+        // 3. After 1-Click Sync: Multi-Item Cart + Evaluate V3 + Submit Snapshot MUST succeed!
+        salesTab.Quantity = 2m;
+        AssertTrue(await salesTab.AddCartLineAsync() && salesTab.CartLines.Count == 1, "DESK-027 AddCartLineAsync failed.");
+        AssertTrue(await salesTab.EvaluateCommercialCartV3Async() && salesTab.CommercialEvalSummary.Contains("[SPI-V3 Rev"),
+            $"DESK-027 EvaluateCommercialCartV3Async failed after 1-Click Publish: {salesTab.CommercialEvalSummary}");
+        AssertTrue(await salesTab.SubmitCommercialSnapshotAsync() && salesTab.CommercialSnapshots.Count >= 1,
+            $"DESK-027 SubmitCommercialSnapshotAsync failed: {salesTab.StatusMessage}");
+
+        // 4. Full O2C Flow: Quotation -> Convert SO -> Delivery Order -> Sales Invoice -> Return -> Policy
+        AssertTrue(await salesTab.CreateQuotationAsync() && salesTab.Quotations.Count >= 1, $"DESK-027 CreateQuotationAsync failed: {salesTab.StatusMessage}");
+        salesTab.SelectedQuotation = salesTab.Quotations.First();
+        AssertTrue(await salesTab.ConvertSelectedQuotationAsync() && salesTab.SalesOrders.Count >= 1, $"DESK-027 ConvertSelectedQuotationAsync failed: {salesTab.StatusMessage}");
+        salesTab.SelectedOrder = salesTab.SalesOrders.First();
+        salesTab.DeliveryQty = 2m;
+        AssertTrue(await salesTab.PostDeliveryOrderAsync() && salesTab.Deliveries.Count >= 1, $"DESK-027 PostDeliveryOrderAsync failed: {salesTab.StatusMessage}");
+        salesTab.InvoiceQty = 2m;
+        AssertTrue(await salesTab.PostSalesInvoiceAsync() && salesTab.Invoices.Count >= 1, $"DESK-027 PostSalesInvoiceAsync failed: {salesTab.StatusMessage}");
+        salesTab.ReturnQty = 1m;
+        AssertTrue(await salesTab.PostSalesReturnAsync() && salesTab.Returns.Count >= 1, $"DESK-027 PostSalesReturnAsync failed: {salesTab.StatusMessage}");
+        salesTab.PolicyMaxDiscountPercent = 20m;
+        AssertTrue(await salesTab.SaveSalesPolicyAsync(), $"DESK-027 SaveSalesPolicyAsync failed: {salesTab.StatusMessage}");
+
+        // 5. Verify /api/v1/system/info reports 3.4.0 & 15 modules
+        using var sysResp = await host.Client.GetAsync("/api/v1/system/info");
+        AssertTrue(sysResp.StatusCode == HttpStatusCode.OK, "DESK-027 /system/info failed.");
+        var sysJson = await sysResp.Content.ReadFromJsonAsync<JsonElement>();
+        AssertTrue(sysJson.GetProperty("version").GetString() == "3.4.0" && sysJson.GetProperty("modules").GetArrayLength() == 15,
+            "DESK-027 /system/info must report version 3.4.0 and 15 modules.");
     }
 
     private static void RunCheck(string name, Action action)
